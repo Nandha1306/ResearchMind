@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "dev": "nodemon src/server.ts",
+    "dev": "nodemon --exec ts-node src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/services/api-gateway/src/server.js"
   },
   "keywords": [],
   "author": "",
@@ -26,7 +26,10 @@
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.2.0",
     "http-proxy-middleware": "^3.0.6",
-    "morgan": "^1.11.0",
+    "ioredis": "^6.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "morgan": "^1.12.1",
+    "rate-limit-redis": "^6.0.1",
     "swagger-ui-express": "^5.0.1"
   }
 }

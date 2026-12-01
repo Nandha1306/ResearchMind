@@ -1,4 +1,5 @@
-import { voyageQueryEmbeddings } from "../config/voyage";
+import { voyageQueryEmbeddings, VOYAGE_EMBEDDING_DIMENSION } from "../config/voyage";
+import { timeouts, withTimeout } from "../config/timeouts";
 
 /** Generate a semantic embedding for a user's search query with rate limit retry handling. */
 export const generateQueryEmbedding = async (
@@ -16,11 +17,14 @@ export const generateQueryEmbedding = async (
 
   while (attempt < maxAttempts) {
     try {
-      const embedding = await voyageQueryEmbeddings.embedQuery(normalizedQuery);
-
-      const expectedDimension = Number(
-        process.env.VOYAGE_EMBEDDING_DIMENSION || 1024
+      const embedding = await withTimeout(
+        voyageQueryEmbeddings.embedQuery(normalizedQuery),
+        timeouts.voyageQueryMs(),
+        "Voyage query embedding"
       );
+
+      // Same validated value used for document embeddings and the index check.
+      const expectedDimension = VOYAGE_EMBEDDING_DIMENSION;
 
       if (embedding.length !== expectedDimension) {
         throw new Error(
@@ -37,8 +41,9 @@ export const generateQueryEmbedding = async (
 
       if (is429 && attempt < maxAttempts - 1) {
         attempt++;
-        console.warn(`Voyage AI 429 rate limit hit. Retrying query embedding in 2s (attempt ${attempt}/${maxAttempts})...`);
-        await new Promise((r) => setTimeout(r, 2000));
+        const waitMs = attempt * 15000;
+        console.warn(`Voyage AI 429 rate limit hit. Retrying query embedding in ${waitMs / 1000}s (attempt ${attempt}/${maxAttempts})...`);
+        await new Promise((r) => setTimeout(r, waitMs));
       } else {
         throw err;
       }

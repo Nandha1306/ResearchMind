@@ -1,49 +1,51 @@
 import multer from "multer";
 import path from "path";
-import fs from "fs";
 import { AppError } from "../../../../packages/shared/errors/AppError";
+import { ensureUploadTmpDir, newUploadTempName, resolveUploadTmpDir } from "../utils/upload-tmp";
 
-const uploadDir = "uploads/";
+/*
+ * SEC-024 (a): uploads are written to UPLOAD_TMP_DIR (default: OS temp +
+ * researchmind-uploads), not a cwd-relative folder inside the repository,
+ * under a random name -- the client's file name never becomes part of a path.
+ */
+export const UPLOAD_TMP_DIR = resolveUploadTmpDir();
+ensureUploadTmpDir(UPLOAD_TMP_DIR);
 
-/** Ensure uploads directory exists. */
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-/** Store uploaded files temporarily in the uploads folder. */
+/** Store uploaded files temporarily until they are parsed and stored. */
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
-    cb(null, uploadDir);
+    cb(null, UPLOAD_TMP_DIR);
   },
 
   filename: (_req, file, cb) => {
-    const uniqueName =
-      `${Date.now()}-${file.originalname}`;
-
-    cb(null, uniqueName);
+    cb(null, newUploadTempName(path.extname(file.originalname)));
   },
 });
 
-/** Allow only PDF and DOCX files. */
+/** Extensions the service can actually extract text from. */
+export const ALLOWED_UPLOAD_EXTENSIONS = [".pdf", ".docx"];
+
+/**
+ * Allow only PDF and DOCX files, by extension.
+ *
+ * The browser-supplied MIME type is deliberately NOT accepted as an
+ * alternative: it is client-controlled, and accepting "extension OR MIME" let
+ * any file through with a zip/PDF MIME type (and admitted legacy `.doc`, which
+ * cannot be parsed). The file's actual bytes are verified after upload
+ * (utils/file-signature.ts) before any parsing.
+ */
 const fileFilter: multer.Options["fileFilter"] = (
   _req,
   file,
   cb
 ) => {
-  const allowedMimeTypes = [
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/msword",
-    "application/x-zip-compressed",
-    "application/zip",
-  ];
-  const allowedExtensions = [".pdf", ".docx", ".doc"];
   const ext = path.extname(file.originalname).toLowerCase();
 
-  if (allowedExtensions.includes(ext) || allowedMimeTypes.includes(file.mimetype)) {
+  if (ALLOWED_UPLOAD_EXTENSIONS.includes(ext)) {
     cb(null, true);
   } else {
-    cb(new AppError("Only PDF and DOCX files are allowed.", 400));
+    // 415 Unsupported Media Type, consistent with the service-level type check.
+    cb(new AppError("Only PDF and DOCX files are allowed.", 415));
   }
 };
 
@@ -53,5 +55,11 @@ export const upload = multer({
   fileFilter,
   limits: {
     fileSize: 10 * 1024 * 1024,
+    // One document per request plus a few small text fields (workspaceId).
+    files: 1,
+    fields: 10,
+    fieldSize: 64 * 1024,
+    fieldNameSize: 100,
+    parts: 20,
   },
 });

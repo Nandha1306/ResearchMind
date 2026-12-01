@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import type { DocumentItem } from "../../types/document.types";
+import { useDocumentFileUrl } from "../../hooks/useDocumentFile";
 import {
   X,
   ChevronLeft,
@@ -11,9 +12,12 @@ import {
   AlertCircle,
   FileText,
 } from "lucide-react";
+// ISS-050: the pdf.js worker is bundled and served from this origin. Vite
+// aliases pdfjs-dist to react-pdf's own copy (vite.config.ts), so the worker
+// version always equals the API version react-pdf uses.
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-// Configure PDF.js worker using matching pdfjs.version
-pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface PdfViewerModalProps {
   document: DocumentItem;
@@ -28,6 +32,10 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const [pageNumber, setPageNumber] = useState<number>(1);
   const [scale, setScale] = useState<number>(1.0);
   const [hasError, setHasError] = useState<boolean>(false);
+  // The file is fetched through the authenticated API (no storage URL ever
+  // reaches the browser) and shown from an object URL revoked on unmount.
+  const { url: fileUrl, error: fileError, isLoading: fileLoading } = useDocumentFileUrl(doc._id);
+  const showError = hasError || Boolean(fileError) || (!fileLoading && !fileUrl);
 
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
@@ -111,7 +119,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
       {/* Main Viewer Area */}
       <div className="flex-1 overflow-auto p-4 sm:p-8 flex items-center justify-center relative bg-[#0A0A0A]">
-        {hasError ? (
+        {showError ? (
           <div className="bg-[#111111] border border-red-500/20 rounded-xl p-8 max-w-md text-center space-y-4 shadow-xl">
             <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-400 border border-red-500/20 flex items-center justify-center mx-auto">
               <AlertCircle className="w-6 h-6" />
@@ -129,9 +137,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               Close
             </button>
           </div>
+        ) : fileLoading || !fileUrl ? (
+          <div className="flex flex-col items-center gap-3 text-[#8B8B8F] py-12">
+            <Loader2 className="w-7 h-7 animate-spin text-[#7C6AF7]" />
+            <span className="text-xs font-medium">Loading document...</span>
+          </div>
         ) : (
           <Document
-            file={doc.cloudinaryUrl}
+            file={fileUrl}
             onLoadSuccess={onDocumentLoadSuccess}
             onLoadError={onDocumentLoadError}
             loading={
@@ -154,7 +167,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       </div>
 
       {/* Bottom Controls / Toolbar Bar */}
-      {!hasError && (
+      {!showError && (
         <div className="h-14 px-4 bg-[#111111] border-t border-[#2A2A2A] flex items-center justify-between shrink-0 text-xs text-[#EDEDEE]">
           {/* Zoom Controls */}
           <div className="flex items-center gap-1.5">

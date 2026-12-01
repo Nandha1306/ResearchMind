@@ -12,8 +12,22 @@ export const authApi = {
     return response.data;
   },
 
-  logout: async (): Promise<{ success: boolean }> => {
-    const response = await axiosInstance.post<{ success: boolean }>("/auth/logout");
+  /**
+   * Revoke a refresh token server-side.
+   *
+   * The token MUST be sent in the body -- auth-service deletes the matching
+   * RefreshToken document by value, so calling this with no body returns 200
+   * while revoking nothing.
+   */
+  logout: async (refreshToken: string): Promise<{ success: boolean }> => {
+    // No automatic refresh-and-retry: a retry would resend THIS (by then
+    // rotated) refresh token and revoke nothing. signOutClientSession handles
+    // an expired access token itself.
+    const response = await axiosInstance.post<{ success: boolean }>(
+      "/auth/logout",
+      { refreshToken },
+      { skipAuthRefresh: true }
+    );
     return response.data;
   },
 

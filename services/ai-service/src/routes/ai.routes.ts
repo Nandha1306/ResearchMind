@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authenticate } from "../../../auth-service/src/middlewares/auth.middleware";
+import { authenticate } from "../../../../packages/shared/auth/authenticate";
 import { validate } from "../../../../packages/validation/validation";
 import {
   semanticSearchSchema,
@@ -10,6 +10,10 @@ import {
   queryStreamHandler,
   getSessionsHandler,
 } from "../controllers/query.controller";
+
+import { summarizeMeeting } from "../controllers/meeting.controller";
+import { summarizeMeetingSchema } from "../../../../packages/validation/schemas/ai.schema";
+import { requireWorkspaceMembership } from "../middlewares/workspace.middleware";
 
 const router = Router();
 
@@ -34,6 +38,14 @@ router.get(
   "/sessions/workspace/:workspaceId",
   authenticate,
   getSessionsHandler
+);
+
+router.post(
+  "/summarize-meeting",
+  authenticate,
+  requireWorkspaceMembership,
+  validate(summarizeMeetingSchema),
+  summarizeMeeting
 );
 
 export default router;
