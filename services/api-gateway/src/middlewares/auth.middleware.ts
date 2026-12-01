@@ -1,13 +1,19 @@
 import { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
+import { requireSecret } from "../../../../packages/shared/config/secrets";
+import { verifyAccessToken } from "../../../../packages/shared/auth/access-token";
 
-interface JwtPayload {
-  userId: string;
+/* Resolved at module load: the gateway must not verify tokens with a default. */
+const ACCESS_SECRET = requireSecret("JWT_ACCESS_SECRET");
+
+export interface AuthenticatedRequest extends Request {
+  user?: {
+    userId: string;
+  };
 }
 
 /** Verify access token before forwarding protected requests. */
 export const authenticate = (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ) => {
@@ -22,12 +28,20 @@ export const authenticate = (
     }
 
     const token = authHeader.split(" ")[1];
-    const secret = process.env.JWT_ACCESS_SECRET || "researchmind_access_secret";
 
-    jwt.verify(
-      token,
-      secret
-    ) as JwtPayload;
+    // Shared verifier: HS256 pinned, userId must be a 24-hex id (SEC-019).
+    const decoded = verifyAccessToken(token, ACCESS_SECRET);
+
+    /*
+     * Attach the caller so downstream gateway middleware can key on them.
+     *
+     * The payload was previously verified and then thrown away, which meant
+     * `req.user` never existed at the gateway and the per-user rate limiters
+     * silently degraded to per-IP -- everyone behind one NAT shared a single
+     * AI budget. This does not weaken anything: each service still verifies
+     * the token independently and derives its own identity from it.
+     */
+    req.user = { userId: decoded.userId };
 
     next();
   } catch {

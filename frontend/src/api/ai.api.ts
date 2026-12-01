@@ -1,6 +1,6 @@
-import axiosInstance, { API_URL } from "./axios";
-import { useAuthStore } from "../store/auth.store";
+import axiosInstance, { API_URL, ensureFreshToken } from "./axios";
 import type { AISessionHistoryItem } from "../utils/sse";
+import type { MeetingSummary, SummarizeMeetingRequest } from "../types/task.types";
 
 export interface AIQueryRequest {
   workspaceId: string;
@@ -22,13 +22,9 @@ export const streamAiQuery = async (
   request: AIQueryRequest,
   signal?: AbortSignal
 ): Promise<ReadableStreamDefaultReader<Uint8Array>> => {
-  const token = useAuthStore.getState().accessToken;
+  let token = await ensureFreshToken();
 
-  if (!token) {
-    throw new Error("Authentication required. Please sign in to query workspace documents.");
-  }
-
-  const response = await fetch(`${API_URL}/ai/query`, {
+  let response = await fetch(`${API_URL}/ai/query`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -38,12 +34,31 @@ export const streamAiQuery = async (
     signal,
   });
 
+  // 401: renew the access token (shared with axios, P1-A12) and retry once.
+  // Passing the rejected token lets a refresh that already happened elsewhere
+  // be reused. ensureFreshToken's errors carry the right message: "session
+  // expired" only when the session really ended.
+  if (response.status === 401) {
+    token = await ensureFreshToken(true, token);
+    response = await fetch(`${API_URL}/ai/query`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(request),
+      signal,
+    });
+  }
+
   if (!response.ok) {
     let errorMessage = `HTTP ${response.status}: Failed to initialize AI query stream`;
     try {
       const errorJson = await response.json();
       if (errorJson.message) errorMessage = errorJson.message;
-    } catch {}
+    } catch {
+      // A non-JSON error body: keep the HTTP status message.
+    }
 
     if (response.status === 401) {
       errorMessage = "Your session has expired. Please sign in again.";
@@ -77,4 +92,12 @@ export const searchWorkspaceVectors = async (
 ): Promise<VectorSearchResult[]> => {
   const response = await axiosInstance.post("/ai/search", request);
   return response.data.data || [];
+};
+
+/** Summarize raw meeting notes into structured summary and action items using Grok LLM. */
+export const summarizeMeeting = async (
+  request: SummarizeMeetingRequest
+): Promise<MeetingSummary> => {
+  const response = await axiosInstance.post("/ai/summarize-meeting", request);
+  return response.data.data;
 };

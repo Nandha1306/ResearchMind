@@ -231,6 +231,277 @@
             "example": "pdf"
           }
         }
+      },
+      "CreateBoardDto": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Sprint 1 Board"
+          }
+        }
+      },
+      "UpdateBoardDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Updated Board Name"
+          }
+        }
+      },
+      "BoardResponse": {
+        "type": "object",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e789"
+          },
+          "workspaceId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e123"
+          },
+          "name": {
+            "type": "string",
+            "example": "Sprint 1 Board"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SummarizeMeetingDto": {
+        "type": "object",
+        "required": ["workspaceId", "text"],
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e123"
+          },
+          "text": {
+            "type": "string",
+            "example": "Meeting date: August 20, 2026. Attendees: Nandha, Priya and Arjun..."
+          }
+        }
+      },
+      "MeetingActionItem": {
+        "type": "object",
+        "properties": {
+          "task": { "type": "string", "example": "Run final benchmark comparison" },
+          "assignee": { "type": "string", "example": "Arjun" },
+          "due": { "type": "string", "example": "2026-08-25" }
+        }
+      },
+      "MeetingSummaryResponse": {
+        "type": "object",
+        "properties": {
+          "meeting_date": { "type": "string", "example": "2026-08-20" },
+          "attendees": { "type": "array", "items": { "type": "string" }, "example": ["Nandha", "Priya", "Arjun"] },
+          "summary": { "type": "string", "example": "Team reviewed progress and assigned documentation updates." },
+          "decisions": { "type": "array", "items": { "type": "string" }, "example": ["Finish task activity implementation"] },
+          "action_items": { "type": "array", "items": { "$ref": "#/components/schemas/MeetingActionItem" } },
+          "open_questions": { "type": "array", "items": { "type": "string" }, "example": ["Do AI tasks need manual approval?"] },
+          "next_meeting": { "type": "string", "example": "2026-08-25" }
+        }
+      },
+      "CreateTaskDto": {
+        "type": "object",
+        "required": ["boardId", "title"],
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e789"
+          },
+          "title": {
+            "type": "string",
+            "example": "Implement user authentication flow"
+          },
+          "description": {
+            "type": "string",
+            "example": "Add JWT token rotation and auth middleware"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["todo", "in_progress", "done"],
+            "example": "todo"
+          },
+          "priority": {
+            "type": "string",
+            "enum": ["low", "medium", "high"],
+            "example": "high"
+          },
+          "assigneeId": {
+            "type": "string",
+            "nullable": true,
+            "example": "60d5ecb8b5c9c22b88e1e456"
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "parentTaskId": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "BulkCreateTasksDto": {
+        "type": "object",
+        "required": ["tasks"],
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateTaskDto"
+            },
+            "minItems": 1,
+            "maxItems": 50
+          }
+        }
+      },
+      "UpdateTaskDto": {
+        "type": "object",
+        "properties": {
+          "boardId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["todo", "in_progress", "done"]
+          },
+          "priority": {
+            "type": "string",
+            "enum": ["low", "medium", "high"]
+          },
+          "assigneeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "parentTaskId": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "TaskResponse": {
+        "type": "object",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e999"
+          },
+          "workspaceId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e123"
+          },
+          "boardId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e789"
+          },
+          "title": {
+            "type": "string",
+            "example": "Implement user authentication flow"
+          },
+          "description": {
+            "type": "string",
+            "example": "Add JWT token rotation and auth middleware"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["todo", "in_progress", "done"],
+            "example": "in_progress"
+          },
+          "priority": {
+            "type": "string",
+            "enum": ["low", "medium", "high"],
+            "example": "high"
+          },
+          "assigneeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "parentTaskId": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdBy": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e456"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TaskActivityResponse": {
+        "type": "object",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e777"
+          },
+          "workspaceId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e123"
+          },
+          "taskId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e999"
+          },
+          "userId": {
+            "type": "string",
+            "example": "60d5ecb8b5c9c22b88e1e456"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["created", "status_changed", "assigned", "due_date_set", "priority_changed", "comment"],
+            "example": "status_changed"
+          },
+          "payload": {
+            "type": "object",
+            "example": { "from": "todo", "to": "in_progress" }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   },
@@ -537,46 +808,6 @@
         }
       }
     },
-    "/api/documents": {
-      "post": {
-        "summary": "Create document metadata record in MongoDB",
-        "tags": ["Documents"],
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateDocumentDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Document metadata created successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": { "type": "boolean", "example": true },
-                    "data": { "$ref": "#/components/schemas/DocumentResponse" }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized"
-          }
-        }
-      }
-    },
     "/api/documents/workspace/{workspaceId}": {
       "get": {
         "summary": "Get all documents for a workspace",
@@ -664,6 +895,342 @@
           "404": {
             "description": "Document not found"
           }
+        }
+      }
+    },
+    "/api/tasks/workspaces/{workspaceId}/boards": {
+      "post": {
+        "summary": "Create a new Kanban board inside a workspace",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Workspace ID" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateBoardDto" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Board created successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": { "$ref": "#/components/schemas/BoardResponse" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden - Not a member of this workspace" }
+        }
+      },
+      "get": {
+        "summary": "Get all Kanban boards for a workspace",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Workspace ID" }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of workspace boards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/BoardResponse" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" }
+        }
+      }
+    },
+    "/api/tasks/workspaces/{workspaceId}/boards/{id}": {
+      "get": {
+        "summary": "Get single board by ID",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Board details returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": { "$ref": "#/components/schemas/BoardResponse" }
+                  }
+                }
+              }
+            }
+          },
+          "404": { "description": "Board not found" }
+        }
+      },
+      "patch": {
+        "summary": "Update board by ID",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateBoardDto" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Board updated successfully" },
+          "404": { "description": "Board not found" }
+        }
+      },
+      "delete": {
+        "summary": "Delete board by ID",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Board deleted successfully" },
+          "404": { "description": "Board not found" }
+        }
+      }
+    },
+    "/api/tasks/workspaces/{workspaceId}/tasks": {
+      "post": {
+        "summary": "Create a new task inside a workspace board",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateTaskDto" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Task created successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": { "$ref": "#/components/schemas/TaskResponse" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error or invalid board/parent task reference" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" }
+        }
+      },
+      "get": {
+        "summary": "Get all tasks for a workspace (optionally filtered by boardId)",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "boardId", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Filter tasks by Board ID" }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of workspace tasks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/TaskResponse" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/workspaces/{workspaceId}/tasks/{id}": {
+      "get": {
+        "summary": "Get single task by ID",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Task details returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": { "$ref": "#/components/schemas/TaskResponse" }
+                  }
+                }
+              }
+            }
+          },
+          "404": { "description": "Task not found" }
+        }
+      },
+      "patch": {
+        "summary": "Update task by ID",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTaskDto" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Task updated successfully" },
+          "404": { "description": "Task not found" }
+        }
+      },
+      "delete": {
+        "summary": "Delete task by ID",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Task deleted successfully" },
+          "404": { "description": "Task not found" }
+        }
+      }
+    },
+    "/api/tasks/workspaces/{workspaceId}/tasks/bulk": {
+      "post": {
+        "summary": "Bulk create tasks inside workspace boards with prevalidation and activity logging",
+        "tags": ["Tasks & Boards"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BulkCreateTasksDto" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "All tasks created successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/TaskResponse" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error or prevalidation failure for board/parent task reference" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden - Not a member of this workspace" }
+        }
+      }
+    },
+    "/api/ai/summarize-meeting": {
+      "post": {
+        "summary": "Summarize raw meeting notes into structured summary and action items using Grok LLM",
+        "tags": ["AI & Search"],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeMeetingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Structured meeting summary generated successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": { "$ref": "#/components/schemas/MeetingSummaryResponse" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation failure" },
+          "401": { "description": "Unauthorized - Missing or invalid JWT" },
+          "403": { "description": "Forbidden - Not a member of this workspace" },
+          "500": { "description": "Unexpected server error" }
         }
       }
     },
@@ -758,6 +1325,40 @@
           "403": {
             "description": "Forbidden - Not a member of this workspace"
           }
+        }
+      }
+    },
+    "/api/tasks/workspaces/{workspaceId}/tasks/{id}/activities": {
+      "get": {
+        "summary": "Get activity/history timeline for a specific task",
+        "tags": ["Tasks"],
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of task activities returned in chronological order (newest first)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean", "example": true },
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/TaskActivityResponse" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid resource ID" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden - Not a member of this workspace" },
+          "404": { "description": "Task not found" }
         }
       }
     }

@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from "react";
+import React, { Suspense, lazy, useState, useMemo } from "react";
 import { useWorkspaceStore } from "../store/workspace.store";
-import { useWorkspaceDocuments, useUploadDocument } from "../hooks/useDocuments";
+import { useIsWorkspaceOwner } from "../hooks/useWorkspaceRole";
+import { useWorkspaceDocuments, useUploadDocument, useDeleteDocument, useReindexDocument } from "../hooks/useDocuments";
 import { DocumentToolbar } from "../components/documents/DocumentToolbar";
 import type { FilterOption } from "../components/documents/DocumentToolbar";
 import { DocumentGrid } from "../components/documents/DocumentGrid";
@@ -8,22 +9,63 @@ import { DocumentSkeleton } from "../components/documents/DocumentSkeleton";
 import { DocumentEmptyState } from "../components/documents/DocumentEmptyState";
 import { DocumentErrorState } from "../components/documents/DocumentErrorState";
 import { UploadDocumentModal } from "../components/documents/UploadDocumentModal";
-import { PdfViewerModal } from "../components/documents/PdfViewerModal";
 import type { DocumentItem } from "../types/document.types";
-import { Plus, FileText, Sparkles } from "lucide-react";
+import { Plus, FileText, Sparkles, AlertCircle, X } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { ListTruncatedNotice } from "../components/ui/ListTruncatedNotice";
+
+// ARC-011: react-pdf and pdf.js load only when a PDF is opened.
+const PdfViewerModal = lazy(() =>
+  import("../components/documents/PdfViewerModal").then((m) => ({ default: m.PdfViewerModal }))
+);
 
 export const DocumentsPage: React.FC = () => {
   const { currentWorkspace } = useWorkspaceStore();
   const workspaceId = currentWorkspace?._id;
+  const isOwner = useIsWorkspaceOwner();
 
-  const { data: documents = [], isLoading, isError, error, refetch } = useWorkspaceDocuments(workspaceId);
+  const { data: documents = [], truncated, isLoading, isError, error, refetch } = useWorkspaceDocuments(workspaceId);
   const uploadMutation = useUploadDocument(workspaceId);
+  const deleteMutation = useDeleteDocument(workspaceId);
+  const reindexMutation = useReindexDocument(workspaceId);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterOption>("all");
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [selectedPdf, setSelectedPdf] = useState<DocumentItem | null>(null);
+
+  /*
+   * Delete / re-index feedback (P1-A22): a document with a request in flight
+   * is busy (its buttons are disabled, so a double click sends one request),
+   * and a failure is shown with the server's reason instead of being dropped.
+   */
+  const [busyDocumentIds, setBusyDocumentIds] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const runDocumentAction = async (
+    doc: DocumentItem,
+    mutation: typeof deleteMutation | typeof reindexMutation,
+    verb: "delete" | "re-index"
+  ) => {
+    if (busyDocumentIds.includes(doc._id)) return;
+    setActionError(null);
+    setBusyDocumentIds((prev) => [...prev, doc._id]);
+    // mutateAsync per call: per-call `mutate` callbacks only fire for the most
+    // recent call, which would leave an earlier document stuck as busy.
+    try {
+      await mutation.mutateAsync(doc._id);
+    } catch (err) {
+      const serverMessage = (err as { response?: { data?: { message?: string } } })
+        .response?.data?.message;
+      setActionError(
+        `Could not ${verb} "${doc.originalName}": ${
+          serverMessage || (err as Error)?.message || "Please try again."
+        }`
+      );
+    } finally {
+      setBusyDocumentIds((prev) => prev.filter((id) => id !== doc._id));
+    }
+  };
 
   // Client-side local search & filter algorithm
   const filteredDocuments = useMemo(() => {
@@ -51,14 +93,14 @@ export const DocumentsPage: React.FC = () => {
       {/* 1. Header Section */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#7C6AF7]/12 text-[#7C6AF7] text-[10px] font-bold border border-[#7C6AF7]/20 select-none">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-bg text-accent-primary text-[10px] font-bold border border-accent-primary/20 select-none">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Workspace Knowledge Base</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#EDEDEE] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-text-primary tracking-tight">
             Documents
           </h1>
-          <p className="text-[13px] text-[#8B8B8F]">
+          <p className="text-[13px] text-text-secondary">
             Research papers, reports, notes and project files.
           </p>
         </div>
@@ -66,7 +108,7 @@ export const DocumentsPage: React.FC = () => {
         {/* Header Action Button */}
         <Button
           onClick={() => setIsUploadModalOpen(true)}
-          className="bg-[#7C6AF7] hover:bg-[#9B8DF9] text-white text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 transition-all cursor-pointer shadow-sm self-start sm:self-auto"
+          className="bg-accent-primary hover:bg-accent-hover text-white text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 transition-all cursor-pointer shadow-sm self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           <span>Upload document</span>
@@ -95,19 +137,45 @@ export const DocumentsPage: React.FC = () => {
             filteredCount={filteredDocuments.length}
           />
 
+          {truncated && <ListTruncatedNotice shown={documents.length} noun="documents" />}
+
+          {actionError && (
+            <div
+              role="alert"
+              className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-center gap-2"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="flex-1">{actionError}</span>
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                className="p-0.5 rounded hover:bg-destructive/10 cursor-pointer"
+                aria-label="Dismiss"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Document Grid or No Results Message */}
           {filteredDocuments.length > 0 ? (
             <DocumentGrid
               documents={filteredDocuments}
               onSelectDocument={(doc) => setSelectedPdf(doc)}
+              // Owner only (SEC-010): members get no delete control.
+              onDeleteDocument={
+                isOwner ? (doc) => void runDocumentAction(doc, deleteMutation, "delete") : undefined
+              }
+              onReindexDocument={(doc) => void runDocumentAction(doc, reindexMutation, "re-index")}
+              busyDocumentIds={busyDocumentIds}
             />
           ) : (
-            <div className="p-8 bg-[#111111] border border-[#2A2A2A] rounded-xl text-center space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-[#1A1A1A] text-[#8B8B8F] flex items-center justify-center mx-auto">
+            <div className="p-8 bg-bg-surface border border-border-default rounded-xl text-center space-y-3 shadow-sm">
+              <div className="w-10 h-10 rounded-xl bg-bg-elevated text-text-muted flex items-center justify-center mx-auto">
                 <FileText className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-semibold text-[#EDEDEE]">No matching documents found</h3>
-              <p className="text-[12px] text-[#8B8B8F]">
+              <h3 className="text-sm font-semibold text-text-primary">No matching documents found</h3>
+              <p className="text-[12px] text-text-secondary">
                 Try adjusting your search query or filter selection.
               </p>
               <button
@@ -115,7 +183,7 @@ export const DocumentsPage: React.FC = () => {
                   setSearchQuery("");
                   setActiveFilter("all");
                 }}
-                className="text-[12px] text-[#7C6AF7] hover:underline font-semibold cursor-pointer pt-1"
+                className="text-[12px] text-accent-primary hover:underline font-semibold cursor-pointer pt-1"
               >
                 Reset search & filters
               </button>
@@ -134,10 +202,12 @@ export const DocumentsPage: React.FC = () => {
 
       {/* 4. In-App PDF Viewer Modal */}
       {selectedPdf && (
-        <PdfViewerModal
-          document={selectedPdf}
-          onClose={() => setSelectedPdf(null)}
-        />
+        <Suspense fallback={null}>
+          <PdfViewerModal
+            document={selectedPdf}
+            onClose={() => setSelectedPdf(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
