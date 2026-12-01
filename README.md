@@ -1,0 +1,563 @@
+# ResearchMind
+
+**An AI research workspace for student project teams.** Upload your papers and reports, ask questions answered only from your own documents with cited sources, turn meeting notes into tasks, and track the work on a Kanban board.
+
+[![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)](https://expressjs.com)
+[![MongoDB](https://img.shields.io/badge/MongoDB-7.0-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com)
+[![Redis](https://img.shields.io/badge/Redis-7.4-DC382D?logo=redis&logoColor=white)](https://redis.io)
+[![Pinecone](https://img.shields.io/badge/Pinecone-vector%20DB-000000)](https://www.pinecone.io)
+[![Voyage AI](https://img.shields.io/badge/Voyage%20AI-embeddings-5A4FCF)](https://www.voyageai.com)
+[![LLM](https://img.shields.io/badge/LLM-Groq%20%7C%20xAI-F55036)](https://console.groq.com)
+
+---
+
+## Contents
+
+- [Why ResearchMind](#why-researchmind)
+- [Features](#features)
+- [Architecture](#architecture)
+- [How it works](#how-it-works)
+- [Engineering highlights](#engineering-highlights)
+- [Tech stack](#tech-stack)
+- [Data model](#data-model)
+- [API overview](#api-overview)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Testing and CI](#testing-and-ci)
+- [Project status](#project-status)
+- [Further documentation](#further-documentation)
+
+---
+
+## Why ResearchMind
+
+A student team's project knowledge ends up scattered across drives, chat threads and email: papers, reports, meeting notes. Answering a question like *"what did we decide about the sensor choice?"* means someone digs through weeks of history.
+
+ResearchMind puts that material in one workspace per team and makes it searchable by meaning:
+
+1. **Store** the team's PDF and DOCX documents in a private, shared workspace.
+2. **Ask** questions in plain language. Answers come from the team's own documents (retrieval-augmented generation) and are streamed back with their sources.
+3. **Act**: turn raw meeting notes into a structured summary and import the action items as tasks on a Kanban board.
+
+---
+
+## Features
+
+| Area | What it does |
+|------|--------------|
+| **Accounts** | Register, log in and log out. Short-lived access tokens with rotating refresh tokens and reuse detection. |
+| **Team workspaces** | Create a workspace, or join one with an 8-character invite code. The owner can remove and readmit members, and removing a member rotates the invite code. All data is isolated per workspace. |
+| **Documents** | Upload PDF or DOCX files (up to 10 MB). Text is extracted, the original is stored privately, and the document is indexed in the background. Indexing status is shown live, with re-index and delete. PDFs open in an in-app viewer. |
+| **AI Q&A (RAG)** | Ask a question across the workspace's documents. The answer streams token by token over Server-Sent Events, with source citations, Markdown and LaTeX rendering, a stop button and per-user history. |
+| **Meeting summarizer** | Paste meeting notes and get structured JSON back: summary, attendees, decisions, action items, open questions and next meeting. Selected action items can be imported to a board in one idempotent bulk request. |
+| **Task management** | Boards, tasks, subtasks, priorities, due dates and assignees (who must be workspace members), plus a per-task activity log. Drag-and-drop Kanban with optimistic updates. |
+| **Overview dashboard** | Indexed-document, Q&A-session and member counts, the latest Q&A answer, and the workspace invite code. |
+
+---
+
+## Architecture
+
+ResearchMind is an **npm-workspaces monorepo**: a React single-page app and six TypeScript/Express services behind an API gateway. Each service owns its own MongoDB database and can only read and write that one database. Data owned by another service is fetched over HTTP.
+
+```mermaid
+flowchart LR
+    Browser["React SPA<br/>(Vite)"]
+
+    subgraph Edge
+        GW["API Gateway :5000<br/>JWT check · rate limits · CORS · path guard"]
+    end
+
+    subgraph Services
+        AUTH["Auth :5001"]
+        WS["Workspace :5002"]
+        DOC["Document :5003"]
+        TASK["Task :5004"]
+        AI["AI :5006<br/>+ embedding worker"]
+    end
+
+    subgraph Data
+        MA[("auth DB")]
+        MW[("workspace DB")]
+        MD[("document DB")]
+        MT[("task DB")]
+        MAI[("ai DB")]
+        R[("Redis<br/>rate limits + job queue")]
+    end
+
+    subgraph External
+        CLD["Cloudinary<br/>(private files)"]
+        VOY["Voyage AI<br/>(embeddings)"]
+        PC[("Pinecone<br/>namespace per workspace")]
+        LLM["Groq / xAI<br/>(OpenAI-compatible API)"]
+    end
+
+    Browser -->|"REST · multipart · SSE"| GW
+    GW --> AUTH & WS & DOC & TASK & AI
+    GW -.-> R
+
+    DOC & TASK & AI -->|"membership check"| WS
+    WS -->|"internal: user lookup"| AUTH
+    WS -->|"internal: unassign tasks"| TASK
+    DOC -->|"RPUSH job"| R
+    R -->|"BLPOP"| AI
+    AI -->|"internal: claim · source · status · live docs"| DOC
+    DOC -->|"internal: delete vectors"| AI
+
+    AUTH --> MA
+    WS --> MW
+    DOC --> MD
+    TASK --> MT
+    AI --> MAI
+    DOC --> CLD
+    AI --> VOY & PC & LLM
+```
+
+| Service | Port | Responsibility |
+|---------|------|----------------|
+| `api-gateway` | 5000 | The only public entry point. Verifies the access token, applies Redis-backed rate limits and CORS, rejects non-canonical paths, strips spoofable headers, assigns request IDs and proxies to the services. Optional Swagger UI. |
+| `auth-service` | 5001 | Users, password hashing, access and refresh tokens, refresh rotation, login throttling. |
+| `workspace-service` | 5002 | Workspaces, invite codes, membership checks and member management. It is the authority every other service asks "is this user a member?". |
+| `document-service` | 5003 | Upload validation, sandboxed text extraction, private file storage, document records, the embedding job lifecycle and the recovery sweep. |
+| `task-service` | 5004 | Boards, tasks, subtasks, activity log and idempotent bulk import. |
+| `ai-service` | 5006 | Embedding worker, retrieval, streamed RAG answers, Q&A history and the meeting summarizer. The worker can also run as a separate process (`start:worker`). |
+
+**Two kinds of calls between services:**
+
+- **On behalf of a user:** the service forwards the user's own bearer token. Example: a membership check against workspace-service.
+- **Internal:** `/internal/*` routes that require a shared `X-Internal-Token`, which is compared in constant time. The gateway never proxies `/internal/*`, and the internal services bind to `127.0.0.1` by default.
+
+---
+
+## How it works
+
+### 1. Document ingestion and indexing
+
+Upload returns immediately. Indexing happens in the background through a Redis queue, and the browser polls the document's status.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant G as Gateway
+    participant D as Document service
+    participant R as Redis queue
+    participant W as Embedding worker (AI service)
+    participant V as Voyage AI
+    participant P as Pinecone
+
+    B->>G: POST /api/documents/upload (file, workspaceId)
+    G->>D: proxy (JWT verified, rate limited)
+    D->>D: membership check, magic-byte check
+    D->>D: extract text in a sandboxed child process
+    D->>D: store original privately on Cloudinary
+    D->>D: save Document (status: pending)
+    D->>R: RPUSH {documentId, workspaceId}
+    D-->>B: 201 Created (pending)
+    W->>R: BLPOP
+    W->>D: claim job (atomic, returns fencing token)
+    W->>D: fetch extracted text (valid claim only)
+    W->>W: chunk (~400 tokens, 60 overlap)
+    W->>V: embed chunks in batches
+    W->>P: delete old vectors, upsert new ones (namespace = workspaceId)
+    W->>D: report "indexed" (accepted only with the current token)
+    B->>G: poll document list until status is final
+```
+
+Document status moves through a small state machine. MongoDB holds the state durably, so a lost queue message only delays indexing; the document is never stuck.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: upload
+    [*] --> failed: no extractable text
+    pending --> indexing: worker claims (attempt +1)
+    indexing --> indexed: vectors written
+    indexing --> failed: error or timeout
+    failed --> indexing: recovery sweep re-queues (max 3 attempts)
+    indexing --> indexing: stale claim (>15 min) reclaimed
+    indexed --> pending: manual re-index
+    failed --> pending: manual re-index
+```
+
+### 2. Asking a question (RAG over SSE)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant A as AI service
+    participant WS as Workspace service
+    participant V as Voyage AI
+    participant P as Pinecone
+    participant D as Document service
+    participant L as Groq / xAI
+
+    B->>A: POST /api/ai/query {workspaceId, query, topK} (via gateway)
+    A->>WS: is this user a member?
+    A-->>B: event: start
+    A->>V: embed the query
+    A->>P: query the workspace namespace (topK 1–10, default 5)
+    A->>A: drop low-relevance matches and other embedding models
+    A->>D: which of these documents still exist? (fails closed)
+    A-->>B: event: sources
+    A->>L: streamed chat completion (temperature 0.2)
+    loop each token
+        L-->>A: delta
+        A-->>B: event: token
+    end
+    A->>A: audit [Source N] citations
+    A->>A: save session (only if completed)
+    A-->>B: event: done {sessionId, unverifiedCitations}
+```
+
+The stream sends a heartbeat every 15 s and has an idle timeout between tokens. If generation fails part-way, the client gets an `error` event with a `partial` flag. If the client disconnects, the LLM request is aborted and nothing is saved.
+
+### 3. Meeting notes to tasks
+
+1. The user pastes notes (10–50,000 characters).
+2. `POST /api/ai/summarize-meeting` asks the LLM for JSON output and rejects truncated responses. The output is validated against a zod schema, so the UI only ever receives well-formed data. This endpoint does not stream.
+3. The user picks action items and a board. The frontend sends them to `POST /api/tasks/workspaces/:id/tasks/bulk` with an `importKey`. Repeating the same import is a no-op (`replayed: true`), and a different payload under the same key is rejected with `409`.
+
+---
+
+## Engineering highlights
+
+### Security and multi-tenancy
+
+- **Defense in depth on identity.** The gateway verifies the JWT (HS256 pinned) and every service verifies it again. Bypassing the gateway therefore grants nothing.
+- **Workspace isolation at every layer:**
+  - Each request is checked live against workspace-service: `400` for a malformed id, `403` for a non-member, `503` if the check cannot run.
+  - Each workspace's vectors live in their own Pinecone namespace.
+  - Retrieved chunks are re-checked against live document records, so vectors of deleted documents are never shown.
+- **Refresh-token rotation with reuse detection:**
+  - Refresh tokens are stored only as SHA-256 hashes, with a TTL index.
+  - Each refresh atomically claims the presented token and issues a new pair.
+  - Reusing a rotated token revokes every session the user has. The exception is a short grace window for concurrent refreshes, where the second request is only rejected.
+  - Token lifetime bounds are enforced at startup.
+- **Login hardening:**
+  - Per-IP gateway limits.
+  - A per-account throttle stored in MongoDB.
+  - bcrypt comparison against a dummy hash for unknown emails, so response timing does not reveal whether an account exists.
+- **Edge hardening at the gateway:**
+  - A canonical-path guard rejects `//`, dot segments, encoded slashes and control characters.
+  - Client-supplied `X-Internal-Token` and `X-Forwarded-*` headers are stripped.
+  - `X-Powered-By` is removed from responses.
+  - Helmet headers and a CORS allow-list. A wildcard is refused at startup.
+  - Validated `TRUST_PROXY` settings.
+- **Prompt-injection mitigation.** Retrieved text is wrapped in nonce-tagged `<source-…>` blocks, neutralized, and treated as untrusted data in the system prompt.
+- **Least-privilege infrastructure:**
+  - Each service gets its own MongoDB user with `readWrite` on its own database only.
+  - Redis requires a password.
+  - Docker ports are bound to `127.0.0.1`.
+  - Services refuse to boot with missing, placeholder, short (<32 characters) or known-weak secrets.
+- **Log and error redaction.** Credentials in URIs, JWTs, API keys and auth headers are redacted from logs. Clients receive fixed messages for provider errors.
+
+### Reliable background processing
+
+- **Pointer-only jobs.** The queue carries `{documentId, workspaceId}` only, never document text.
+- **Atomic claim with a fencing token** (`claimSequence`). A slow or duplicate worker cannot overwrite a newer result. Running a second competing worker process is safe.
+- **Recovery sweep.** It runs at startup and every 5 minutes, re-queues stalled or failed documents (up to 3 attempts), defers when the backlog is large, and finishes interrupted deletions. The Redis list's at-most-once delivery is made reliable by durable state in MongoDB.
+- **Consistent deletes.** Vectors are deleted before the document record. If vector deletion fails, the delete is rolled back and the client gets `503`.
+
+### Safe document parsing
+
+- File-type check by extension **and** magic bytes.
+- PDF and DOCX extraction runs in a **sandboxed child process**. It has no secrets in its environment, heap and memory caps, and a hard timeout with `SIGKILL`.
+- DOCX archives are pre-checked for entry count and compression ratio (zip-bomb protection) before parsing.
+- A concurrency gate limits extraction to 2 running and 8 queued. Extracted text is capped at 2 million characters.
+- Uploaded originals are **private** Cloudinary assets with random IDs. The browser only gets a file through an authenticated streaming endpoint, never a storage URL.
+
+### Streaming and resilience
+
+- SSE with named events, heartbeats, idle and total timeouts, disconnect-driven abort and an explicit `partial` flag. The client treats only a `done` event as a complete answer.
+- The gateway's upstream timeout is an **idle** timeout that resets on every chunk, so long streamed answers are not cut off.
+- Rate limiters **fail open** if Redis is down, so a cache outage does not take the API offline. Health endpoints report the degraded state.
+- Graceful shutdown on `SIGINT`/`SIGTERM` drains HTTP and SSE connections, then closes the worker, MongoDB and Redis in order.
+
+### Frontend session handling
+
+- **Single-flight token refresh.** Concurrent `401`s share one refresh call.
+- **Cross-tab coordination** through the Web Locks API and `storage` events. Tabs adopt tokens another tab already rotated instead of triggering reuse detection.
+- A network error or `5xx` during refresh keeps the user signed in. Only an explicit rejection signs them out.
+- **Hardened Markdown rendering:** no raw HTML, no images, http(s) links only, and KaTeX with `trust: false`. Production builds carry a Content-Security-Policy, and the pdf.js worker is self-hosted.
+
+### Data integrity
+
+- **Idempotent bulk import:** at most 50 tasks, all-or-nothing through a compensating rollback, with a payload hash plus `importKey`.
+- **Subtask safety:** parent-chain cycles are rejected and nesting is capped at 20 levels.
+- **Cursor pagination** (`limit`, `nextCursor`, `hasMore`) on document, board, task, activity and history lists.
+
+---
+
+## Tech stack
+
+| Layer | Technologies |
+|-------|--------------|
+| **Frontend** | React 19, TypeScript, Vite 8, React Router 7, Zustand, TanStack Query, Axios, Tailwind CSS 4, Radix UI / shadcn, react-hook-form + zod, @dnd-kit, react-pdf, react-markdown + remark-gfm + remark-math + rehype-katex |
+| **Backend** | Node.js 22, TypeScript, Express 5, Mongoose 9, zod, jsonwebtoken, bcryptjs, multer, pdf-parse, mammoth, ioredis |
+| **Gateway** | http-proxy-middleware, express-rate-limit + rate-limit-redis, helmet, swagger-ui-express |
+| **AI / RAG** | Voyage AI embeddings (`voyage-3`, 1024-dim), Pinecone, LangChain (text splitter, Voyage client), OpenAI SDK against Groq (`openai/gpt-oss-120b` by default) or xAI (`grok-4.5` by default) |
+| **Data** | MongoDB 7.0 (one database per service), Redis 7.4 (rate limits, job queue), Cloudinary (private file storage) |
+| **Tooling** | npm workspaces, Docker Compose (infrastructure), Node test runner via `tsx`, ESLint, GitHub Actions |
+
+---
+
+## Data model
+
+Each service owns its own database. No service reads another service's database.
+
+```mermaid
+erDiagram
+    USER ||--o{ REFRESH_TOKEN : "has sessions"
+    WORKSPACE ||--o{ DOCUMENT : contains
+    WORKSPACE ||--o{ BOARD : contains
+    BOARD ||--o{ TASK : contains
+    TASK ||--o{ TASK : "subtasks (parentTaskId)"
+    TASK ||--o{ TASK_ACTIVITY : "history"
+    WORKSPACE ||--o{ AI_SESSION : "Q&A history"
+    DOCUMENT ||--o{ VECTOR : "chunks (Pinecone)"
+
+    USER { string name string email string password_bcrypt }
+    REFRESH_TOKEN { string tokenHash date rotatedAt date expiresAt }
+    WORKSPACE { string name string ownerId string inviteCode array members }
+    DOCUMENT { string originalName string fileType string embeddingStatus int embeddingAttempts int claimSequence }
+    BOARD { string workspaceId string name }
+    TASK { string title string status string priority string assigneeId date dueDate string importKey }
+    TASK_ACTIVITY { string taskId string action object payload }
+    AI_SESSION { string userId string query string answer array sources string aiModel }
+    VECTOR { string id "documentId-chunk-N" string text int chunkIndex }
+```
+
+| Database | Collections |
+|----------|-------------|
+| auth | `users`, `refreshtokens` (TTL), `loginthrottles` (TTL) |
+| workspace | `workspaces` (members, invite code, removed members) |
+| document | `documents` (metadata, extracted text, embedding state, soft delete) |
+| task | `boards`, `tasks`, `taskactivities` |
+| ai | `aisessions` |
+| Pinecone | one namespace per workspace. Vector id `<documentId>-chunk-<n>`, with metadata `documentId`, `workspaceId`, `uploadedBy`, `fileType`, `chunkIndex`, `text`, `embeddingModel` |
+| Redis | `rl:*` rate-limit counters, `researchmind:embedding:jobs` list |
+
+Task fields: `status` is `todo | in_progress | done`, and `priority` is `low | medium | high`.
+
+---
+
+## API overview
+
+All routes go through the gateway at `http://localhost:5000/api`. Every route except register, login and refresh needs `Authorization: Bearer <accessToken>`.
+
+**Response envelope:**
+
+- Success: `{ "success": true, "data": …, "message"?: … }`
+- Error: `{ "success": false, "message": …, "errors"?: [...] }`
+- Paged lists also carry `meta: { limit, nextCursor, hasMore }`.
+
+| Area | Endpoints |
+|------|-----------|
+| **Auth** | `POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `GET /auth/me` |
+| **Workspaces** | `POST /workspaces` · `GET /workspaces` · `POST /workspaces/join` · `GET /workspaces/:id` · `GET /workspaces/:id/membership` · `GET /workspaces/:id/members` · `DELETE /workspaces/:id/members/:userId` · `POST /workspaces/:id/members/:userId/readmit` |
+| **Documents** | `POST /documents/upload` · `GET /documents/workspace/:workspaceId` · `GET /documents/:id` · `GET /documents/:id/file` · `POST /documents/:id/reindex` · `DELETE /documents/:id` |
+| **Boards** | `POST`, `GET /tasks/workspaces/:wid/boards` · `GET`, `PATCH`, `DELETE /tasks/workspaces/:wid/boards/:id` |
+| **Tasks** | `POST`, `GET /tasks/workspaces/:wid/tasks` · `POST /tasks/workspaces/:wid/tasks/bulk` · `GET`, `PATCH`, `DELETE /tasks/workspaces/:wid/tasks/:id` · `GET /tasks/workspaces/:wid/tasks/:id/activities` |
+| **AI** | `POST /ai/query` (SSE) · `POST /ai/search` · `GET /ai/sessions/workspace/:workspaceId` · `POST /ai/summarize-meeting` |
+
+**Gateway rate limits:**
+
+| Scope | Limit |
+|-------|-------|
+| Login | 5 failed attempts per 15 min per IP |
+| Register | 3 per hour per IP |
+| All auth routes | 60 per min per IP |
+| AI query and search (shared) | 30 per hour per user |
+| Meeting summarizer | 20 per hour per user |
+| Everything else | 100 per min per user |
+
+The full reference, including request bodies, status codes and internal routes, is in [docs/reference/api.md](docs/reference/api.md). Swagger UI is served at `http://localhost:5000/api-docs` when the gateway runs with `API_DOCS_ENABLED=true`.
+
+---
+
+## Project structure
+
+```
+ResearchMind/
+├── frontend/                  React SPA (Vite)
+│   └── src/
+│       ├── api/               Axios client, auth interceptors, SSE client
+│       ├── components/        UI, documents, tasks, workspace, layout
+│       ├── pages/             Overview, Documents, AI Researcher, Meeting Notes, Kanban
+│       ├── lib/               Token refresh coordinator, cross-tab session sync
+│       ├── store/             Zustand stores (auth, workspace)
+│       └── utils/             SSE parser, stream reader, status polling
+├── services/
+│   ├── api-gateway/           Proxy, JWT check, rate limits, path guard
+│   ├── auth-service/          Users, tokens, rotation, login throttle
+│   ├── workspace-service/     Workspaces, invite codes, membership
+│   ├── document-service/      Upload, sandboxed extraction, queue producer, recovery sweep
+│   ├── task-service/          Boards, tasks, activity, bulk import
+│   ├── ai-service/            RAG, SSE answers, summarizer, embedding worker
+│   └── notification-service/  Empty placeholder (not implemented)
+├── packages/
+│   ├── shared/                Auth middleware, membership client, errors, redaction,
+│   │                          lifecycle (listen/mongo/redis/shutdown), paging, CORS
+│   └── validation/            zod schemas (auth, workspace, task, ai) + validate()
+├── tests/                     80 test files (unit, integration, timing) + helpers
+├── docker/mongo/              Per-service MongoDB user provisioning script
+├── docker-compose.yml         MongoDB + Redis (loopback only, credentials required)
+├── docker-compose.tools.yml   Optional mongo-express
+├── scripts/ci/                CI helpers (infra wait, TAP checks, report scan)
+├── .github/workflows/ci.yml   CI pipeline
+└── docs/                      Architecture, security, API, env vars, ADRs, testing
+```
+
+---
+
+## Getting started
+
+### Prerequisites
+
+- **Node.js** `>=22.12 <23` (`.nvmrc`: `22.14.0`) and **npm** `>=10.9 <11`
+- **Docker** with Compose v2 (for MongoDB and Redis)
+- Accounts and API keys for:
+  - **Cloudinary**
+  - **Voyage AI**
+  - **Pinecone**: create an index with **dimension 1024** and the **cosine** metric
+  - **Groq** or **xAI**
+
+### 1. Clone and install
+
+```bash
+git clone https://github.com/Nandha1306/ResearchMind.git
+cd ResearchMind
+npm install          # one install covers frontend/, services/* and packages/*
+```
+
+### 2. Start MongoDB and Redis
+
+```bash
+cp -n .env.example .env   # fill in every value: root, Redis and per-service MongoDB credentials
+docker compose up -d
+```
+
+There are no default credentials, so Compose refuses to start while any value is empty.
+
+- Each service's MongoDB user is created when the data volume is first initialised.
+- Service passwords must be at least 16 characters, using `A-Z a-z 0-9 . _ ~ -` only (for example, `openssl rand -hex 24`).
+
+### 3. Configure the services
+
+Copy each example file and fill it in:
+
+```bash
+for d in services/api-gateway services/auth-service services/workspace-service \
+         services/document-service services/task-service services/ai-service frontend; do
+  cp -n "$d/.env.example" "$d/.env"
+done
+```
+
+On PowerShell, `Copy-Item` has no no-clobber switch, so check that each `.env` does not already exist before copying.
+
+Secrets must be at least 32 characters. Generate them with `openssl rand -hex 48` or `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
+
+| Variable | Used by | Notes |
+|----------|---------|-------|
+| `JWT_ACCESS_SECRET` | all six services | **Required.** Must be the same value everywhere. |
+| `JWT_REFRESH_SECRET` | auth | **Required.** Must differ from the access secret. |
+| `INTERNAL_SERVICE_TOKEN` | auth, workspace, document, task, ai | **Required.** Must be the same value everywhere. |
+| `MONGO_URI` | auth, workspace, document, task, ai | **Required.** Use that service's own user and database from the root `.env`. |
+| `REDIS_URL` | gateway, document, ai | `redis://:<REDIS_PASSWORD>@127.0.0.1:6379` |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | document | **Required** for uploads. |
+| `VOYAGE_API_KEY` | ai | **Required.** Optional: `VOYAGE_MODEL` (default `voyage-3`), `VOYAGE_EMBEDDING_DIMENSION` (default `1024`). |
+| `PINECONE_API_KEY`, `PINECONE_INDEX` | ai | **Required.** The index dimension must match the embedding dimension, or ai-service will not start. |
+| `XAI_API_KEY` or `GROQ_API_KEY` | ai | **Required.** A `gsk_` key selects Groq. Optional: `XAI_MODEL`, `XAI_BASE_URL`, `MIN_RELEVANCE_SCORE` (default `0.2`). |
+| `*_SERVICE_URL` | gateway, workspace, document, task, ai | Service addresses. The defaults match the ports above. |
+| `ACCESS_TOKEN_EXPIRES`, `REFRESH_TOKEN_EXPIRES` | auth | Defaults `5m` (max `15m`) and `7d` (max `30d`). |
+| `CORS_ORIGIN`, `TRUST_PROXY`, `API_DOCS_ENABLED` | gateway | Optional. Without `CORS_ORIGIN`, only localhost origins are allowed. |
+| `VITE_API_URL` | frontend | Default `http://localhost:5000/api` |
+
+Every variable is described in [docs/reference/environment-variables.md](docs/reference/environment-variables.md).
+
+### 4. Run
+
+```bash
+npm run dev            # all six services + the frontend
+npm run dev:services   # backend only
+npm run dev:ai         # a single service (also: dev:gateway, dev:auth, dev:workspace, dev:doc, dev:task, dev:frontend)
+```
+
+Open **http://localhost:5173**, register, then create a workspace or join one with an invite code.
+
+---
+
+## Testing and CI
+
+The test suite uses **Node's built-in test runner** (`node:test` via `tsx`). It runs against **real, disposable MongoDB and Redis** instances. External providers (Cloudinary, Voyage, Pinecone, the LLM) are always replaced with stubs.
+
+```bash
+# Point the tests at DISPOSABLE instances on loopback, on non-default ports (27017 and 6379 are refused)
+TEST_MONGO_URI=mongodb://127.0.0.1:27095 TEST_REDIS_URL=redis://127.0.0.1:6395 npm test
+# npm test runs the unit + integration suites, then the serialized timing suites
+npm run typecheck:tests
+npm run lint
+```
+
+The **80 test files** cover:
+
+- Gateway security: path guard, CORS, header stripping, rate limits, trust proxy, upstream timeouts
+- JWT hardening, refresh rotation and expiry, login throttling and timing
+- Workspace isolation and owner permissions
+- RAG context isolation and live-document filtering
+- SSE streaming, disconnects and heartbeats
+- The PDF/DOCX extraction sandbox and upload limits
+- The embedding job lifecycle
+- Log redaction
+- Compose security and repository hygiene
+- Frontend helper modules: the stream parser, token refresh and CSP
+
+See [docs/testing.md](docs/testing.md) for the file-by-file map.
+
+**GitHub Actions** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has five jobs:
+
+| Job | Checks |
+|-----|--------|
+| `static` | Lockfile integrity, typecheck of every service, the frontend and the tests, ESLint with a warning ratchet, no `.only` tests |
+| `build` | Builds all services and the frontend. Verifies the CSP meta tag is present and that the pdf.js worker is not loaded from a CDN. |
+| `test` | Runs the unit and timing suites against authenticated MongoDB 7.0 and password-protected Redis 7.4, with minimum test-count floors and no unexpected skips |
+| `compose-runtime` | Brings up the real Compose stack and verifies its security properties |
+| `audit` | `npm audit` on production dependencies |
+
+---
+
+## Project status
+
+**Implemented:** everything described above.
+
+**Not implemented yet:**
+
+- AI agent with tool calling, literature-review generator, report drafter and onboarding summary.
+  - The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders in the UI.
+- Real-time chat or WebSockets, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub.
+- Password reset, Google sign-in and profile editing. The buttons say "coming soon".
+- Markdown and TXT ingestion. Only PDF and DOCX are accepted.
+- Multi-turn conversation memory in Q&A. Each question is answered on its own.
+- Workspace roles beyond owner and member, and expiring invite codes.
+- Service Dockerfiles and a deployment setup. Compose runs only the infrastructure (MongoDB and Redis).
+
+The external providers (Cloudinary, Voyage AI, Pinecone, Groq/xAI) are exercised only through stubs in the automated tests.
+
+---
+
+## Further documentation
+
+| Topic | Document |
+|-------|----------|
+| System architecture | [docs/architecture/system-architecture.md](docs/architecture/system-architecture.md) |
+| Security model | [docs/architecture/security.md](docs/architecture/security.md) |
+| Documents, embeddings and RAG | [docs/architecture/documents-and-ai.md](docs/architecture/documents-and-ai.md) |
+| Background jobs | [docs/operations/background-jobs.md](docs/operations/background-jobs.md) |
+| API reference | [docs/reference/api.md](docs/reference/api.md) |
+| Environment variables | [docs/reference/environment-variables.md](docs/reference/environment-variables.md) |
+| Developer onboarding | [docs/onboarding.md](docs/onboarding.md) |
+| Testing | [docs/testing.md](docs/testing.md) |
+| Architecture decision records | [docs/adr/](docs/adr/) |
