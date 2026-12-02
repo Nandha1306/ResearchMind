@@ -32,6 +32,19 @@ export const ragQuerySchema = z.object({
   sessionId: z.string().max(100).optional(),
 });
 
+/** Longest agent instruction (Phase 5). */
+export const MAX_AGENT_INSTRUCTION_LENGTH = 2000;
+
+/** POST /api/ai/agent: one natural-language instruction for the AI agent. */
+export const agentRunSchema = z.object({
+  workspaceId: workspaceIdSchema,
+  instruction: z
+    .string()
+    .trim()
+    .min(3, "Instruction must contain at least 3 characters")
+    .max(MAX_AGENT_INSTRUCTION_LENGTH, `Instruction cannot exceed ${MAX_AGENT_INSTRUCTION_LENGTH} characters`),
+});
+
 export const summarizeMeetingSchema = z.object({
   workspaceId: workspaceIdSchema,
   text: z
