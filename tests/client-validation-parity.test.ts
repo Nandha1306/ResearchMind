@@ -103,3 +103,36 @@ describe("ISS-050 (iii): the create-workspace form enforces the server's 3..100-
     assert.match(modal, /maxLength=\{MAX_WORKSPACE_NAME_LENGTH\}/);
   });
 });
+
+describe("Phase 5: the client note form matches the server's note rules", () => {
+  test("same note types, labels and limits", async () => {
+    const client = await import("../frontend/src/lib/validations/note.schema.ts");
+    const server = await import("../packages/validation/schemas/note.schema");
+    assert.deepStrictEqual([...client.NOTE_TYPES], [...server.NOTE_TYPES]);
+    assert.deepStrictEqual(client.NOTE_TYPE_LABELS, server.NOTE_TYPE_LABELS);
+    assert.strictEqual(client.MAX_NOTE_TITLE_LENGTH, server.MAX_NOTE_TITLE_LENGTH);
+    assert.strictEqual(client.MAX_NOTE_CONTENT_LENGTH, server.MAX_NOTE_CONTENT_LENGTH);
+  });
+
+  test("same verdict on valid and invalid notes", async () => {
+    const { createNoteFormSchema } = await import("../frontend/src/lib/validations/note.schema.ts");
+    const { createNoteSchema } = await import("../packages/validation/schemas/note.schema");
+    const WS = "665f1c2b9d3e4a00aaaa0801";
+    const cases: Array<[string, { title: string; content: string; noteType: string }, boolean]> = [
+      ["valid", { title: "Summary", content: "# Text", noteType: "note" }, true],
+      ["every type", { title: "T", content: "x", noteType: "report_section" }, true],
+      ["blank title", { title: "   ", content: "x", noteType: "note" }, false],
+      ["title at the limit", { title: "t".repeat(200), content: "x", noteType: "note" }, true],
+      ["title over the limit", { title: "t".repeat(201), content: "x", noteType: "note" }, false],
+      ["control character in title", { title: "Bell\u0007", content: "x", noteType: "note" }, false],
+      ["blank content", { title: "T", content: " \n ", noteType: "note" }, false],
+      ["content at the limit", { title: "T", content: "c".repeat(50_000), noteType: "note" }, true],
+      ["content over the limit", { title: "T", content: "c".repeat(50_001), noteType: "note" }, false],
+      ["unknown type", { title: "T", content: "x", noteType: "diary" }, false],
+    ];
+    for (const [name, input, expected] of cases) {
+      assert.strictEqual(createNoteFormSchema.safeParse(input).success, expected, `client: ${name}`);
+      assert.strictEqual(createNoteSchema.safeParse({ workspaceId: WS, ...input }).success, expected, `server: ${name}`);
+    }
+  });
+});

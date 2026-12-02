@@ -1,12 +1,30 @@
 import { Response } from "express";
 import { asyncHandler } from "../../../../packages/shared/errors/asyncHandler";
-import { getWorkspaceDocuments, getDocumentById, deleteDocument, reindexDocument, claimDocumentForEmbedding } from "../services/document.service";
+import { getWorkspaceDocuments, getDocumentById, deleteDocument, reindexDocument, claimDocumentForEmbedding, createNote } from "../services/document.service";
 import { checkWorkspaceMembership, assertWorkspaceOwner } from "../utils/workspace-checker";
 import { Document } from "../models/Document";
 import { AppError } from "../../../../packages/shared/errors/AppError";
 import { toClientDocument, toClientDocuments } from "../utils/document-serializer";
 import { parseListPage } from "../../../../packages/shared/http/list-page";
 import { DOCUMENT_LIST_MAX } from "../services/document.service";
+
+/**
+ * POST /api/documents/notes { workspaceId, title, content, noteType? }
+ * (Phase 5). Members only; the body is validated by createNoteSchema.
+ */
+export const createNoteHandler = asyncHandler(async (req: any, res: Response) => {
+  const userId = req.user?.userId || req.user?.id;
+  if (!userId) {
+    return res.status(401).json({ success: false, message: "Authentication required" });
+  }
+  const { workspaceId, title, content, noteType } = req.body;
+  const isMember = await checkWorkspaceMembership(workspaceId, userId, req.headers.authorization);
+  if (!isMember) {
+    return res.status(403).json({ success: false, message: "Access denied. You are not a member of this workspace." });
+  }
+  const note = await createNote({ workspaceId, userId: String(userId), title, content, noteType });
+  return res.status(201).json({ success: true, message: "Note created", data: toClientDocument(note) });
+});
 
 /** Return all documents for a workspace. */
 export const getDocuments = asyncHandler(

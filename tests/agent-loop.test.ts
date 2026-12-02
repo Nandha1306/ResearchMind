@@ -176,7 +176,17 @@ describe("agent loop: answers and tool steps", () => {
     assert.strictEqual(result.answer, "Hello from the agent.");
     assert.deepStrictEqual(events.map((e) => e.event), ["answer"]);
     const names = llmCalls[0].tools.map((t: any) => t.function.name).sort();
-    assert.deepStrictEqual(names, ["get_team_members", "list_documents", "list_tasks", "read_document", "search_knowledge_base"]);
+    // Phase 5 PR 2 added list_boards (read) and the write tools create_task / create_document.
+    assert.deepStrictEqual(names, [
+      "create_document",
+      "create_task",
+      "get_team_members",
+      "list_boards",
+      "list_documents",
+      "list_tasks",
+      "read_document",
+      "search_knowledge_base",
+    ]);
     // Every tool schema is a JSON object schema without the $schema key.
     for (const t of llmCalls[0].tools) {
       assert.strictEqual(t.function.parameters.type, "object");
@@ -410,7 +420,11 @@ describe("agent loop: edge cases", () => {
     script = [calls(toolCall("c1", "list_tasks", {})), answer("The task service did not answer.")];
     const started = Date.now();
     const { result, events } = await runWith();
-    assert.ok(Date.now() - started < 4000, "the tool timeout bounded the wait");
+    // About 1 s when idle. The bound only has to prove the configured 1 s
+    // timeout applied instead of the 20 s default, with room for heavy CPU
+    // load (several suites, including a Vite build, run in parallel).
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 15_000, `the tool timeout bounded the wait (took ${elapsed} ms)`);
     assert.strictEqual(result.status, "completed");
     assert.strictEqual(events[1].data.ok, false);
     assert.strictEqual(events[1].data.summary, "The task service is unavailable right now.");

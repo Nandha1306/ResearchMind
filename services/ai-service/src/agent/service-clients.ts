@@ -27,7 +27,9 @@ const statusError = (service: ServiceName, status: number): AgentToolError => {
   if (status === 401) return new AgentToolError("The user's session is no longer valid.");
   if (status === 403) return new AgentToolError("Access denied for this workspace or item.");
   if (status === 404 || status === 410) return new AgentToolError("Not found (it may have been deleted).");
-  if (status === 400) return new AgentToolError("The request was rejected as invalid.");
+  if (status === 400 || status === 413) return new AgentToolError("The request was rejected as invalid.");
+  if (status === 409) return new AgentToolError("This change conflicts with an earlier one.");
+  if (status === 429) return new AgentToolError("Too many requests right now; please try again later.");
   return new AgentToolError(`The ${service} service is unavailable right now.`);
 };
 
@@ -35,12 +37,15 @@ const request = async (
   service: ServiceName,
   path: string,
   headers: Record<string, string>,
-  ctx: Pick<AgentContext, "signal">
+  ctx: Pick<AgentContext, "signal">,
+  payload?: unknown
 ): Promise<any> => {
   let response: Response;
   try {
     response = await fetch(`${urls[service]()}${path}`, {
-      headers,
+      method: payload === undefined ? "GET" : "POST",
+      headers: payload === undefined ? headers : { ...headers, "Content-Type": "application/json" },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
       signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(agentLimits.toolTimeoutMs())]),
     });
   } catch (error) {
@@ -56,6 +61,13 @@ const request = async (
 /** GET a public route of `service` as the user (their own token). */
 export const getAsUser = (service: ServiceName, path: string, ctx: AgentContext) =>
   request(service, path, { Authorization: ctx.authHeader }, ctx);
+
+/**
+ * POST to a public route of `service` as the user (their own token). Used
+ * only by the approval step (agent-approval.service.ts), never in the loop.
+ */
+export const postAsUser = (service: ServiceName, path: string, body: unknown, ctx: AgentContext) =>
+  request(service, path, { Authorization: ctx.authHeader }, ctx, body);
 
 export interface DocumentText {
   documentId: string;

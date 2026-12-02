@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { agentLimits } from "../agent.config";
 import { getDocumentText } from "../service-clients";
-import { AgentToolError, type AgentTool } from "./types";
+import { AgentToolError, type AgentReadTool } from "./types";
 
 const schema = z.object({
   document_id: z
@@ -18,7 +18,7 @@ type Result = { documentId: string; title: string; text: string; totalChars: num
  * (AGENT_READ_DOCUMENT_CHARS). document-service refuses documents of other
  * workspaces (403) and deleted ones (410).
  */
-export const readDocument: AgentTool<Args, Result> = {
+export const readDocument: AgentReadTool<Args, Result> = {
   name: "read_document",
   description:
     "Read the extracted text of one document in the workspace (long documents are truncated). Prefer search_knowledge_base for specific facts; use this to summarise or review a whole document.",

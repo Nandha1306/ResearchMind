@@ -45,6 +45,18 @@ export const agentRunSchema = z.object({
     .max(MAX_AGENT_INSTRUCTION_LENGTH, `Instruction cannot exceed ${MAX_AGENT_INSTRUCTION_LENGTH} characters`),
 });
 
+/**
+ * POST /api/ai/agent/runs/:runId/approve: optionally only some of the
+ * proposed actions (ids "a1", "a2", ...); omitted means all of them.
+ */
+export const agentApproveSchema = z.object({
+  actionIds: z
+    .array(z.string().regex(/^a\d{1,3}$/, "Invalid action id"))
+    .min(1, "Select at least one action")
+    .max(50)
+    .optional(),
+});
+
 export const summarizeMeetingSchema = z.object({
   workspaceId: workspaceIdSchema,
   text: z

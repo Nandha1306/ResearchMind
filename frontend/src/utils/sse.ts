@@ -2,7 +2,7 @@ export interface AISource {
   documentId: string;
   chunkIndex: number;
   score: number;
-  fileType: "pdf" | "docx";
+  fileType: "pdf" | "docx" | "note";
 }
 
 export interface AISessionHistoryItem {

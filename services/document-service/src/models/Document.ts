@@ -19,10 +19,18 @@ const documentSchema = new Schema(
       required: true,
     },
 
+    /** "note" (Phase 5): Markdown written in the app; no stored file. */
     fileType: {
       type: String,
       required: true,
-      enum: ["pdf", "docx"],
+      enum: ["pdf", "docx", "note"],
+    },
+
+    /** Kind of note (fileType "note" only; null for uploads). */
+    noteType: {
+      type: String,
+      enum: ["note", "meeting_summary", "literature_review", "report_section", null],
+      default: null,
     },
 
     fileSize: {

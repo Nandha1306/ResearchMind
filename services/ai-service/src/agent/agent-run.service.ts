@@ -1,4 +1,4 @@
-import { AgentRun, type IAgentStep, type AgentRunStatus } from "../models/AgentRun";
+import { AgentRun, type IAgentAction, type IAgentStep, type AgentRunStatus } from "../models/AgentRun";
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
 import { afterCursor, pageSort, toPage, type ListPageRequest } from "../../../../packages/shared/http/list-page";
 
@@ -10,6 +10,8 @@ export interface SaveAgentRunInput {
   status: AgentRunStatus;
   errorCode: string | null;
   steps: IAgentStep[];
+  actions: IAgentAction[];
+  expiresAt: Date | null;
   rounds: number;
   aiModel: string;
   durationMs: number;
