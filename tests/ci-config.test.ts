@@ -221,6 +221,20 @@ describe("CI workflow: static and build jobs (W6-CI-02/03/10/13, A-21)", () => {
     assert.match(all, /npm run lint/);
     assert.match(all, /tests\/lint-ratchet\.test\.ts/);
     assert.match(runOf("static", "No focused tests"), /grep -RnE/);
+    // The focused-test pattern catches a focused call and an "only" key set to
+    // true, but not a key that merely ends in "_only" (Phase 5 PR 1 false
+    // positive). Samples are assembled at run time so this file itself never
+    // matches the CI grep.
+    const ere = /grep -RnE '([^']+)' tests/.exec(runOf("static", "No focused tests"))?.[1];
+    assert.ok(ere, "focused-test grep pattern not found");
+    const focused = new RegExp(ere.replace(/\[:alnum:\]/g, "A-Za-z0-9"), "m");
+    const ONLY = "only";
+    for (const line of [`test.${ONLY}("x", () => {})`, `describe.${ONLY}("x", () => {})`, `test("x", { ${ONLY}: true }, () => {})`, `  ${ONLY}: true,`]) {
+      assert.match(line, focused, line);
+    }
+    for (const line of ['{ overdue_only: true }', 'readonly_only: true', 'const notonly = 1']) {
+      assert.doesNotMatch(line, focused, line);
+    }
     // Wave 6 Stage E (W6-R6-09): the only npm install allowed is the exact
     // lock-only drift check (asserted below); no other install, no audit fix.
     const occurrences = all.split("npm install --package-lock-only --ignore-scripts").length - 1;
