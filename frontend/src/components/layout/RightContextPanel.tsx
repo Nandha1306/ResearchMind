@@ -61,6 +61,7 @@ export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible 
     const path = location.pathname;
     if (path.startsWith("/dashboard/documents")) return "Document Base";
     if (path.startsWith("/dashboard/ai-researcher")) return "Vector Search";
+    if (path.startsWith("/dashboard/agent")) return "AI Agent";
     if (path.startsWith("/dashboard/tasks")) return "Task Board";
     if (path.startsWith("/dashboard/sources")) return "Knowledge Sources";
     if (path.startsWith("/dashboard/analytics")) return "Workspace Insights";

@@ -17,22 +17,30 @@ export interface VectorSearchResult {
   fileType: "pdf" | "docx" | "note";
 }
 
-/** Initiate an authenticated SSE stream query to the API Gateway. */
-export const streamAiQuery = async (
-  request: AIQueryRequest,
-  signal?: AbortSignal
+/**
+ * POST to an SSE endpoint of the API Gateway with the access token and return
+ * the stream reader (shared by the AI Researcher and the AI agent).
+ * `tooManyMessage` is shown for 429 when the server sends no message.
+ */
+export const openAuthorizedStream = async (
+  path: string,
+  body: unknown,
+  signal: AbortSignal | undefined,
+  tooManyMessage: string
 ): Promise<ReadableStreamDefaultReader<Uint8Array>> => {
-  let token = await ensureFreshToken();
+  const send = (token: string) =>
+    fetch(`${API_URL}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
 
-  let response = await fetch(`${API_URL}/ai/query`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(request),
-    signal,
-  });
+  let token = await ensureFreshToken();
+  let response = await send(token);
 
   // 401: renew the access token (shared with axios, P1-A12) and retry once.
   // Passing the rejected token lets a refresh that already happened elsewhere
@@ -40,32 +48,26 @@ export const streamAiQuery = async (
   // expired" only when the session really ended.
   if (response.status === 401) {
     token = await ensureFreshToken(true, token);
-    response = await fetch(`${API_URL}/ai/query`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(request),
-      signal,
-    });
+    response = await send(token);
   }
 
   if (!response.ok) {
-    let errorMessage = `HTTP ${response.status}: Failed to initialize AI query stream`;
+    let errorMessage = `HTTP ${response.status}: Failed to start the AI stream`;
+    let serverMessage = "";
     try {
       const errorJson = await response.json();
-      if (errorJson.message) errorMessage = errorJson.message;
+      if (typeof errorJson.message === "string") serverMessage = errorJson.message;
     } catch {
       // A non-JSON error body: keep the HTTP status message.
     }
+    if (serverMessage) errorMessage = serverMessage;
 
     if (response.status === 401) {
       errorMessage = "Your session has expired. Please sign in again.";
     } else if (response.status === 403) {
       errorMessage = "Access denied. You do not have access to this workspace.";
     } else if (response.status === 429) {
-      errorMessage = "Too many requests. Please wait a moment before asking another question.";
+      errorMessage = serverMessage || tooManyMessage;
     }
 
     throw new Error(errorMessage);
@@ -77,6 +79,18 @@ export const streamAiQuery = async (
 
   return response.body.getReader();
 };
+
+/** Initiate an authenticated SSE stream query to the API Gateway. */
+export const streamAiQuery = (
+  request: AIQueryRequest,
+  signal?: AbortSignal
+): Promise<ReadableStreamDefaultReader<Uint8Array>> =>
+  openAuthorizedStream(
+    "/ai/query",
+    request,
+    signal,
+    "Too many requests. Please wait a moment before asking another question."
+  );
 
 /** Retrieve recent MongoDB AI Q&A sessions for the active workspace. */
 export const fetchWorkspaceSessions = async (

@@ -32,6 +32,32 @@ export const saveAgentRun = async (input: SaveAgentRunInput): Promise<string | n
 export const AGENT_RUN_PAGE_DEFAULT = 20;
 export const AGENT_RUN_PAGE_MAX = 100;
 
+/**
+ * Fields the history never returns: the stored action arguments (a proposed
+ * note carries up to 50,000 characters; the preview describes the change), and
+ * the owner id (the history is the caller's own).
+ */
+export const AGENT_RUN_LIST_PROJECTION = "-actions.args -userId -__v";
+
+/**
+ * A stored run as the history shows it (Phase 5, PR 3). A run still awaiting
+ * approval after `expiresAt` is reported as expired, with its proposed actions:
+ * it can no longer be approved (approval would answer 410 and store the same),
+ * so the list must not offer it. Nothing is written here.
+ */
+export const toClientAgentRun = <T extends Record<string, any>>(run: T, now: Date = new Date()): T => {
+  const overdue =
+    run.status === "awaiting_approval" && run.expiresAt != null && new Date(run.expiresAt).getTime() <= now.getTime();
+  if (!overdue) return run;
+  return {
+    ...run,
+    status: "expired",
+    actions: (run.actions ?? []).map((action: Record<string, any>) =>
+      action.status === "proposed" ? { ...action, status: "expired" } : action
+    ),
+  };
+};
+
 /** The caller's own agent runs in a workspace, newest first, cursor-paged (private, like SEC-023). */
 export const getWorkspaceAgentRuns = async (
   workspaceId: string,
@@ -39,8 +65,11 @@ export const getWorkspaceAgentRuns = async (
   page: ListPageRequest = { limit: AGENT_RUN_PAGE_DEFAULT, cursor: null }
 ) => {
   const rows = await AgentRun.find({ workspaceId, userId, ...afterCursor(page.cursor, -1) })
+    .select(AGENT_RUN_LIST_PROJECTION)
     .sort(pageSort(-1))
     .limit(page.limit + 1)
     .lean();
-  return toPage(rows as any[], page.limit);
+  const { data, meta } = toPage(rows as any[], page.limit);
+  const now = new Date();
+  return { data: data.map((run) => toClientAgentRun(run, now)), meta };
 };

@@ -323,4 +323,29 @@ infraDescribe("Phase 5 PR 2: approving an agent run's proposed changes", mongoSk
     assert.strictEqual(done.data.status, "approved");
     assert.deepStrictEqual(received.map((r) => r.path), [`/api/tasks/workspaces/${WS}/tasks/bulk`, "/api/documents/notes"]);
   });
+
+  test("PR 3 history: no action arguments or owner id; a run past its deadline reads as expired without being rewritten", async () => {
+    await AgentRun.deleteMany({});
+    const overdue = await seedRun({ expiresAt: new Date(Date.now() - 1000) });
+    await seedRun({ instruction: "Pending" });
+    const res = await fetch(`${aiApp!.url}/api/ai/agent/runs/workspace/${WS}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    assert.strictEqual(res.status, 200);
+    const { data } = await res.json();
+    assert.strictEqual(data.length, 2);
+    for (const run of data) {
+      assert.ok(!("userId" in run), "owner id");
+      for (const action of run.actions) {
+        assert.ok(!("args" in action), "action arguments");
+        assert.ok(action.preview, "the preview still describes the change");
+      }
+    }
+    const [pending, expired] = data;
+    assert.strictEqual(pending.status, "awaiting_approval");
+    assert.strictEqual(expired._id, overdue._id.toString());
+    assert.strictEqual(expired.status, "expired");
+    assert.ok(expired.actions.every((a: any) => a.status === "expired"));
+    const stored = await AgentRun.findById(overdue._id).lean();
+    assert.strictEqual(stored.status, "awaiting_approval", "reading the history writes nothing");
+    assert.ok(stored.actions[0].args.title, "the stored arguments are kept for approval");
+  });
 });
