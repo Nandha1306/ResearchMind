@@ -5,6 +5,7 @@ import {
   claimEmbeddingHandler,
   getEmbeddingSourceHandler,
   liveDocumentsHandler,
+  getDocumentTextHandler,
 } from "../controllers/document.controller";
 import { asyncHandler } from "../../../../packages/shared/errors/asyncHandler";
 import { requireInternalServiceToken } from "../middlewares/internal-auth.middleware";
@@ -50,6 +51,16 @@ router.post(
   "/documents/live",
   requireInternalServiceToken,
   asyncHandler(liveDocumentsHandler)
+);
+
+/**
+ * The extracted text of one live document (ai-service agent, Phase 5
+ * read_document). ai-service checks the user's workspace membership first.
+ */
+router.get(
+  "/documents/:id/text",
+  requireInternalServiceToken,
+  asyncHandler(getDocumentTextHandler)
 );
 
 export default router;

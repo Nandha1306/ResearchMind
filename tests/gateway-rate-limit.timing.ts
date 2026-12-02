@@ -31,7 +31,7 @@ import { REDIS_DB_OFFSETS, createRedisProxy, deleteKeys, redisSkip, testRedisUrl
 
 setTestSecrets();
 
-const LIMITS = { login: 5, register: 3, aiQuery: 30, aiSummarize: 20, api: 100 };
+const LIMITS = { login: 5, register: 3, aiQuery: 30, aiSummarize: 20, aiAgent: 15, api: 100 };
 const MAX_LATENCY_MS = 1000;
 const RECOVERY_DEADLINE_MS = 10_000;
 const USER = "665f1c2b9d3e4a00dddd0005";
@@ -194,6 +194,18 @@ infraDescribe("Gateway rate limits with a real Redis (SEC-003, RT-001, RT-001b)"
     const summarizePaths = variantsOf("/api/ai/summarize-meeting").flatMap((v) => [v, "/api/ai/summarize-meeting"]);
     for (const path of summarizePaths) await aiQuery(path);
     assert.strictEqual(upstreams.count("ai-summarize"), LIMITS.aiSummarize);
+  });
+
+  test("Phase 5: AI agent runs have their own 15/h limit that holds across path variants", async () => {
+    await deleteKeys(direct, "rl:*");
+    const agentPaths = variantsOf("/api/ai/agent").flatMap((v) => [v, "/api/ai/agent", "/api/ai/agent/"]);
+    while (agentPaths.length < 2 * LIMITS.aiAgent) agentPaths.push("/api/ai/agent");
+    for (const path of agentPaths) await aiQuery(path);
+    assert.strictEqual(upstreams.count("ai-agent"), LIMITS.aiAgent);
+    // The agent budget is separate: AI queries are not consumed by agent runs.
+    const before = upstreams.count("ai-query");
+    await aiQuery("/api/ai/query");
+    assert.strictEqual(upstreams.count("ai-query"), before + 1);
   });
 
   /*

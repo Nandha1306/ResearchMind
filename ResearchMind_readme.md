@@ -73,7 +73,8 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Workspace management | Partially implemented | Owner-only deletes and member removal (with invite rotation) exist; no other roles, rename/delete, leaving or expiring invites |
 | Deployment / DevOps (Phase 9) | Partially implemented | CI and infrastructure-only compose; no Dockerfiles or deployment |
 | Cloudinary storage, Voyage embeddings, Pinecone storage/search, Groq/xAI answers and summaries | Externally unverified (live providers) | Stubbed in every test; answer quality, citations and retrieval relevance unmeasured |
-| AI agent, literature review, report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
+| AI agent | Partially implemented (Phase 5 in progress) | `POST /api/ai/agent` with read-only tools (search, list and read documents, list tasks, team members) over SSE; write tools with approval and the agent page are not built yet |
+| Literature review, report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
 
 ---
 
@@ -171,7 +172,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 |--------|---------|-------------|--------|
 | 📄 Document Ingestion | Upload PDF, DOCX (MD, TXT planned) | Chunking + Embedding pipeline | Implemented for PDF and DOCX only |
 | 🔍 Semantic Search | Natural language Q&A over all documents | RAG — vector similarity search | Implemented |
-| 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | Roadmap / not yet implemented |
+| 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | In progress: backend with read-only tools (`POST /api/ai/agent`); no UI yet |
 | 📚 Literature Review Generator | Auto-generate review from papers | RAG + structured generation | Roadmap / not yet implemented (placeholder page) |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created from meeting action items via bulk creation (no agent) |
@@ -207,7 +208,7 @@ This means:
 
 ### 🔜 AI Agent with Tool Calling (roadmap)
 
-> **Roadmap / not yet implemented.** No agent endpoint or agent UI exists. The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
+> **In progress (Phase 5).** `POST /api/ai/agent` exists with read-only tools (see `docs/reference/api.md` §5a). Creating tasks or documents (with user approval) and the agent page are not built yet. The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
 
 The planned agent uses the LLM's **function calling API** with a ReAct (Reasoning + Acting) loop:
 
@@ -632,7 +633,7 @@ DELETE /internal/vectors/workspaces/:workspaceId/documents/:documentId   Interna
 ```
 The embedding worker runs inside this service's process (a standalone worker is optional: `npm run dev:worker`).
 
-**Roadmap / not yet implemented:** `/ai/agent`, `/ai/generate-review`, `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. Only `/api/ai/query` streams.
+**In progress:** `/api/ai/agent` (SSE, read-only tools; `docs/reference/api.md` §5a). **Roadmap / not yet implemented:** `/ai/generate-review`, `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query` and `/api/ai/agent` stream.
 
 ---
 
@@ -810,7 +811,7 @@ await pinecone.index(INDEX_NAME).namespace(workspaceId).deleteAll();
 
 ## 10. AI Agent System — Deep Dive
 
-> **Roadmap / not yet implemented.** There is no agent endpoint, tool executor or agent UI. The code samples below are design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
+> **Partly implemented (Phase 5).** The agent endpoint, loop and read-only tools exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Write tools with approval and the agent UI are not built yet. The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
 
 ### 10.1 What the Agent Can Do
 
@@ -1816,12 +1817,12 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: not started]
+### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: in progress: backend with read-only tools]
 **Goal:** Agent executes multi-step instructions.
 
-- [ ] `/ai/agent` endpoint with ReAct loop
-- [ ] All 8 agent tools implemented and wired to real services
-- [ ] Agent step streaming (SSE)
+- [x] `/ai/agent` endpoint with ReAct loop (read-only tools; limits, timeouts, private run history)
+- [ ] All 8 agent tools implemented and wired to real services (5 read tools done; `create_task` / `create_document` with approval next; `post_channel_message` waits for chat, Phase 7)
+- [x] Agent step streaming (SSE)
 - [ ] Agent UI: instruction input + step feed + final answer
 - [ ] Test with: "Find all tasks due this week and summarize them"
 
@@ -1879,7 +1880,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [ ] Loading states, error states, empty states throughout
 - [ ] Mobile responsive layout
 - [x] Dark mode toggle
-- [x] GitHub Actions CI (five jobs: `static` with typechecks and the lint gate, `build`, `test`, `compose-runtime`, `audit`; not yet run on GitHub)
+- [x] GitHub Actions CI (five jobs: `static` with typechecks and the lint gate, `build`, `test`, `compose-runtime`, `audit`; green on GitHub since PR #1, 2026-12-01)
 - [ ] Deploy all services to Railway
 - [ ] Deploy React to Vercel
 - [ ] MongoDB Atlas + Upstash Redis + Pinecone Starter

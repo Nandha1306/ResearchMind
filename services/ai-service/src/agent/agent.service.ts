@@ -1,0 +1,304 @@
+import crypto from "crypto";
+import { grokClient, XAI_MODEL } from "../config/grok";
+import { timeouts } from "../config/timeouts";
+import { logLlmFailure, LLM_UNAVAILABLE_MESSAGE } from "../errors/llm.error";
+import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
+import { agentLimits } from "./agent.config";
+import { buildAgentSystemPrompt, wrapToolResult } from "./agent.prompt";
+import { getAsUser } from "./service-clients";
+import { findTool, toolDefinitions } from "./tools/registry";
+import { AgentToolError, type AgentContext } from "./tools/types";
+import type { IAgentStep } from "../models/AgentRun";
+
+/**
+ * The AI agent loop (Phase 5, PR 1: read-only tools).
+ *
+ *   ask the LLM (with the tool list) -> run the tools it requests -> give it
+ *   the results -> repeat, until it answers without a tool call.
+ *
+ * Bounded by AGENT_MAX_ROUNDS, AGENT_MAX_TOOL_CALLS, AGENT_RUN_TIMEOUT_MS
+ * and AGENT_MAX_CONTEXT_CHARS. When a round or tool-call limit is reached the
+ * LLM is asked once more, without tools, to answer from what it has.
+ *
+ * Security:
+ *  - tools act with the caller's own token (services apply their usual rules);
+ *  - only registered tools run; arguments are validated by each tool's zod schema;
+ *  - tool results are wrapped as untrusted data (SEC-011);
+ *  - errors reach the client as fixed codes/messages; details are logged redacted.
+ */
+
+export type AgentEventType = "step" | "step_result" | "answer" | "error" | "done";
+
+export type AgentErrorCode = "LLM_UNAVAILABLE" | "AGENT_TIMEOUT" | "AGENT_EMPTY_ANSWER" | "AGENT_FAILED";
+
+export const AGENT_ERROR_MESSAGES: Record<AgentErrorCode, string> = {
+  LLM_UNAVAILABLE: LLM_UNAVAILABLE_MESSAGE,
+  AGENT_TIMEOUT: "The agent took too long and was stopped. Try a narrower instruction.",
+  AGENT_EMPTY_ANSWER: "The agent could not produce an answer. Please try again.",
+  AGENT_FAILED: "The agent stopped because of an unexpected error. Please try again.",
+};
+
+export interface AgentRunInput {
+  workspaceId: string;
+  userId: string;
+  authHeader: string;
+  instruction: string;
+  emit: (event: AgentEventType, data: unknown) => void;
+  /** Aborted when the client disconnects. */
+  signal: AbortSignal;
+}
+
+export interface AgentRunResult {
+  status: "completed" | "failed" | "aborted";
+  answer: string;
+  errorCode: AgentErrorCode | null;
+  steps: IAgentStep[];
+  rounds: number;
+  limitReached: boolean;
+  aiModel: string;
+}
+
+/** The LLM client (a property so tests can replace it with a scripted fake). */
+export const agentLlm = {
+  complete: (params: any, options: { timeout: number; signal: AbortSignal }) =>
+    grokClient.chat.completions.create(params, options) as Promise<any>,
+};
+
+type Message = Record<string, any>;
+
+const FINAL_ANSWER_REQUEST =
+  "The tool or round limit for this run has been reached. Do not call any more tools. Answer now, as well as you can, from the information gathered so far, and say what you could not check.";
+
+/** Short, safe copy of tool arguments for the client and the stored run. */
+export const sanitiseInput = (args: unknown): Record<string, unknown> => {
+  if (!args || typeof args !== "object") return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args as Record<string, unknown>).slice(0, 10)) {
+    if (typeof value === "string") out[key] = value.length > 200 ? `${value.slice(0, 200)}…` : value;
+    else if (typeof value === "number" || typeof value === "boolean" || value === null) out[key] = value;
+  }
+  return out;
+};
+
+const contentLength = (messages: Message[]) =>
+  messages.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 0) + JSON.stringify(m.tool_calls ?? "").length, 0);
+
+/**
+ * Keep the conversation under the context budget: the oldest tool results are
+ * replaced by a placeholder first (the system prompt, the instruction and the
+ * newest results are kept). Pure; exported for tests.
+ */
+export const fitContext = (messages: Message[], maxChars: number): Message[] => {
+  const out = messages.map((m) => ({ ...m }));
+  for (let i = 0; i < out.length && contentLength(out) > maxChars; i++) {
+    const m = out[i];
+    if (m.role === "tool" && typeof m.content === "string" && !m.content.startsWith("[omitted")) {
+      // Never drop the most recent tool result of the conversation.
+      const isNewest = !out.slice(i + 1).some((later) => later.role === "tool");
+      if (!isNewest) m.content = "[omitted to stay within the context limit; call the tool again if needed]";
+    }
+  }
+  return out;
+};
+
+const llmErrorReason = (error: unknown) => {
+  const e = error as { name?: string; status?: number; message?: string } | null;
+  return e?.name === "AbortError" ||
+    e?.name === "APIConnectionTimeoutError" ||
+    e?.status === 408 ||
+    e?.status === 504 ||
+    /timeout|timed out/i.test(String(e?.message ?? ""))
+    ? ("timeout" as const)
+    : ("request_failed" as const);
+};
+
+const fetchWorkspaceName = async (ctx: AgentContext): Promise<string | null> => {
+  try {
+    const body = await getAsUser("workspace", `/api/workspaces/${encodeURIComponent(ctx.workspaceId)}`, ctx);
+    const name = body?.data?.name;
+    return typeof name === "string" && name.trim() ? name.trim() : null;
+  } catch {
+    return null; // the name is context only; the run continues without it
+  }
+};
+
+export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> => {
+  const timeoutSignal = AbortSignal.timeout(agentLimits.runTimeoutMs());
+  const signal = AbortSignal.any([input.signal, timeoutSignal]);
+  const ctx: AgentContext = {
+    workspaceId: input.workspaceId,
+    userId: input.userId,
+    authHeader: input.authHeader,
+    signal,
+  };
+  const nonce = crypto.randomBytes(8).toString("hex");
+  const steps: IAgentStep[] = [];
+  let rounds = 0;
+  let toolCalls = 0;
+  let limitReached = false;
+
+  const result = (status: AgentRunResult["status"], answer: string, errorCode: AgentErrorCode | null): AgentRunResult => ({
+    status,
+    answer,
+    errorCode,
+    steps,
+    rounds,
+    limitReached,
+    aiModel: XAI_MODEL,
+  });
+
+  const fail = (code: AgentErrorCode): AgentRunResult => {
+    if (input.signal.aborted) return result("aborted", "", null);
+    input.emit("error", { code, message: AGENT_ERROR_MESSAGES[code] });
+    return result("failed", "", code);
+  };
+
+  const workspaceName = await fetchWorkspaceName(ctx);
+  const messages: Message[] = [
+    {
+      role: "system",
+      content: buildAgentSystemPrompt({ workspaceName, today: new Date().toISOString().slice(0, 10), nonce }),
+    },
+    { role: "user", content: input.instruction },
+  ];
+
+  const maxRounds = agentLimits.maxRounds();
+  const maxToolCalls = agentLimits.maxToolCalls();
+
+  while (true) {
+    if (input.signal.aborted) return result("aborted", "", null);
+    if (timeoutSignal.aborted) return fail("AGENT_TIMEOUT");
+
+    // After the last allowed round (or a tool-call limit), one final call without tools.
+    const finalCall = limitReached || rounds >= maxRounds;
+    if (finalCall && !limitReached) limitReached = true;
+    rounds++;
+
+    let response: any;
+    try {
+      response = await agentLlm.complete(
+        {
+          model: XAI_MODEL,
+          messages: fitContext(
+            finalCall ? [...messages, { role: "user", content: FINAL_ANSWER_REQUEST }] : messages,
+            agentLimits.maxContextChars()
+          ),
+          ...(finalCall ? {} : { tools: toolDefinitions(), tool_choice: "auto" }),
+          temperature: 0.1,
+          max_tokens: 1500,
+        },
+        { timeout: timeouts.llmRequestMs(), signal }
+      );
+    } catch (error) {
+      if (input.signal.aborted) return result("aborted", "", null);
+      if (timeoutSignal.aborted) return fail("AGENT_TIMEOUT");
+      logLlmFailure("agent", llmErrorReason(error), error);
+      return fail("LLM_UNAVAILABLE");
+    }
+
+    const message = response?.choices?.[0]?.message;
+    if (!message) {
+      logLlmFailure("agent", "malformed_content");
+      return fail("LLM_UNAVAILABLE");
+    }
+
+    const calls: any[] = finalCall
+      ? []
+      : (Array.isArray(message.tool_calls) ? message.tool_calls : []).filter((c: any) => c?.type === "function" && c.function);
+
+    if (calls.length === 0) {
+      const answer = typeof message.content === "string" ? message.content.trim() : "";
+      if (!answer) {
+        logLlmFailure("agent", "empty_content");
+        return fail("AGENT_EMPTY_ANSWER");
+      }
+      input.emit("answer", { text: answer, limitReached });
+      return result("completed", answer, null);
+    }
+
+    // The assistant turn, rebuilt with only the fields the API needs
+    // (content null when the model sent none, as the OpenAI format expects).
+    messages.push({
+      role: "assistant",
+      content: typeof message.content === "string" && message.content !== "" ? message.content : null,
+      tool_calls: calls.map((c) => ({
+        id: String(c.id),
+        type: "function",
+        function: { name: String(c.function.name), arguments: String(c.function.arguments ?? "{}") },
+      })),
+    });
+
+    for (const call of calls) {
+      if (input.signal.aborted) return result("aborted", "", null);
+      if (timeoutSignal.aborted) return fail("AGENT_TIMEOUT");
+
+      const name = String(call.function.name);
+      const reply = (content: string) => messages.push({ role: "tool", tool_call_id: String(call.id), content });
+
+      if (toolCalls >= maxToolCalls) {
+        limitReached = true;
+        reply(wrapToolResult(name, { error: "Tool call limit reached for this run; not executed." }, nonce, 500));
+        continue;
+      }
+      toolCalls++;
+
+      const index = steps.length + 1;
+      const tool = findTool(name);
+      let parsedArgs: unknown = {};
+      let argError: string | null = null;
+      if (!tool) {
+        argError = `Unknown tool "${name.slice(0, 64)}". Available tools are listed in the tool definitions.`;
+      } else {
+        try {
+          parsedArgs = JSON.parse(String(call.function.arguments || "{}"));
+        } catch {
+          argError = "The tool arguments were not valid JSON.";
+        }
+        if (!argError) {
+          const check = tool.schema.safeParse(parsedArgs);
+          if (check.success) parsedArgs = check.data;
+          else
+            argError = `Invalid arguments: ${check.error.issues
+              .slice(0, 5)
+              .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+              .join("; ")}`;
+        }
+      }
+
+      const input_ = sanitiseInput(parsedArgs);
+      input.emit("step", { index, tool: tool ? tool.name : name.slice(0, 64), input: input_ });
+      const started = Date.now();
+
+      let ok = false;
+      let summary: string;
+      let payload: unknown;
+      if (argError || !tool) {
+        summary = argError ?? "Unknown tool";
+        payload = { error: summary };
+      } else {
+        try {
+          const output = await tool.execute(parsedArgs, ctx);
+          ok = true;
+          summary = tool.summarize(output);
+          payload = output;
+        } catch (error) {
+          if (input.signal.aborted) return result("aborted", "", null);
+          if (timeoutSignal.aborted) return fail("AGENT_TIMEOUT");
+          if (error instanceof AgentToolError) {
+            summary = error.message;
+          } else {
+            console.error(`[ai-service] Agent tool ${tool.name} failed:`, describeErrorForLog(error));
+            summary = "The tool failed unexpectedly.";
+          }
+          payload = { error: summary };
+        }
+      }
+
+      const durationMs = Date.now() - started;
+      const step: IAgentStep = { index, tool: tool ? tool.name : name.slice(0, 64), input: input_, ok, summary: summary.slice(0, 300), durationMs };
+      steps.push(step);
+      input.emit("step_result", { index, ok, summary: step.summary, durationMs });
+      reply(wrapToolResult(step.tool, payload, nonce, agentLimits.toolResultMaxChars()));
+    }
+  }
+};
