@@ -55,7 +55,7 @@ ResearchMind puts that material in one workspace per team and makes it searchabl
 | **Notes** | Write Markdown notes in the app (up to 50,000 characters), typed as **Note**, **Meeting summary**, **Literature review** or **Report section**. Notes sit next to uploads, are indexed for search, can be cited in answers, and open in a safe Markdown viewer. The AI agent can propose notes too. |
 | **AI Q&A (RAG)** | Ask a question across the workspace's documents. The answer streams token by token over Server-Sent Events, with source citations, Markdown and LaTeX rendering, a stop button and per-user history. |
 | **Meeting summarizer** | Paste meeting notes and get structured JSON back: summary, attendees, decisions, action items, open questions and next meeting. Selected action items can be imported to a board in one idempotent bulk request. |
-| **AI agent** *(API; app page in progress)* | Give one instruction in plain language. The agent calls tools step by step (search documents, read a document, list documents, tasks, boards and members) and streams each step live. It can **propose** new tasks (with assignee, due date, priority and board) and new notes; they are created only when the user approves them, and approval is single-use and expires after 10 minutes. The agent acts with the user's own permissions and never sees e-mail addresses. |
+| **AI agent** | Give one instruction in plain language on the **AI Agent** page. The agent calls tools step by step (search documents, read a document, list documents, tasks, boards and members), and the page shows each step live, then the answer. The agent can **propose** new tasks (with assignee, due date, priority and board) and new notes. They appear as approval cards with any warnings and a countdown; you approve all or some of them, or reject them. Approval is single-use and expires after 10 minutes. The agent acts with the user's own permissions and never sees e-mail addresses. Each user sees a private history of their own runs. |
 | **Task management** | Boards, tasks, subtasks, priorities, due dates and assignees (who must be workspace members), plus a per-task activity log. Drag-and-drop Kanban with optimistic updates. |
 | **Overview dashboard** | Indexed-document, Q&A-session and member counts, the latest Q&A answer, and the workspace invite code. |
 
@@ -255,6 +255,8 @@ sequenceDiagram
 | Read (run during the loop) | `search_knowledge_base`, `list_documents`, `read_document`, `list_tasks` (overdue, due soon, status, assignee), `list_boards`, `get_team_members` |
 | Write (proposals only) | `create_task`, `create_document` (a note) |
 
+**In the app** (`/dashboard/agent`), each tool call appears as it happens: a spinner, then a tick or a cross with a one-line summary and its duration. The answer is rendered as safe Markdown. Proposed changes are listed as cards with checkboxes, warnings (for example "no member matches that name") and the time left. After a decision each card shows *done*, *failed* or *rejected*. The history panel reopens past runs, and a run that is still pending can be approved from there.
+
 **Safety by design:**
 
 - **Your permissions only.** The agent calls the other services with the user's own token, so their usual membership and visibility checks apply.
@@ -450,7 +452,7 @@ ResearchMind/
 │   ├── shared/                Auth middleware, membership client, errors, redaction,
 │   │                          lifecycle (listen/mongo/redis/shutdown), paging, CORS
 │   └── validation/            zod schemas (auth, workspace, task, ai, note) + validate()
-├── tests/                     86 test files (unit, integration, timing) + helpers
+├── tests/                     87 test files (unit, integration, timing) + helpers
 ├── docker/mongo/              Per-service MongoDB user provisioning script
 ├── docker-compose.yml         MongoDB + Redis (loopback only, credentials required)
 ├── docker-compose.tools.yml   Optional mongo-express
@@ -550,7 +552,7 @@ npm run typecheck:tests
 npm run lint
 ```
 
-The **86 test files** cover:
+The **87 test files** cover:
 
 - Gateway security: path guard, CORS, header stripping, rate limits, trust proxy, upstream timeouts
 - JWT hardening, refresh rotation and expiry, login throttling and timing
@@ -563,7 +565,7 @@ The **86 test files** cover:
 - The embedding job lifecycle
 - Log redaction
 - Compose security and repository hygiene
-- Frontend helper modules: the stream parser, token refresh and CSP
+- Frontend helper modules: the Q&A and agent stream parsers, the agent page state, token refresh and CSP
 
 See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
@@ -581,11 +583,11 @@ See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
 ## Project status
 
-**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–4 are complete, and **phase 5 (AI agent)** is in progress. The agent backend, its tools, approvals and notes are done; the agent page in the app is next.
+**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–5 are implemented, including **phase 5 (AI agent)**: the tool-calling agent, approvals, notes and the AI Agent page. Next is phase 6, the literature-review generator.
 
 **Not implemented yet:**
 
-- The AI agent page in the app (the agent works through the API today), and posting agent messages to team chat (with chat, phase 7).
+- Posting agent messages to team chat (it comes with chat, phase 7).
 - Literature-review generator, report drafter and onboarding summary.
   - The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders in the UI.
 - Real-time chat or WebSockets, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub.

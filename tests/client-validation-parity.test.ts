@@ -7,7 +7,11 @@ import "./helpers/test-env"; // A-5: dead-port REDIS_URL/MONGO_URI defaults befo
 import { registerSchema as clientRegisterSchema } from "../frontend/src/lib/validations/auth.schema.ts";
 import * as meetingTasks from "../frontend/src/utils/meeting-tasks.ts";
 import { registerSchema as serverRegisterSchema } from "../packages/validation/schemas/auth.schema";
-import { summarizeMeetingSchema } from "../packages/validation/schemas/ai.schema";
+import { summarizeMeetingSchema, agentRunSchema, MAX_AGENT_INSTRUCTION_LENGTH } from "../packages/validation/schemas/ai.schema";
+import {
+  agentInstructionError,
+  MAX_AGENT_INSTRUCTION_LENGTH as CLIENT_MAX_AGENT_INSTRUCTION_LENGTH,
+} from "../frontend/src/lib/validations/agent.schema.ts";
 import { createWorkspaceSchema } from "../packages/validation/schemas/workspace.schema";
 
 /*
@@ -134,5 +138,17 @@ describe("Phase 5: the client note form matches the server's note rules", () => 
       assert.strictEqual(createNoteFormSchema.safeParse(input).success, expected, `client: ${name}`);
       assert.strictEqual(createNoteSchema.safeParse({ workspaceId: WS, ...input }).success, expected, `server: ${name}`);
     }
+  });
+});
+
+describe("Phase 5 PR 3: the client agent instruction rule matches the server (3..2,000 after trim)", () => {
+  test("agentInstructionError agrees with agentRunSchema at every boundary", () => {
+    const workspaceId = "a".repeat(24);
+    for (const instruction of ["", "   ", "ab", "  ab  ", "abc", "x".repeat(2000), ` ${"x".repeat(2000)} `, "x".repeat(2001), "த".repeat(2000), "த".repeat(2001)]) {
+      const server = agentRunSchema.safeParse({ workspaceId, instruction }).success;
+      const client = agentInstructionError(instruction) === null;
+      assert.strictEqual(client, server, `length ${instruction.length}`);
+    }
+    assert.strictEqual(CLIENT_MAX_AGENT_INSTRUCTION_LENGTH, MAX_AGENT_INSTRUCTION_LENGTH);
   });
 });

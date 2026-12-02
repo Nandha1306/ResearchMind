@@ -31,6 +31,8 @@ let script: Array<(params: any, opts: any) => any> = [];
 let llmCalls = 0;
 let saved: any[] = [];
 let findFilters: any[] = [];
+let listProjections: string[] = [];
+let listRows: any[] = [{ _id: "665f1c2b9d3e4a00eeee0601", instruction: "x", createdAt: new Date() }];
 
 const reply = (message: Record<string, unknown>) => () => ({ choices: [{ message: { role: "assistant", ...message } }] });
 const toolCall = (id: string, name: string, args: unknown) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
@@ -78,9 +80,13 @@ before(async () => {
   (AgentRun as any).find = (filter: unknown) => {
     findFilters.push(filter);
     const chain = {
+      select: (projection: string) => {
+        listProjections.push(projection);
+        return chain;
+      },
       sort: () => chain,
       limit: () => chain,
-      lean: async () => [{ _id: "665f1c2b9d3e4a00eeee0601", instruction: "x", createdAt: new Date() }],
+      lean: async () => listRows,
     };
     return chain;
   };
@@ -113,6 +119,8 @@ beforeEach(() => {
   llmCalls = 0;
   saved = [];
   findFilters = [];
+  listProjections = [];
+  listRows = [{ _id: "665f1c2b9d3e4a00eeee0601", instruction: "x", createdAt: new Date() }];
 });
 
 describe("POST /api/ai/agent: validation and access", () => {
@@ -242,6 +250,33 @@ describe("GET /api/ai/agent/runs/workspace/:workspaceId", () => {
     const res = await fetch(`${aiApp.url}/api/ai/agent/runs/workspace/not-an-id`, { headers: { Authorization: `Bearer ${token}` } });
     assert.strictEqual(res.status, 400);
     assert.strictEqual(findFilters.length, 0);
+  });
+
+  test("PR 3: the history never loads action arguments or the owner id (a proposed note can be 50,000 characters)", async () => {
+    const res = await fetch(`${aiApp.url}/api/ai/agent/runs/workspace/${WS}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(listProjections.length, 1);
+    const excluded = listProjections[0].split(/\s+/);
+    for (const field of ["-actions.args", "-userId"]) assert.ok(excluded.includes(field), field);
+  });
+
+  test("PR 3: a run past its approval deadline is listed as expired with its proposed actions; others are unchanged", async () => {
+    const past = new Date(Date.now() - 1000);
+    const future = new Date(Date.now() + 60_000);
+    const action = (actionId: string, status: string) => ({ actionId, type: "create_task", preview: "p", warnings: [], status, resultId: null, error: null });
+    listRows = [
+      { _id: "665f1c2b9d3e4a00eeee0611", status: "awaiting_approval", expiresAt: past, actions: [action("a1", "proposed"), action("a2", "proposed")], createdAt: new Date() },
+      { _id: "665f1c2b9d3e4a00eeee0612", status: "awaiting_approval", expiresAt: future, actions: [action("a1", "proposed")], createdAt: new Date(Date.now() - 1) },
+      { _id: "665f1c2b9d3e4a00eeee0613", status: "approved", expiresAt: past, actions: [action("a1", "done")], createdAt: new Date(Date.now() - 2) },
+    ];
+    const res = await fetch(`${aiApp.url}/api/ai/agent/runs/workspace/${WS}`, { headers: { Authorization: `Bearer ${token}` } });
+    const { data } = await res.json();
+    assert.strictEqual(data[0].status, "expired");
+    assert.deepStrictEqual(data[0].actions.map((a: any) => a.status), ["expired", "expired"]);
+    assert.strictEqual(data[1].status, "awaiting_approval", "still within its deadline");
+    assert.strictEqual(data[1].actions[0].status, "proposed");
+    assert.strictEqual(data[2].status, "approved", "a decided run keeps its status");
+    assert.strictEqual(data[2].actions[0].status, "done");
   });
 
   test("403 for a non-member; the history is not read", async () => {

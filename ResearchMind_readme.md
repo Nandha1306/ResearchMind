@@ -74,7 +74,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Workspace management | Partially implemented | Owner-only deletes and member removal (with invite rotation) exist; no other roles, rename/delete, leaving or expiring invites |
 | Deployment / DevOps (Phase 9) | Partially implemented | CI and infrastructure-only compose; no Dockerfiles or deployment |
 | Cloudinary storage, Voyage embeddings, Pinecone storage/search, Groq/xAI answers and summaries | Externally unverified (live providers) | Stubbed in every test; answer quality, citations and retrieval relevance unmeasured |
-| AI agent | Partially implemented (Phase 5 in progress) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The agent page in the app is not built yet |
+| AI agent | Implemented (Phase 5) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The AI Agent page (`/dashboard/agent`) shows the steps live, the answer, approval cards and the user's own run history. Posting to a team channel waits for chat (Phase 7) |
 | Notes | Implemented (Phase 5) | Markdown notes with four types, indexed for search, created in the app or proposed by the agent |
 | Literature review, report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
 
@@ -210,7 +210,7 @@ This means:
 
 ### 🔜 AI Agent with Tool Calling (roadmap)
 
-> **In progress (Phase 5).** `POST /api/ai/agent` exists with read tools and write tools that propose tasks and notes; nothing changes until the user approves (see `docs/reference/api.md` §5a and §5b). The agent page in the app is not built yet; posting to a team channel waits for chat (Phase 7). The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
+> **Implemented (Phase 5).** `POST /api/ai/agent` exists with read tools and write tools that propose tasks and notes; nothing changes until the user approves (see `docs/reference/api.md` §5a and §5b). The AI Agent page (`/dashboard/agent`) runs instructions, shows each step live and collects the approval; posting to a team channel waits for chat (Phase 7). The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
 
 The planned agent uses the LLM's **function calling API** with a ReAct (Reasoning + Acting) loop:
 
@@ -1598,7 +1598,7 @@ Each workspace has its own Pinecone namespace. Vectors from one team are complet
 
 ### Page Routes
 
-> **As implemented** (`frontend/src/routes/AppRouter.tsx`): `/login`, `/register`, `/create-workspace`, `/dashboard` (overview), `/dashboard/documents`, `/dashboard/ai-researcher` (AI Q&A, also `/app/workspace/:id/search`), `/dashboard/meeting-notes`, `/dashboard/tasks` (Kanban). `/dashboard/sources`, `/dashboard/analytics`, `/dashboard/literature-review`, `/dashboard/report-drafter` and `/dashboard/settings` are placeholder pages. Agent, chat, progress dashboard and account settings pages do not exist. The list below is the original design.
+> **As implemented** (`frontend/src/routes/AppRouter.tsx`): `/login`, `/register`, `/create-workspace`, `/dashboard` (overview), `/dashboard/documents`, `/dashboard/ai-researcher` (AI Q&A, also `/app/workspace/:id/search`), `/dashboard/agent` (AI agent, Phase 5), `/dashboard/meeting-notes`, `/dashboard/tasks` (Kanban). `/dashboard/sources`, `/dashboard/analytics`, `/dashboard/literature-review`, `/dashboard/report-drafter` and `/dashboard/settings` are placeholder pages. Chat, progress dashboard and account settings pages do not exist. The list below is the original design.
 
 ```
 /                               Landing + login
@@ -1819,7 +1819,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: in progress: backend complete, agent page next]
+### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: implemented; manual check against the live LLM pending]
 **Goal:** Agent executes multi-step instructions.
 
 - [x] `/ai/agent` endpoint with ReAct loop (read-only tools; limits, timeouts, private run history)
@@ -1827,7 +1827,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [x] Approval flow: proposed changes run only after the user approves (single use, 10-minute expiry, user's own permissions)
 - [x] Notes: Markdown documents with types (note, meeting summary, literature review, report section), created in the app or by the agent
 - [x] Agent step streaming (SSE)
-- [ ] Agent UI: instruction input + step feed + final answer
+- [x] Agent UI (`/dashboard/agent`): instruction input + live step feed + final answer, approval cards (select, approve, reject, expiry countdown) and private run history
 - [ ] Test with: "Find all tasks due this week and summarize them"
 
 ✅ **Checkpoint:** Agent reads tasks, searches docs, creates new doc — all from one instruction.
@@ -2511,10 +2511,10 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 - [x] Source citation in search responses
 
 ### AI Agent
-- [ ] ReAct agent loop with tool calling
-- [ ] 8 tools: search, read doc, list docs, create task, list tasks, create doc, get members, post message
-- [ ] Agent step streaming to client
-- [ ] Agent session logged to MongoDB
+- [x] ReAct agent loop with tool calling
+- [x] 8 tools: search, read doc, list docs, create task, list tasks, create doc, get members, list boards (`post_channel_message` moved to Phase 7, with chat); write tools propose and run only after approval
+- [x] Agent step streaming to client (live step feed on the AI Agent page)
+- [x] Agent session logged to MongoDB (`agentruns`, private run history)
 
 ### Specialized AI Features
 - [x] Meeting notes summarizer (structured output)
