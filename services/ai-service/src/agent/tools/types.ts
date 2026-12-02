@@ -22,15 +22,43 @@ export class AgentToolError extends Error {
   }
 }
 
-export interface AgentTool<Args = any, Result = unknown> {
+interface ToolBase<Args> {
   name: string;
   /** What the LLM reads to decide when to use the tool. */
   description: string;
   /** Validates the LLM's arguments; also converted to the JSON schema the LLM sees. */
   schema: z.ZodType<Args>;
-  /** "read" tools run during the loop. "write" tools arrive in PR 2 (approval). */
-  kind: "read" | "write";
+}
+
+/** Runs during the loop and returns data to the LLM. */
+export interface AgentReadTool<Args = any, Result = unknown> extends ToolBase<Args> {
+  kind: "read";
   execute(args: Args, ctx: AgentContext): Promise<Result>;
   /** One short line for the step feed (no document text). */
   summarize(result: Result): string;
 }
+
+export type ActionType = "create_task" | "create_document";
+
+/** A change the agent wants to make; nothing happens until the user approves it. */
+export interface Proposal {
+  /** Normalised, fully resolved arguments the approval step will use as-is. */
+  args: Record<string, unknown>;
+  /** One line shown to the user (and to the LLM). */
+  preview: string;
+  /** Things the user should know (e.g. an assignee name that matched nobody). */
+  warnings: string[];
+}
+
+/**
+ * Never changes anything during the loop: `propose` validates and resolves
+ * the arguments (it may read, e.g. boards and members) and returns a
+ * proposal. The approval route performs it later, with the user's token.
+ */
+export interface AgentWriteTool<Args = any> extends ToolBase<Args> {
+  kind: "write";
+  actionType: ActionType;
+  propose(args: Args, ctx: AgentContext): Promise<Proposal>;
+}
+
+export type AgentTool = AgentReadTool | AgentWriteTool;

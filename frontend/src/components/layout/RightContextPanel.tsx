@@ -47,6 +47,10 @@ export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible 
     return documents.filter((d) => d.fileType === "docx").length;
   }, [documents]);
 
+  const noteCount = useMemo(() => {
+    return documents.filter((d) => d.fileType === "note").length;
+  }, [documents]);
+
   const activeRole = useMemo(() => {
     if (!currentWorkspace || !user) return "Member";
     return currentWorkspace.ownerId === user.id ? "Owner" : "Member";
@@ -147,6 +151,12 @@ export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible 
               <FileText className="w-3 h-3 text-blue-400" />
               {docxCount} DOCX
             </span>
+            {noteCount > 0 && (
+              <span className="px-2 py-0.5 rounded bg-bg-surface border border-border-subtle font-semibold flex items-center gap-1">
+                <FileText className="w-3 h-3 text-emerald-400" />
+                {noteCount} {noteCount === 1 ? "Note" : "Notes"}
+              </span>
+            )}
           </div>
         </div>
       </div>

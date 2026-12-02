@@ -74,7 +74,7 @@ export const searchWorkspace = async (
     chunkIndex: Number(match.metadata!.chunkIndex ?? 0),
     text: String(match.metadata!.text ?? ""),
     score: match.score as number,
-    fileType: (String(match.metadata!.fileType ?? "pdf")) as "pdf" | "docx",
+    fileType: (String(match.metadata!.fileType ?? "pdf")) as "pdf" | "docx" | "note",
   }));
 
   /*

@@ -118,7 +118,8 @@ export const updateDocumentEmbeddingStatus = async (
 export interface EmbeddingSource {
   workspaceId: string;
   uploadedBy: string;
-  fileType: "pdf" | "docx";
+  /** "note": a Markdown note written in the app (Phase 5). */
+  fileType: "pdf" | "docx" | "note";
   extractedText: string;
 }
 
@@ -151,7 +152,7 @@ export const fetchEmbeddingSource = async (
     !data ||
     data.workspaceId !== workspaceId ||
     typeof data.uploadedBy !== "string" ||
-    (data.fileType !== "pdf" && data.fileType !== "docx") ||
+    (data.fileType !== "pdf" && data.fileType !== "docx" && data.fileType !== "note") ||
     typeof data.extractedText !== "string"
   ) {
     throw new DocumentServiceError("Failed to fetch the document text: unexpected response", 502);

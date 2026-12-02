@@ -5,7 +5,8 @@ import { formatFileSize, formatDocumentDate } from "../../utils/fileUtils";
 import { downloadDocumentFile } from "../../utils/document-file";
 import { documentApi } from "../../api/document.api";
 import { canRetryDocument, failureReasonForDisplay } from "../../utils/document-status";
-import { FileText, FileType, ExternalLink, Calendar, HardDrive, Trash2, RefreshCw } from "lucide-react";
+import { FileText, FileType, ExternalLink, Calendar, HardDrive, Trash2, RefreshCw, NotebookPen } from "lucide-react";
+import { NOTE_TYPE_LABELS } from "../../lib/validations/note.schema";
 
 interface DocumentCardProps {
   document: DocumentItem;
@@ -24,6 +25,11 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
   isBusy = false,
 }) => {
   const isPdf = document.fileType === "pdf";
+  // Phase 5: a note has no file; it opens in the in-app note viewer.
+  const isNote = document.fileType === "note";
+  const typeLabel = isNote
+    ? NOTE_TYPE_LABELS[document.noteType ?? "note"] ?? "Note"
+    : `${document.fileType.toUpperCase()} Document`;
   const showRetry = Boolean(onReindex) && canRetryDocument(document);
 
   // The card used to be an `<a href={cloudinaryUrl}>` (PDF: same tab, DOCX: new
@@ -33,7 +39,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
   // are fetched through the authenticated API and saved; no storage URL is
   // ever exposed to the browser.
   const openDocument = () => {
-    if (isPdf && onSelect) {
+    if ((isPdf || isNote) && onSelect) {
       onSelect(document);
       return;
     }
@@ -81,7 +87,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
       onKeyDown={handleKeyDown}
       className="bg-bg-surface border border-border-default rounded-xl p-4 flex flex-col justify-between hover:bg-bg-elevated/40 hover:border-border-default transition-all duration-200 group cursor-pointer select-none space-y-4 shadow-sm text-left text-inherit"
       title={
-        isPdf
+        isPdf || isNote
           ? `View ${document.originalName} in-app`
           : `Download ${document.originalName}`
       }
@@ -90,12 +96,16 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
       <div className="flex items-start justify-between gap-3">
         <div
           className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-            isPdf
+            isNote
+              ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+              : isPdf
               ? "bg-red-500/10 text-red-400 border border-red-500/20"
               : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
           }`}
         >
-          {isPdf ? (
+          {isNote ? (
+            <NotebookPen className="w-5 h-5" />
+          ) : isPdf ? (
             <FileText className="w-5 h-5" />
           ) : (
             <FileType className="w-5 h-5" />
@@ -145,7 +155,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
           {document.originalName}
         </h3>
         <p className="text-[11px] text-text-secondary uppercase tracking-wider font-semibold">
-          {document.fileType.toUpperCase()} Document
+          {typeLabel}
         </p>
         {document.embeddingStatus === "failed" && (
           <p className="text-[11px] text-red-400 line-clamp-2">
@@ -161,7 +171,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
           <span>{formatFileSize(document.fileSize)}</span>
         </div>
 
-        <div className="flex items-center gap-1.5" title="Upload Date">
+        <div className="flex items-center gap-1.5" title={isNote ? "Created" : "Upload Date"}>
           <Calendar className="w-3.5 h-3.5 text-text-muted" />
           <span>{formatDocumentDate(document.createdAt)}</span>
         </div>

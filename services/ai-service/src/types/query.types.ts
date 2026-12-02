@@ -10,7 +10,7 @@ export interface RetrievedChunk {
   chunkIndex: number;
   text: string;
   score: number;
-  fileType: "pdf" | "docx";
+  fileType: "pdf" | "docx" | "note";
   /** Document title (its file name) from document-service, when known (ISS-029). */
   title?: string;
 }

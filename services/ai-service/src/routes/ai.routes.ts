@@ -12,8 +12,13 @@ import {
 } from "../controllers/query.controller";
 
 import { summarizeMeeting } from "../controllers/meeting.controller";
-import { summarizeMeetingSchema, agentRunSchema } from "../../../../packages/validation/schemas/ai.schema";
-import { agentStreamHandler, getAgentRunsHandler } from "../controllers/agent.controller";
+import { summarizeMeetingSchema, agentRunSchema, agentApproveSchema } from "../../../../packages/validation/schemas/ai.schema";
+import {
+  agentStreamHandler,
+  getAgentRunsHandler,
+  approveAgentRunHandler,
+  rejectAgentRunHandler,
+} from "../controllers/agent.controller";
 import { requireWorkspaceMembership } from "../middlewares/workspace.middleware";
 
 const router = Router();
@@ -62,6 +67,21 @@ router.get(
   "/agent/runs/workspace/:workspaceId",
   authenticate,
   getAgentRunsHandler
+);
+
+/** POST /api/ai/agent/runs/:runId/approve - perform the run's proposed changes (Phase 5, PR 2). */
+router.post(
+  "/agent/runs/:runId/approve",
+  authenticate,
+  validate(agentApproveSchema),
+  approveAgentRunHandler
+);
+
+/** POST /api/ai/agent/runs/:runId/reject - discard the run's proposed changes. */
+router.post(
+  "/agent/runs/:runId/reject",
+  authenticate,
+  rejectAgentRunHandler
 );
 
 export default router;

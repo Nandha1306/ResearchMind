@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AGENT_LIST_LIMIT } from "../agent.config";
 import { getAsUser } from "../service-clients";
-import type { AgentTool } from "./types";
+import type { AgentReadTool } from "./types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -44,7 +44,7 @@ export const filterTasks = (rows: TaskRow[], args: Args, now: number = Date.now(
   });
 
 /** The workspace's tasks, filtered in ai-service (task-service lists by board only). */
-export const listTasks: AgentTool<Args, Result> = {
+export const listTasks: AgentReadTool<Args, Result> = {
   name: "list_tasks",
   description:
     "List the workspace's tasks with status, priority, assignee id and due date. Filters: status, assignee_id, overdue_only, due_within_days. Use get_team_members to turn assignee ids into names.",

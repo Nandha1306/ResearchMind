@@ -5,6 +5,8 @@ import { parseListPage } from "../../../../packages/shared/http/list-page";
 import { checkWorkspaceMembership } from "../utils/workspace-checker";
 import { timeouts } from "../config/timeouts";
 import { AGENT_ERROR_MESSAGES, runAgent, type AgentEventType } from "../agent/agent.service";
+import { agentLimits } from "../agent/agent.config";
+import { approveRun, rejectRun } from "../agent/agent-approval.service";
 import {
   AGENT_RUN_PAGE_DEFAULT,
   AGENT_RUN_PAGE_MAX,
@@ -14,6 +16,9 @@ import {
 
 /** The agent runner (a property so tests can replace it). */
 export const agentRunner = { run: runAgent };
+
+export const AGENT_SAVE_FAILED_MESSAGE =
+  "The proposed changes could not be saved for approval, so nothing will be changed. Please try again.";
 
 const userIdOf = (req: Request) => (req as any).user?.userId || (req as any).user?.id;
 
@@ -77,19 +82,39 @@ export const agentStreamHandler = asyncHandler(async (req: Request, res: Respons
     // A run the client abandoned is never stored (ISS-015 rule).
     if (outcome.status === "aborted" || disconnect.signal.aborted) return;
 
+    const proposals = outcome.proposals ?? [];
+    const awaiting = outcome.status === "completed" && proposals.length > 0;
+    const expiresAt = awaiting ? new Date(Date.now() + agentLimits.approvalTtlMs()) : null;
+    const status = awaiting ? "awaiting_approval" : outcome.status;
+
     const runId = await saveAgentRun({
       workspaceId,
       userId: String(userId),
       instruction,
       answer: outcome.answer,
-      status: outcome.status,
+      status,
       errorCode: outcome.errorCode,
       steps: outcome.steps,
+      actions: proposals.map((p) => ({ ...p, status: "proposed" as const, resultId: null, error: null })),
+      expiresAt,
       rounds: outcome.rounds,
       aiModel: outcome.aiModel,
       durationMs: Date.now() - started,
     });
-    emit("done", { runId, status: outcome.status });
+
+    if (awaiting) {
+      if (runId) {
+        emit("approval_required", {
+          runId,
+          expiresAt: expiresAt!.toISOString(),
+          actions: proposals.map((p) => ({ actionId: p.actionId, type: p.type, preview: p.preview, warnings: p.warnings })),
+        });
+      } else {
+        // Without a stored run there is nothing to approve: say so plainly.
+        emit("error", { code: "AGENT_SAVE_FAILED", message: AGENT_SAVE_FAILED_MESSAGE });
+      }
+    }
+    emit("done", { runId, status: runId ? status : "failed" });
   } catch (err) {
     console.error("[ai-service] Agent stream handler error:", describeErrorForLog(err));
     emit("error", { code: "AGENT_FAILED", message: AGENT_ERROR_MESSAGES.AGENT_FAILED });
@@ -112,4 +137,33 @@ export const getAgentRunsHandler = asyncHandler(async (req: Request, res: Respon
   });
   const { data, meta } = await getWorkspaceAgentRuns(workspaceId, String(userId), page);
   return res.status(200).json({ success: true, data, meta });
+});
+
+/**
+ * POST /api/ai/agent/runs/:runId/approve { actionIds? } (Phase 5, PR 2).
+ * Performs the run's proposed changes (all, or the listed subset; the others
+ * are marked rejected) with the caller's own token. Single use.
+ */
+export const approveAgentRunHandler = asyncHandler(async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  if (!userId) return res.status(401).json({ success: false, message: "Authentication required" });
+  const outcome = await approveRun({
+    runId: String(req.params.runId),
+    userId: String(userId),
+    authHeader: String(req.headers.authorization),
+    actionIds: req.body?.actionIds,
+  });
+  return res.status(200).json({ success: true, data: outcome });
+});
+
+/** POST /api/ai/agent/runs/:runId/reject -- discards the run's proposed changes. */
+export const rejectAgentRunHandler = asyncHandler(async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  if (!userId) return res.status(401).json({ success: false, message: "Authentication required" });
+  const outcome = await rejectRun({
+    runId: String(req.params.runId),
+    userId: String(userId),
+    authHeader: String(req.headers.authorization),
+  });
+  return res.status(200).json({ success: true, data: outcome });
 });

@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, useState, useMemo } from "react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useIsWorkspaceOwner } from "../hooks/useWorkspaceRole";
-import { useWorkspaceDocuments, useUploadDocument, useDeleteDocument, useReindexDocument } from "../hooks/useDocuments";
+import { useWorkspaceDocuments, useUploadDocument, useDeleteDocument, useReindexDocument, useCreateNote } from "../hooks/useDocuments";
+import { CreateNoteModal } from "../components/documents/CreateNoteModal";
 import { DocumentToolbar } from "../components/documents/DocumentToolbar";
 import type { FilterOption } from "../components/documents/DocumentToolbar";
 import { DocumentGrid } from "../components/documents/DocumentGrid";
@@ -10,13 +11,17 @@ import { DocumentEmptyState } from "../components/documents/DocumentEmptyState";
 import { DocumentErrorState } from "../components/documents/DocumentErrorState";
 import { UploadDocumentModal } from "../components/documents/UploadDocumentModal";
 import type { DocumentItem } from "../types/document.types";
-import { Plus, FileText, Sparkles, AlertCircle, X } from "lucide-react";
+import { Plus, FileText, Sparkles, AlertCircle, X, NotebookPen } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { ListTruncatedNotice } from "../components/ui/ListTruncatedNotice";
 
 // ARC-011: react-pdf and pdf.js load only when a PDF is opened.
 const PdfViewerModal = lazy(() =>
   import("../components/documents/PdfViewerModal").then((m) => ({ default: m.PdfViewerModal }))
+);
+// Phase 5: the note viewer (Markdown + KaTeX) also loads only when a note is opened.
+const NoteViewerModal = lazy(() =>
+  import("../components/documents/NoteViewerModal").then((m) => ({ default: m.NoteViewerModal }))
 );
 
 export const DocumentsPage: React.FC = () => {
@@ -28,11 +33,13 @@ export const DocumentsPage: React.FC = () => {
   const uploadMutation = useUploadDocument(workspaceId);
   const deleteMutation = useDeleteDocument(workspaceId);
   const reindexMutation = useReindexDocument(workspaceId);
+  const createNoteMutation = useCreateNote(workspaceId);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterOption>("all");
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [selectedPdf, setSelectedPdf] = useState<DocumentItem | null>(null);
+  const [selectedDocument, setSelectedDocument] = useState<DocumentItem | null>(null);
+  const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
 
   /*
    * Delete / re-index feedback (P1-A22): a document with a request in flight
@@ -77,7 +84,7 @@ export const DocumentsPage: React.FC = () => {
 
       // 2. Category / Status Filter
       if (activeFilter === "all") return matchesSearch;
-      if (activeFilter === "pdf" || activeFilter === "docx") {
+      if (activeFilter === "pdf" || activeFilter === "docx" || activeFilter === "note") {
         return matchesSearch && doc.fileType === activeFilter;
       }
       return matchesSearch && doc.embeddingStatus === activeFilter;
@@ -105,14 +112,24 @@ export const DocumentsPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Header Action Button */}
+        {/* Header Action Buttons */}
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <Button
+          onClick={() => setIsNoteModalOpen(true)}
+          variant="outline"
+          className="text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 cursor-pointer"
+        >
+          <NotebookPen className="w-4 h-4" />
+          <span>New note</span>
+        </Button>
         <Button
           onClick={() => setIsUploadModalOpen(true)}
-          className="bg-accent-primary hover:bg-accent-hover text-white text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 transition-all cursor-pointer shadow-sm self-start sm:self-auto"
+          className="bg-accent-primary hover:bg-accent-hover text-white text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 transition-all cursor-pointer shadow-sm"
         >
           <Plus className="w-4 h-4" />
           <span>Upload document</span>
         </Button>
+        </div>
       </div>
 
       {/* 2. Main Content Body */}
@@ -161,7 +178,7 @@ export const DocumentsPage: React.FC = () => {
           {filteredDocuments.length > 0 ? (
             <DocumentGrid
               documents={filteredDocuments}
-              onSelectDocument={(doc) => setSelectedPdf(doc)}
+              onSelectDocument={(doc) => setSelectedDocument(doc)}
               // Owner only (SEC-010): members get no delete control.
               onDeleteDocument={
                 isOwner ? (doc) => void runDocumentAction(doc, deleteMutation, "delete") : undefined
@@ -200,13 +217,24 @@ export const DocumentsPage: React.FC = () => {
         isUploading={uploadMutation.isPending}
       />
 
-      {/* 4. In-App PDF Viewer Modal */}
-      {selectedPdf && (
+      {/* 4. Create Note Modal (Phase 5) */}
+      <CreateNoteModal
+        isOpen={isNoteModalOpen}
+        onClose={() => setIsNoteModalOpen(false)}
+        onCreate={async (note) => {
+          await createNoteMutation.mutateAsync(note);
+        }}
+        isSaving={createNoteMutation.isPending}
+      />
+
+      {/* 5. In-App Viewers: PDF, or a note */}
+      {selectedDocument && (
         <Suspense fallback={null}>
-          <PdfViewerModal
-            document={selectedPdf}
-            onClose={() => setSelectedPdf(null)}
-          />
+          {selectedDocument.fileType === "note" ? (
+            <NoteViewerModal document={selectedDocument} onClose={() => setSelectedDocument(null)} />
+          ) : (
+            <PdfViewerModal document={selectedDocument} onClose={() => setSelectedDocument(null)} />
+          )}
         </Suspense>
       )}
     </div>
