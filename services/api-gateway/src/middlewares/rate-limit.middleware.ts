@@ -251,6 +251,22 @@ export const aiQueryRateLimiter = rateLimit({
   ),
 });
 
+/**
+ * POST /api/ai/agent — 15 per hour per user (Phase 5). One agent run can make
+ * up to AGENT_MAX_ROUNDS + 1 LLM calls and several searches, so it has its own
+ * stricter budget, separate from Q&A.
+ */
+export const aiAgentRateLimiter = rateLimit({
+  ...baseOptions,
+  windowMs: 60 * 60 * 1000,
+  limit: 15,
+  keyGenerator: userOrIpKey,
+  store: store("ai-agent"),
+  handler: tooManyRequests(
+    "You've reached the hourly limit for AI agent runs. Please try again later."
+  ),
+});
+
 /** POST /api/ai/summarize-meeting — 20 per hour per user. */
 export const aiSummarizeRateLimiter = rateLimit({
   ...baseOptions,

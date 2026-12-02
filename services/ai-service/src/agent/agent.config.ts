@@ -1,0 +1,27 @@
+import { readBoundedIntEnv } from "../../../../packages/shared/config/bounded-env";
+
+/**
+ * Limits of one AI agent run (Phase 5). Read on each use so tests can change
+ * them without reloading modules; invalid values fall back to the defaults
+ * with a one-time warning (packages/shared/config/bounded-env.ts).
+ *
+ *   AGENT_MAX_ROUNDS             8       LLM calls per run
+ *   AGENT_MAX_TOOL_CALLS         15      tool executions per run
+ *   AGENT_RUN_TIMEOUT_MS         120000  whole run (LLM calls + tools)
+ *   AGENT_TOOL_TIMEOUT_MS        20000   one tool execution
+ *   AGENT_TOOL_RESULT_MAX_CHARS  8000    tool result text given to the LLM
+ *   AGENT_MAX_CONTEXT_CHARS      60000   all text sent to the LLM in one call
+ *   AGENT_READ_DOCUMENT_CHARS    12000   characters read_document returns
+ */
+export const agentLimits = {
+  maxRounds: () => readBoundedIntEnv("AGENT_MAX_ROUNDS", 8, 1, 20),
+  maxToolCalls: () => readBoundedIntEnv("AGENT_MAX_TOOL_CALLS", 15, 1, 50),
+  runTimeoutMs: () => readBoundedIntEnv("AGENT_RUN_TIMEOUT_MS", 120_000, 5_000, 600_000),
+  toolTimeoutMs: () => readBoundedIntEnv("AGENT_TOOL_TIMEOUT_MS", 20_000, 1_000, 120_000),
+  toolResultMaxChars: () => readBoundedIntEnv("AGENT_TOOL_RESULT_MAX_CHARS", 8_000, 500, 50_000),
+  maxContextChars: () => readBoundedIntEnv("AGENT_MAX_CONTEXT_CHARS", 60_000, 5_000, 400_000),
+  readDocumentChars: () => readBoundedIntEnv("AGENT_READ_DOCUMENT_CHARS", 12_000, 500, 50_000),
+};
+
+/** Most items a list tool returns to the LLM (documents, tasks, members). */
+export const AGENT_LIST_LIMIT = 50;

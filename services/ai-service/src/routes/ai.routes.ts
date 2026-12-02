@@ -12,7 +12,8 @@ import {
 } from "../controllers/query.controller";
 
 import { summarizeMeeting } from "../controllers/meeting.controller";
-import { summarizeMeetingSchema } from "../../../../packages/validation/schemas/ai.schema";
+import { summarizeMeetingSchema, agentRunSchema } from "../../../../packages/validation/schemas/ai.schema";
+import { agentStreamHandler, getAgentRunsHandler } from "../controllers/agent.controller";
 import { requireWorkspaceMembership } from "../middlewares/workspace.middleware";
 
 const router = Router();
@@ -46,6 +47,21 @@ router.post(
   requireWorkspaceMembership,
   validate(summarizeMeetingSchema),
   summarizeMeeting
+);
+
+/** POST /api/ai/agent - AI agent run (Phase 5): tool steps and the answer over SSE. */
+router.post(
+  "/agent",
+  authenticate,
+  validate(agentRunSchema),
+  agentStreamHandler
+);
+
+/** GET /api/ai/agent/runs/workspace/:workspaceId - the caller's own agent runs (paged). */
+router.get(
+  "/agent/runs/workspace/:workspaceId",
+  authenticate,
+  getAgentRunsHandler
 );
 
 export default router;
