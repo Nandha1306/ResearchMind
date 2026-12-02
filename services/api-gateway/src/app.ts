@@ -12,6 +12,7 @@ import {
   registerRateLimiter,
   aiQueryRateLimiter,
   aiSummarizeRateLimiter,
+  aiAgentRateLimiter,
   authApiRateLimiter,
   rateLimitRedis,
 } from "./middlewares/rate-limit.middleware";
@@ -232,6 +233,7 @@ app.use("/api/ai", authenticate);
 app.post("/api/ai/query", aiQueryRateLimiter);
 app.post("/api/ai/search", aiQueryRateLimiter);
 app.post("/api/ai/summarize-meeting", aiSummarizeRateLimiter);
+app.post("/api/ai/agent", aiAgentRateLimiter);
 app.use("/api/ai", apiRateLimiter);
 
 app.use(

@@ -273,6 +273,57 @@ export const getEmbeddingSourceHandler = async (req: any, res: Response) => {
   });
 };
 
+/** Default and maximum number of characters returned by the agent text route. */
+export const DOCUMENT_TEXT_DEFAULT_CHARS = 12_000;
+export const DOCUMENT_TEXT_MAX_CHARS = 50_000;
+
+/**
+ * GET /internal/documents/:id/text?workspaceId=&maxChars= (ai-service agent,
+ * Phase 5 `read_document`). The extracted text of one live document of
+ * `workspaceId`, truncated to `maxChars`. ai-service checks the caller's
+ * membership of `workspaceId` BEFORE calling; this route only guarantees the
+ * document belongs to that workspace and is not (being) deleted:
+ *   404 not found (or not an ObjectId), 410 deleted, 403 other workspace.
+ * The extracted text is never returned by the public /api/documents routes.
+ */
+export const getDocumentTextHandler = async (req: any, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { id } = req.params;
+  const workspaceId = req.query?.workspaceId;
+  if (typeof workspaceId !== "string" || !OBJECT_ID.test(workspaceId)) {
+    throw new AppError("Invalid document text request", 400);
+  }
+  const rawMax = Number(req.query?.maxChars ?? DOCUMENT_TEXT_DEFAULT_CHARS);
+  const maxChars = Number.isInteger(rawMax)
+    ? Math.min(Math.max(rawMax, 1), DOCUMENT_TEXT_MAX_CHARS)
+    : DOCUMENT_TEXT_DEFAULT_CHARS;
+
+  const refuse = (status: number, reason: string) =>
+    res.status(status).json({ success: false, message: `Document text unavailable: ${reason}`, reason });
+
+  if (!OBJECT_ID.test(String(id))) return refuse(404, "not-found");
+  const document = await Document.findById(id).select(
+    "workspaceId originalName fileType extractedText deletedAt embeddingStatus"
+  );
+  if (!document) return refuse(404, "not-found");
+  if (document.deletedAt) return refuse(410, "deleted");
+  if (document.workspaceId !== workspaceId) return refuse(403, "workspace-mismatch");
+
+  const text = document.extractedText ?? "";
+  return res.status(200).json({
+    success: true,
+    data: {
+      documentId: String(document._id),
+      title: String(document.originalName ?? ""),
+      fileType: document.fileType,
+      embeddingStatus: document.embeddingStatus,
+      totalChars: text.length,
+      truncated: text.length > maxChars,
+      text: text.slice(0, maxChars),
+    },
+  });
+};
+
 /** Most document ids accepted in one live-documents check (topK is at most 20). */
 const MAX_LIVE_CHECK_IDS = 200;
 

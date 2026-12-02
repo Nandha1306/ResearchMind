@@ -122,6 +122,7 @@ Defined in `services/api-gateway/src/middlewares/rate-limit.middleware.ts`.
 | `register` | `POST /api/auth/register` | 3 per hour | client IP | Every request counts. `Too many accounts created from this network. Please try again later.` |
 | `ai-query` | `POST /api/ai/query`, `POST /api/ai/search` (shared counter) | 30 per hour | `user:<userId>` | `You've reached the hourly limit for AI research requests. Please try again later.` |
 | `ai-summarize` | `POST /api/ai/summarize-meeting` | 20 per hour | `user:<userId>` | `You've reached the hourly limit for meeting summaries. Please try again later.` |
+| `ai-agent` (Phase 5) | `POST /api/ai/agent` | 15 per hour | `user:<userId>` | Own budget: one run makes several LLM calls and searches. `You've reached the hourly limit for AI agent runs. Please try again later.` |
 | `api` (general) | everything under `/api/workspaces`, `/api/documents`, `/api/tasks`, `/api/ai` | 100 per minute | `user:<userId>` | Applied after the AI limiters, so AI calls count against both. `Too many requests. Please slow down and try again shortly.` |
 | `auth-api` (`authApiRateLimiter`, Wave 5) | every `/api/auth/*` route: refresh, `/me`, logout, and login/register after their own limiters | 60 requests per minute | client IP | SEC-021: refresh, `/me` and logout used to have no limit. `Too many requests. Please slow down and try again shortly.` A `429` on refresh does **not** sign the SPA out; it keeps the session and retries later. |
 
@@ -174,6 +175,8 @@ Key:
 | POST | `/api/ai/search` | Bearer | yes | yes | 4.6 |
 | GET | `/api/ai/sessions/workspace/:workspaceId` | Bearer | yes | yes | 4.6 |
 | POST | `/api/ai/summarize-meeting` | Bearer | yes | yes | 4.6 |
+| POST | `/api/ai/agent` (SSE, Phase 5) | Bearer | yes | yes | 4.6, 5a |
+| GET | `/api/ai/agent/runs/workspace/:workspaceId` (Phase 5) | Bearer | yes | yes | 4.6 |
 
 "Bearer" means the token is checked by both the gateway and the service, except where the table says "(auth-service)".
 
@@ -381,6 +384,8 @@ All routes go through gateway `authenticate` and the shared `authenticate`. The 
 | `POST /api/ai/search` | `workspaceId`, `query`, `topK`? | `{ success, data: RetrievedChunk[] }`, where each item is `{ documentId, workspaceId, chunkIndex, text, score, fileType }` from Pinecone metadata | 400; 401; 403 (as above); 503 membership; 429; **502** `Could not search this workspace's documents right now. Please try again.` on a Voyage or Pinecone failure (RT-011, Wave 5; it was a bare 500). The provider error is logged redacted |
 | `GET /api/ai/sessions/workspace/:workspaceId` | `limit`?, `cursor`? (query; §1.4 paging rules, default 20, cap 100) | `{ success, data: AISession[], meta: { limit, nextCursor, hasMore } }`. **Private (SEC-023, Wave 5):** only the caller's own sessions in that workspace, newest first (§6); other members' questions, including the owner's, are never returned. A new index `{ workspaceId, userId, createdAt, _id }` is built at the next ai-service start. **Sources of deleted documents are redacted in place (SEC-012):** such a source is returned as `{ documentId: "", chunkIndex, score, deleted: true }` at the same position, so `[Source N]` numbers in the stored answer still line up. If document-service cannot be asked which documents still exist, **every** source is redacted this way (the question and answer stay readable) | 400 `Invalid workspace ID`; 403 (as above); 503 |
 | `POST /api/ai/summarize-meeting` | `workspaceId`; `text`: trimmed, 10..50000 chars | `{ success, data: { meeting_date, attendees: string[], summary, decisions: string[], action_items: [{ task, assignee, due }], open_questions: string[], next_meeting } }`. Missing values are returned as `""` or `[]`. The summary is **not stored** | The membership check runs **before** validation: no workspace id returns 400 `Workspace ID is required`, a malformed one returns 400 `Invalid workspace ID`, and a non-member gets **403** `You are not a member of this workspace`. Then 400 validation; **502** `AI service is temporarily unavailable. Please try again.` (provider error, timeout, or empty or unparseable output); 413 only if the JSON body exceeds 320 kB (REQ-082, Wave 5: 50,000 characters of any script, even fully JSON-escaped, fit; it was 100 kB, which rejected 40,000 Tamil characters); 429 |
+| `POST /api/ai/agent` (Phase 5) | `workspaceId`; `instruction`: trimmed, 3..2000 chars | **200** `text/event-stream` (§5a) | Before the stream starts, as JSON: 401; 400 validation; **403** non-member (no LLM call); 503 membership check unavailable; 429 (`ai-agent`). Errors after the stream started arrive as an `error` event (§5a) |
+| `GET /api/ai/agent/runs/workspace/:workspaceId` (Phase 5) | `limit`?, `cursor`? (query; default 20, cap 100) | `{ success, data: AgentRun[], meta: { limit, nextCursor, hasMore } }`. **Private:** only the caller's own runs in that workspace, newest first | 401; 400 invalid workspace id; 403 non-member; 503 |
 
 ---
 
@@ -441,6 +446,34 @@ There are no `id:` or `retry:` fields, no comments, and no heartbeats.
 
 ---
 
+## 5a. SSE protocol: `POST /api/ai/agent` (Phase 5)
+
+The AI agent (`services/ai-service/src/agent/`) answers one instruction by calling **read-only tools** in a loop (PR 1 of Phase 5; write tools with user approval follow in PR 2). The stream uses the same framing, heartbeat (`: ping` every `SSE_HEARTBEAT_MS`) and disconnect handling as §5.
+
+| Event | Data | When |
+|---|---|---|
+| `step` | `{ index, tool, input }` (`input`: the validated arguments, short scalars only) | A tool call is about to run (or was refused: unknown tool, invalid arguments) |
+| `step_result` | `{ index, ok, summary, durationMs }` (`summary`: one short line, never document text) | The tool finished or failed. A failed tool is reported to the LLM, and the run continues |
+| `answer` | `{ text, limitReached }` (Markdown) | The final answer. `limitReached: true` when a round or tool-call limit ended the tool phase early |
+| `error` | `{ code, message }`; codes `LLM_UNAVAILABLE`, `AGENT_TIMEOUT`, `AGENT_EMPTY_ANSWER`, `AGENT_FAILED` (fixed messages; provider text is never sent) | The run failed |
+| `done` | `{ runId, status }` (`completed` or `failed`; `runId` is null if storing failed) | Always last while the client is connected |
+
+**Tools (read-only).**
+
+| Tool | Does | Calls |
+|---|---|---|
+| `search_knowledge_base` | Semantic search; passages with document id and title | Existing retrieval (relevance cut-off, model filter, live-document check) |
+| `list_documents` | Documents with id, title, type, indexing status (first 50) | `GET /api/documents/workspace/:id` **with the user's token** |
+| `read_document` | Extracted text of one document (truncated, `AGENT_READ_DOCUMENT_CHARS`) | `GET /internal/documents/:id/text` (internal token, §7) after the run's membership check |
+| `list_tasks` | Tasks; filters `status`, `assignee_id`, `overdue_only`, `due_within_days` (first 50 matches) | `GET /api/tasks/workspaces/:id/tasks` with the user's token |
+| `get_team_members` | Member ids and names (never e-mail addresses) | `GET /api/workspaces/:id/members` with the user's token |
+
+**Limits** (`environment-variables.md`): `AGENT_MAX_ROUNDS` (8) LLM rounds with tools, then one final call without tools; `AGENT_MAX_TOOL_CALLS` (15); `AGENT_RUN_TIMEOUT_MS` (120 s); `AGENT_TOOL_TIMEOUT_MS` (20 s per tool); `AGENT_TOOL_RESULT_MAX_CHARS` (8,000 per result); `AGENT_MAX_CONTEXT_CHARS` (60,000; the oldest tool results are dropped first).
+
+**Safety.** Only registered tools run. Arguments are validated against each tool's schema, and refused calls are not executed. Tool results reach the LLM inside `<tool-result-<nonce>>` blocks, neutralised like RAG sources (SEC-011). User-scoped calls forward the caller's own `Authorization` header, so each service applies its usual membership and visibility rules. A client disconnect aborts the LLM call and the tools, and the run is not stored (ISS-015 rule). Finished and failed runs are stored in `agentruns` (`AgentRun`, §6), private to their user.
+
+---
+
 ## 6. Response object shapes
 
 These are raw Mongoose documents serialised to JSON, so they include `_id`, `createdAt`, `updatedAt` and `__v`.
@@ -453,6 +486,7 @@ These are raw Mongoose documents serialised to JSON, so they include `_id`, `cre
 | Task | `_id, workspaceId, boardId, title, description, status, priority, assigneeId, dueDate, parentTaskId, createdBy`; `importKey`, `importIndex` only on bulk-imported tasks |
 | TaskActivity | `_id, workspaceId, taskId, userId, action` (`created`, `status_changed`, `assigned`, `unassigned`, `due_date_set`, `due_date_changed`, `due_date_removed`, `priority_changed`, `title_changed`, `description_changed`, `board_changed`, `comment`), `payload` (object) |
 | AISession | `_id, workspaceId, userId, query, answer, sources: [{ documentId, chunkIndex, score }], aiModel` |
+| AgentRun (Phase 5) | `_id, workspaceId, userId, instruction, answer, status` (`completed` or `failed`), `errorCode, steps: [{ index, tool, input, ok, summary, durationMs }], rounds, aiModel, durationMs` |
 | User (auth responses) | `id, name, email, avatar` (default `""`). The password is never returned |
 
 ---
@@ -472,6 +506,7 @@ These routes are mounted at `/internal` on each service. They are **not proxied 
 | POST | `/internal/documents/:id/embedding/claim` (document-service :5003) | as above | ai-service worker | — | `{ success, data: { documentId, workspaceId, embeddingAttempts, claimToken } }` | `{ success: false, message: "Document not claimable: <reason>", reason }`: 404 `not-found`, 410 `deleted`, 409 `already-indexed` \| `in-progress` \| `retry-limit` (maximum 3 attempts) |
 | GET | `/internal/documents/:id/embedding-source?workspaceId=&claimToken=` (document-service :5003) | shared `requireInternalServiceToken` | ai-service worker (SEC-006: jobs are pointers; the text is fetched here) | — | `{ success, data: { documentId, workspaceId, uploadedBy, fileType, extractedText } }`, `Cache-Control: no-store`. Only for the **current** claim | 400 malformed parameters; 404 `not-found`; 410 `deleted`; **403** `workspace-mismatch` (the job names another workspace); **409** `claim-not-current` |
 | POST | `/internal/documents/live` (document-service :5003) | shared `requireInternalServiceToken` | ai-service retrieval (query and search), once per request | `{ workspaceId, documentIds: string[] (≤ 200) }` | `{ success, data: { liveDocumentIds, liveDocuments } }`: `liveDocumentIds` are the ids that exist, are not deleted and belong to `workspaceId` (one batched query; unchanged). `liveDocuments: [{ id, name }]` was **added** in Wave 4 (ISS-029) with each document's original file name, used to label sources in the prompt. ai-service accepts responses with or without `liveDocuments`, so the two services can be deployed in either order. `Cache-Control: no-store`. Retrieval drops every other match; the session history uses the same route to redact sources of deleted documents | 400 malformed body |
+| GET | `/internal/documents/:id/text?workspaceId=&maxChars=` (document-service :5003, Phase 5) | shared `requireInternalServiceToken` | ai-service agent (`read_document`), after the run's membership check | — | `{ success, data: { documentId, title, fileType, embeddingStatus, totalChars, truncated, text } }`; `maxChars` default 12,000, capped at 50,000. `Cache-Control: no-store` | 400 invalid `workspaceId`; **404** missing or malformed id; **410** deleted; **403** other workspace (no text in any refusal). The public `/api/documents` routes never return `extractedText` |
 | POST | `/internal/workspaces/:workspaceId/members/:userId/unassign` (task-service :5004) | shared `requireInternalServiceToken` | workspace-service, after a member removal | — | `{ success, data: { unassigned: number } }`: that user's tasks in the workspace get `assigneeId: null` | 400 malformed ids |
 | DELETE | `/internal/vectors/workspaces/:workspaceId/documents/:documentId` (ai-service :5006) | shared `requireInternalServiceToken` | document-service (delete, recovery sweep) | — | `{ success, data: { workspaceId, documentId, vectorsDeleted: true } }`. Idempotent | 400 `Invalid workspace or document id`; 500 on a Pinecone failure |
 
