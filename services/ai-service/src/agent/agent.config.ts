@@ -12,6 +12,9 @@ import { readBoundedIntEnv } from "../../../../packages/shared/config/bounded-en
  *   AGENT_TOOL_RESULT_MAX_CHARS  8000    tool result text given to the LLM
  *   AGENT_MAX_CONTEXT_CHARS      60000   all text sent to the LLM in one call
  *   AGENT_READ_DOCUMENT_CHARS    12000   characters read_document returns
+ *   AGENT_MAX_OUTPUT_TOKENS      4096    tokens the LLM may write per call
+ *   AGENT_MAX_PROPOSED_ACTIONS   20      changes one run may propose
+ *   AGENT_APPROVAL_TTL_MS        600000  how long a proposal can be approved
  */
 export const agentLimits = {
   maxRounds: () => readBoundedIntEnv("AGENT_MAX_ROUNDS", 8, 1, 20),
@@ -21,6 +24,12 @@ export const agentLimits = {
   toolResultMaxChars: () => readBoundedIntEnv("AGENT_TOOL_RESULT_MAX_CHARS", 8_000, 500, 50_000),
   maxContextChars: () => readBoundedIntEnv("AGENT_MAX_CONTEXT_CHARS", 60_000, 5_000, 400_000),
   readDocumentChars: () => readBoundedIntEnv("AGENT_READ_DOCUMENT_CHARS", 12_000, 500, 50_000),
+  /** Tokens the LLM may write per call (room for a proposed note's content). */
+  maxOutputTokens: () => readBoundedIntEnv("AGENT_MAX_OUTPUT_TOKENS", 4_096, 512, 16_384),
+  /** Changes one run may propose (create_task / create_document). */
+  maxProposedActions: () => readBoundedIntEnv("AGENT_MAX_PROPOSED_ACTIONS", 20, 1, 50),
+  /** How long proposed changes can be approved. */
+  approvalTtlMs: () => readBoundedIntEnv("AGENT_APPROVAL_TTL_MS", 600_000, 60_000, 3_600_000),
 };
 
 /** Most items a list tool returns to the LLM (documents, tasks, members). */

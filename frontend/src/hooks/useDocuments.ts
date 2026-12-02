@@ -3,6 +3,7 @@ import { documentApi } from "../api/document.api";
 import type { DocumentItem } from "../types/document.types";
 import { documentPollInterval } from "../utils/document-status";
 import type { PagedList } from "../api/paging";
+import type { NoteType } from "../lib/validations/note.schema";
 
 /**
  * React Query hook to fetch documents for the active workspace. `data` is the
@@ -71,5 +72,32 @@ export function useReindexDocument(workspaceId: string | undefined) {
         queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
       }
     },
+  });
+}
+
+/** React Query mutation hook to create a Markdown note (Phase 5). */
+export function useCreateNote(workspaceId: string | undefined) {
+  const queryClient = useQueryClient();
+
+  return useMutation<DocumentItem, Error, { title: string; content: string; noteType: NoteType }>({
+    mutationFn: (note) => {
+      if (!workspaceId) throw new Error("Workspace ID is required to create a note.");
+      return documentApi.createNote(workspaceId, note);
+    },
+    onSuccess: () => {
+      if (workspaceId) {
+        queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+      }
+    },
+  });
+}
+
+/** One document with its text (the list never carries text). Used to show a note. */
+export function useDocumentContent(documentId: string | undefined) {
+  return useQuery<DocumentItem, Error>({
+    queryKey: ["document", documentId],
+    queryFn: () => documentApi.getDocument(documentId as string),
+    enabled: Boolean(documentId),
+    staleTime: 1000 * 60,
   });
 }

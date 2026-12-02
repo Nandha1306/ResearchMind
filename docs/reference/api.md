@@ -154,6 +154,7 @@ Key:
 | DELETE | `/api/workspaces/:workspaceId/members/:userId` | Bearer | **owner only** | yes | 4.2 |
 | POST | `/api/workspaces/:workspaceId/members/:userId/readmit` | Bearer | **owner only** | yes | 4.2 |
 | POST | `/api/documents/upload` | Bearer | yes | yes | 4.3 |
+| POST | `/api/documents/notes` (Phase 5) | Bearer | yes | yes | 4.3 |
 | GET | `/api/documents/:id/file` | Bearer | yes | yes | 4.3 |
 | GET | `/api/documents/workspace/:workspaceId` | Bearer | yes | yes | 4.3 |
 | GET | `/api/documents/:id` | Bearer | yes | no | 4.3 |
@@ -177,6 +178,8 @@ Key:
 | POST | `/api/ai/summarize-meeting` | Bearer | yes | yes | 4.6 |
 | POST | `/api/ai/agent` (SSE, Phase 5) | Bearer | yes | yes | 4.6, 5a |
 | GET | `/api/ai/agent/runs/workspace/:workspaceId` (Phase 5) | Bearer | yes | yes | 4.6 |
+| POST | `/api/ai/agent/runs/:runId/approve` (Phase 5) | Bearer | own run, member | yes | 5b |
+| POST | `/api/ai/agent/runs/:runId/reject` (Phase 5) | Bearer | own run, member | yes | 5b |
 
 "Bearer" means the token is checked by both the gateway and the service, except where the table says "(auth-service)".
 
@@ -279,7 +282,20 @@ All routes go through gateway `authenticate`, the general limiter, and the share
 
 #### ~~POST `/api/documents`~~ (removed in Wave 4, ARC-001)
 
-The metadata-only route is gone; `POST /api/documents` now returns **404**. It created records without a file or text that stayed `pending` forever. Documents are created only by `POST /api/documents/upload`. Existing records without text are marked `failed` with `No extractable text` by the recovery sweep (see `docs/operations/background-jobs.md`).
+The metadata-only route is gone; `POST /api/documents` now returns **404**. It created records without a file or text that stayed `pending` forever. Documents are created only by `POST /api/documents/upload`, or as notes by `POST /api/documents/notes` (below). Existing records without text are marked `failed` with `No extractable text` by the recovery sweep (see `docs/operations/background-jobs.md`).
+
+#### POST `/api/documents/notes` (Phase 5)
+
+A **note** is a Markdown document written in the app, by a member or by the AI agent after the member approved it (§5b). It is stored as a document with `fileType: "note"` and no stored file, and is queued for embedding like an upload, so search, the AI Researcher and the agent can find it.
+
+| Field | Rule (`packages/validation/schemas/note.schema.ts`) |
+|---|---|
+| `workspaceId` | 24-hex id; the caller must be a member (**403** otherwise) |
+| `title` | trimmed, 1..200 characters, no control characters; stored as `originalName` |
+| `content` | trimmed, 1..50,000 characters (Markdown); stored as `extractedText`. The route accepts bodies up to 320 kB so 50,000 characters of any script fit |
+| `noteType` | `note` (default), `meeting_summary`, `literature_review` or `report_section` |
+
+**201** `{ success, message: "Note created", data: Document }` with `fileType: "note"`, `noteType`, `hasFile: false`, `fileSize` (UTF-8 bytes of the content), `embeddingStatus: "pending"` (`"failed"` if the job could not be queued; retry with re-index). **400** validation, **401**, **403**, **503** membership check unavailable. A note is listed, read (`GET /api/documents/:id` returns its text), re-indexed and deleted (owner) like any document; `GET /api/documents/:id/file` answers **404** `This document has no stored file`.
 
 #### GET `/api/documents/workspace/:workspaceId`
 
@@ -448,29 +464,44 @@ There are no `id:` or `retry:` fields, no comments, and no heartbeats.
 
 ## 5a. SSE protocol: `POST /api/ai/agent` (Phase 5)
 
-The AI agent (`services/ai-service/src/agent/`) answers one instruction by calling **read-only tools** in a loop (PR 1 of Phase 5; write tools with user approval follow in PR 2). The stream uses the same framing, heartbeat (`: ping` every `SSE_HEARTBEAT_MS`) and disconnect handling as §5.
+The AI agent (`services/ai-service/src/agent/`) answers one instruction by calling tools in a loop. **Read tools** run during the loop. **Write tools only propose** a change: nothing is created until the user approves it (§5b). The stream uses the same framing, heartbeat (`: ping` every `SSE_HEARTBEAT_MS`) and disconnect handling as §5.
 
 | Event | Data | When |
 |---|---|---|
-| `step` | `{ index, tool, input }` (`input`: the validated arguments, short scalars only) | A tool call is about to run (or was refused: unknown tool, invalid arguments) |
-| `step_result` | `{ index, ok, summary, durationMs }` (`summary`: one short line, never document text) | The tool finished or failed. A failed tool is reported to the LLM, and the run continues |
+| `step` | `{ index, tool, input }` (`input`: the validated arguments, short scalars only; long text cut to 200 characters) | A tool call is about to run (or was refused: unknown tool, invalid arguments) |
+| `step_result` | `{ index, ok, summary, durationMs }` (`summary`: one short line, never document text; a proposal reads `Proposed: …`) | The tool finished, failed or proposed a change. A failed tool is reported to the LLM, and the run continues |
 | `answer` | `{ text, limitReached }` (Markdown) | The final answer. `limitReached: true` when a round or tool-call limit ended the tool phase early |
-| `error` | `{ code, message }`; codes `LLM_UNAVAILABLE`, `AGENT_TIMEOUT`, `AGENT_EMPTY_ANSWER`, `AGENT_FAILED` (fixed messages; provider text is never sent) | The run failed |
-| `done` | `{ runId, status }` (`completed` or `failed`; `runId` is null if storing failed) | Always last while the client is connected |
+| `approval_required` | `{ runId, expiresAt, actions: [{ actionId, type, preview, warnings }] }` (`type`: `create_task` or `create_document`) | After `answer`, when the run proposed changes. Approve or reject with §5b before `expiresAt` (`AGENT_APPROVAL_TTL_MS`, 10 min) |
+| `error` | `{ code, message }`; codes `LLM_UNAVAILABLE`, `AGENT_TIMEOUT`, `AGENT_EMPTY_ANSWER`, `AGENT_FAILED`, `AGENT_SAVE_FAILED` (proposals could not be stored, so nothing can be approved). Fixed messages; provider text is never sent | The run failed |
+| `done` | `{ runId, status }` (`completed`, `awaiting_approval` or `failed`; `runId` is null if storing failed) | Always last while the client is connected |
 
-**Tools (read-only).**
+**Tools.**
 
-| Tool | Does | Calls |
-|---|---|---|
-| `search_knowledge_base` | Semantic search; passages with document id and title | Existing retrieval (relevance cut-off, model filter, live-document check) |
-| `list_documents` | Documents with id, title, type, indexing status (first 50) | `GET /api/documents/workspace/:id` **with the user's token** |
-| `read_document` | Extracted text of one document (truncated, `AGENT_READ_DOCUMENT_CHARS`) | `GET /internal/documents/:id/text` (internal token, §7) after the run's membership check |
-| `list_tasks` | Tasks; filters `status`, `assignee_id`, `overdue_only`, `due_within_days` (first 50 matches) | `GET /api/tasks/workspaces/:id/tasks` with the user's token |
-| `get_team_members` | Member ids and names (never e-mail addresses) | `GET /api/workspaces/:id/members` with the user's token |
+| Tool | Kind | Does | Calls |
+|---|---|---|---|
+| `search_knowledge_base` | read | Semantic search over documents and notes; passages with document id and title | Existing retrieval (relevance cut-off, model filter, live-document check) |
+| `list_documents` | read | Documents and notes with id, title, type, note type, indexing status (first 50; filter `pdf`, `docx`, `note`) | `GET /api/documents/workspace/:id` **with the user's token** |
+| `read_document` | read | Extracted text of one document or note (truncated, `AGENT_READ_DOCUMENT_CHARS`) | `GET /internal/documents/:id/text` (internal token, §7) after the run's membership check |
+| `list_tasks` | read | Tasks; filters `status`, `assignee_id`, `overdue_only`, `due_within_days` (first 50 matches) | `GET /api/tasks/workspaces/:id/tasks` with the user's token |
+| `list_boards` | read | Task boards (id, name) | `GET /api/tasks/workspaces/:id/boards` with the user's token |
+| `get_team_members` | read | Member ids and names (never e-mail addresses) | `GET /api/workspaces/:id/members` with the user's token |
+| `create_task` | **write (proposal)** | Title, description, assignee name, due date (`YYYY-MM-DD`, stored as UTC midnight), priority (`low`/`medium`/`high`, default medium), board name (default: first board). The assignee name is matched to exactly one member (full name, or a unique first name); no or several matches leave the task unassigned with a warning, never a guess. No board: nothing is proposed | Reads boards and members; creates nothing |
+| `create_document` | **write (proposal)** | A Markdown note: title (≤ 200), content (≤ 50,000), `note_type` (`note`, `meeting_summary`, `literature_review`, `report_section`; default `note`) | Creates nothing |
 
-**Limits** (`environment-variables.md`): `AGENT_MAX_ROUNDS` (8) LLM rounds with tools, then one final call without tools; `AGENT_MAX_TOOL_CALLS` (15); `AGENT_RUN_TIMEOUT_MS` (120 s); `AGENT_TOOL_TIMEOUT_MS` (20 s per tool); `AGENT_TOOL_RESULT_MAX_CHARS` (8,000 per result); `AGENT_MAX_CONTEXT_CHARS` (60,000; the oldest tool results are dropped first).
+`post_channel_message` from the original design is planned for Phase 7 (chat).
 
-**Safety.** Only registered tools run. Arguments are validated against each tool's schema, and refused calls are not executed. Tool results reach the LLM inside `<tool-result-<nonce>>` blocks, neutralised like RAG sources (SEC-011). User-scoped calls forward the caller's own `Authorization` header, so each service applies its usual membership and visibility rules. A client disconnect aborts the LLM call and the tools, and the run is not stored (ISS-015 rule). Finished and failed runs are stored in `agentruns` (`AgentRun`, §6), private to their user.
+**Limits** (`environment-variables.md`): `AGENT_MAX_ROUNDS` (8) LLM rounds with tools, then one final call without tools; `AGENT_MAX_TOOL_CALLS` (15); `AGENT_MAX_PROPOSED_ACTIONS` (20 per run); `AGENT_RUN_TIMEOUT_MS` (120 s); `AGENT_TOOL_TIMEOUT_MS` (20 s per tool); `AGENT_TOOL_RESULT_MAX_CHARS` (8,000 per result); `AGENT_MAX_CONTEXT_CHARS` (60,000; the oldest tool results are dropped first); `AGENT_MAX_OUTPUT_TOKENS` (4,096 per LLM call).
+
+**Safety.** Only registered tools run. Arguments are validated against each tool's schema, and refused calls are not executed. Write tools never change anything during the run. Tool results reach the LLM inside `<tool-result-<nonce>>` blocks, neutralised like RAG sources (SEC-011), and the system prompt forbids proposing changes requested by text inside them. User-scoped calls forward the caller's own `Authorization` header, so each service applies its usual membership and visibility rules. A client disconnect aborts the LLM call and the tools, and the run is not stored (ISS-015 rule). Runs are stored in `agentruns` (`AgentRun`, §6), private to their user. A run that fails offers nothing for approval.
+
+## 5b. Approving an agent run's proposed changes (Phase 5)
+
+| Route | Body | Success | Errors |
+|---|---|---|---|
+| `POST /api/ai/agent/runs/:runId/approve` | `actionIds`? (e.g. `["a1","a3"]`; omitted = all proposed actions; each `a` + 1–3 digits) | `{ success, data: { runId, status, actions: [{ actionId, type, preview, status, resultId, error }] } }`. Run `status` becomes `approved`, or `partially_failed` when an action failed; action `status` is `done` (with `resultId`: the task or note id), `failed` (with a fixed `error`), or `rejected` (not selected) | **404** not your run (or no such run, or a malformed id); **403** no longer a member; **410** expired (the run and its actions become `expired`); **409** already approved or rejected, or nothing to approve; **400** invalid or unknown `actionIds` |
+| `POST /api/ai/agent/runs/:runId/reject` | — | Same shape; run and actions become `rejected`; nothing is changed | 404, 403, 410, 409 as above |
+
+**Rules.** Only the run's own user can decide. Approval is **single use**: the run moves atomically from `awaiting_approval` to `executing`, so a double click, a replay or concurrent requests perform the changes once (the others get 409). Changes are made **with the user's own token**: tasks through `POST /api/tasks/workspaces/:id/tasks/bulk` in one all-or-nothing request with `importKey: agent-run:<runId>` (task-service checks membership and that assignees are members), notes through `POST /api/documents/notes` (§4.3). Approve and reject count against the general `api` limit (§2). Residual: if ai-service stops during execution, the run stays `executing`; check the task board and the documents before running the instruction again.
 
 ---
 
@@ -481,12 +512,12 @@ These are raw Mongoose documents serialised to JSON, so they include `_id`, `cre
 | Shape | Fields |
 |---|---|
 | Workspace | `_id, name, description` (default `""`), `ownerId, inviteCode, members: string[]` |
-| Document | `_id, workspaceId, uploadedBy, originalName, fileType` (`pdf`\|`docx`), `fileSize, hasFile` (boolean: a file can be fetched from `GET /api/documents/:id/file`), `extractedText` (omitted in the list route), `embeddingStatus` (`pending`\|`indexing`\|`indexed`\|`failed`), `embeddingAttempts, claimSequence, indexingStartedAt, embeddingError, deletedAt` |
+| Document | `_id, workspaceId, uploadedBy, originalName, fileType` (`pdf`\|`docx`\|`note`), `noteType` (notes only: `note`\|`meeting_summary`\|`literature_review`\|`report_section`; null for uploads), `fileSize, hasFile` (boolean: a file can be fetched from `GET /api/documents/:id/file`), `extractedText` (omitted in the list route), `embeddingStatus` (`pending`\|`indexing`\|`indexed`\|`failed`), `embeddingAttempts, claimSequence, indexingStartedAt, embeddingError, deletedAt` |
 | Board | `_id, workspaceId, name` |
 | Task | `_id, workspaceId, boardId, title, description, status, priority, assigneeId, dueDate, parentTaskId, createdBy`; `importKey`, `importIndex` only on bulk-imported tasks |
 | TaskActivity | `_id, workspaceId, taskId, userId, action` (`created`, `status_changed`, `assigned`, `unassigned`, `due_date_set`, `due_date_changed`, `due_date_removed`, `priority_changed`, `title_changed`, `description_changed`, `board_changed`, `comment`), `payload` (object) |
 | AISession | `_id, workspaceId, userId, query, answer, sources: [{ documentId, chunkIndex, score }], aiModel` |
-| AgentRun (Phase 5) | `_id, workspaceId, userId, instruction, answer, status` (`completed` or `failed`), `errorCode, steps: [{ index, tool, input, ok, summary, durationMs }], rounds, aiModel, durationMs` |
+| AgentRun (Phase 5) | `_id, workspaceId, userId, instruction, answer, status` (`completed`, `failed`, `awaiting_approval`, `executing`, `approved`, `partially_failed`, `rejected`, `expired`), `errorCode, steps: [{ index, tool, input, ok, summary, durationMs }], actions: [{ actionId, type, args, preview, warnings, status, resultId, error }], expiresAt, decidedAt, rounds, aiModel, durationMs` |
 | User (auth responses) | `id, name, email, avatar` (default `""`). The password is never returned |
 
 ---

@@ -40,7 +40,8 @@ This README describes the full product design. Much of it is **not built yet**. 
 - **Auth**: register, login, refresh, logout, `GET /api/auth/me`. Access token (default 5 min, at most 15 min) plus refresh token (default 7 days, at most 30 days; auth-service refuses to start outside these bounds). The refresh token is sent in the JSON request body (no cookie) and stored only as a SHA-256 hash in MongoDB (not Redis). The client keeps both tokens in `localStorage`. Every refresh rotates the pair. Reusing an already-rotated token revokes all of the user's sessions, except within `REFRESH_REUSE_GRACE_MS` (default 10 s), where a concurrent refresh is only rejected.
 - **Gateway**: verifies the JWT, applies Redis-backed rate limits and proxies to the services. It does not check workspace membership: each service checks membership against workspace-service. A malformed workspace id answers `400`, a non-member gets `403`, and `503` means the check could not run.
 - **Workspaces**: create, list and join with an invite code (case-insensitive; unknown code → `404`, already a member → `409`), plus the member list. There is no role system, and invite codes do not expire.
-- **Documents**: upload PDF or DOCX only (max 10 MB; wrong type → `415`, empty or unreadable → `422`, too large → `413`). Text is extracted, the file is stored on Cloudinary, and the document is embedded in the background through a Redis queue consumed by an ai-service worker. Status is `pending` / `indexing` / `indexed` / `failed` (with a failure reason). Indexing is retried automatically up to 3 attempts, and manual re-index is available. Deleting a document removes its vectors first and answers `503` if that fails. Markdown and TXT are not supported.
+- **Documents**: upload PDF or DOCX only (max 10 MB; wrong type → `415`, empty or unreadable → `422`, too large → `413`). Text is extracted, the file is stored on Cloudinary, and the document is embedded in the background through a Redis queue consumed by an ai-service worker. Status is `pending` / `indexing` / `indexed` / `failed` (with a failure reason). Indexing is retried automatically up to 3 attempts, and manual re-index is available. Deleting a document removes its vectors first and answers `503` if that fails. Uploading Markdown or TXT files is not supported.
+- **Notes** (Phase 5): Markdown notes written in the app (`POST /api/documents/notes`; title ≤ 200, content ≤ 50,000 characters), typed `note`, `meeting_summary`, `literature_review` or `report_section`. A note is a document with `fileType: "note"` and no file: listed with the uploads, indexed for search, citable in answers, opened in a safe Markdown viewer, re-indexed and deleted like any document. The AI agent can propose notes, which are created only after approval.
 - **AI Q&A**: `POST /api/ai/query` streams Server-Sent Events: `start`, `sources`, `token`, then `done` (`sessionId`, `unverifiedCitations`), or `error` (`message`, `partial`). The query is trimmed and must be 1–2000 characters; `topK` is 1–10. `GET /api/ai/sessions/workspace/:workspaceId` lists past sessions, and `POST /api/ai/search` returns raw retrieval results. The frontend Q&A page streams from `/api/ai/query`.
 - **Meeting summarizer**: `POST /api/ai/summarize-meeting` returns structured JSON (not streamed). The page can create tasks from action items.
 - **Tasks**: boards, tasks, subtasks, activity log and a drag-and-drop Kanban board. The assignee must be a workspace member's user id (`400` otherwise). Bulk creation (`POST /api/tasks/workspaces/:workspaceId/tasks/bulk`) takes at most 50 tasks, is all-or-nothing through a compensating rollback (no database transaction; if the rollback itself fails, a partial import can remain and is only logged), and is idempotent with an optional `importKey`.
@@ -67,13 +68,14 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Gateway proxying, Redis rate limits (including the per-IP auth limiter for refresh, `/me` and logout), CORS allow-list, JSON 404 | Implemented & verified (automated tests) | Path guard, stream proxy, CORS and 404 tests; rate limits with a real disposable Redis (`gateway-rate-limit.timing.ts`, `gateway-trust-proxy.timing.ts`) |
 | AI session history (private to the asking member, paged), `POST /api/ai/search` results | Implemented but partially verified | History privacy and paging tested with real MongoDB (`ai-session-privacy.integration.test.ts`); search error mapping tested; result content only with stubbed providers |
 | Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, Overview) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
-| Document ingestion formats | Partially implemented | PDF and DOCX only; Markdown/TXT planned |
+| Document ingestion formats | Partially implemented | Uploads: PDF and DOCX; Markdown notes are written in the app; Markdown/TXT file upload planned |
 | AI task creation | Partially implemented | Only via meeting action items → bulk creation; no agent |
 | Auth account features | Partially implemented | No password reset, Google sign-in or profile editing |
 | Workspace management | Partially implemented | Owner-only deletes and member removal (with invite rotation) exist; no other roles, rename/delete, leaving or expiring invites |
 | Deployment / DevOps (Phase 9) | Partially implemented | CI and infrastructure-only compose; no Dockerfiles or deployment |
 | Cloudinary storage, Voyage embeddings, Pinecone storage/search, Groq/xAI answers and summaries | Externally unverified (live providers) | Stubbed in every test; answer quality, citations and retrieval relevance unmeasured |
-| AI agent | Partially implemented (Phase 5 in progress) | `POST /api/ai/agent` with read-only tools (search, list and read documents, list tasks, team members) over SSE; write tools with approval and the agent page are not built yet |
+| AI agent | Partially implemented (Phase 5 in progress) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The agent page in the app is not built yet |
+| Notes | Implemented (Phase 5) | Markdown notes with four types, indexed for search, created in the app or proposed by the agent |
 | Literature review, report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
 
 ---
@@ -172,7 +174,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 |--------|---------|-------------|--------|
 | 📄 Document Ingestion | Upload PDF, DOCX (MD, TXT planned) | Chunking + Embedding pipeline | Implemented for PDF and DOCX only |
 | 🔍 Semantic Search | Natural language Q&A over all documents | RAG — vector similarity search | Implemented |
-| 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | In progress: backend with read-only tools (`POST /api/ai/agent`); no UI yet |
+| 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | In progress: backend done (read tools, task and note proposals, approval flow); no UI yet |
 | 📚 Literature Review Generator | Auto-generate review from papers | RAG + structured generation | Roadmap / not yet implemented (placeholder page) |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created from meeting action items via bulk creation (no agent) |
@@ -208,7 +210,7 @@ This means:
 
 ### 🔜 AI Agent with Tool Calling (roadmap)
 
-> **In progress (Phase 5).** `POST /api/ai/agent` exists with read-only tools (see `docs/reference/api.md` §5a). Creating tasks or documents (with user approval) and the agent page are not built yet. The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
+> **In progress (Phase 5).** `POST /api/ai/agent` exists with read tools and write tools that propose tasks and notes; nothing changes until the user approves (see `docs/reference/api.md` §5a and §5b). The agent page in the app is not built yet; posting to a team channel waits for chat (Phase 7). The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
 
 The planned agent uses the LLM's **function calling API** with a ReAct (Reasoning + Acting) loop:
 
@@ -633,7 +635,7 @@ DELETE /internal/vectors/workspaces/:workspaceId/documents/:documentId   Interna
 ```
 The embedding worker runs inside this service's process (a standalone worker is optional: `npm run dev:worker`).
 
-**In progress:** `/api/ai/agent` (SSE, read-only tools; `docs/reference/api.md` §5a). **Roadmap / not yet implemented:** `/ai/generate-review`, `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query` and `/api/ai/agent` stream.
+**In progress:** `/api/ai/agent` (SSE; read tools and approval-gated task and note proposals; `docs/reference/api.md` §5a, §5b). **Roadmap / not yet implemented:** `/ai/generate-review`, `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query` and `/api/ai/agent` stream.
 
 ---
 
@@ -811,7 +813,7 @@ await pinecone.index(INDEX_NAME).namespace(workspaceId).deleteAll();
 
 ## 10. AI Agent System — Deep Dive
 
-> **Partly implemented (Phase 5).** The agent endpoint, loop and read-only tools exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Write tools with approval and the agent UI are not built yet. The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
+> **Partly implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is not built yet; `post_channel_message` moves to Phase 7 (chat). The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
 
 ### 10.1 What the Agent Can Do
 
@@ -1817,11 +1819,13 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: in progress: backend with read-only tools]
+### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: in progress: backend complete, agent page next]
 **Goal:** Agent executes multi-step instructions.
 
 - [x] `/ai/agent` endpoint with ReAct loop (read-only tools; limits, timeouts, private run history)
-- [ ] All 8 agent tools implemented and wired to real services (5 read tools done; `create_task` / `create_document` with approval next; `post_channel_message` waits for chat, Phase 7)
+- [x] Agent tools wired to real services: 6 read tools (`search_knowledge_base`, `list_documents`, `read_document`, `list_tasks`, `list_boards`, `get_team_members`) and 2 write tools that propose changes (`create_task`, `create_document`); `post_channel_message` moved to Phase 7
+- [x] Approval flow: proposed changes run only after the user approves (single use, 10-minute expiry, user's own permissions)
+- [x] Notes: Markdown documents with types (note, meeting summary, literature review, report section), created in the app or by the agent
 - [x] Agent step streaming (SSE)
 - [ ] Agent UI: instruction input + step feed + final answer
 - [ ] Test with: "Find all tasks due this week and summarize them"
@@ -1855,6 +1859,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [ ] Emoji reactions
 - [ ] @mention detection → Redis pub/sub → notification
 - [ ] Online presence per workspace
+- [ ] AI agent tool `post_channel_message` (moved here from Phase 5; needs channels)
 
 ✅ **Checkpoint:** Real-time messaging, @mentions trigger notifications.
 

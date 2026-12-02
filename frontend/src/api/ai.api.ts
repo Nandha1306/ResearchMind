@@ -14,7 +14,7 @@ export interface VectorSearchResult {
   chunkIndex: number;
   text: string;
   score: number;
-  fileType: "pdf" | "docx";
+  fileType: "pdf" | "docx" | "note";
 }
 
 /** Initiate an authenticated SSE stream query to the API Gateway. */

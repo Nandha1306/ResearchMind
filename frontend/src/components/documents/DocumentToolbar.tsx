@@ -25,6 +25,7 @@ export const DocumentToolbar: React.FC<DocumentToolbarProps> = ({
     { label: "All", value: "all" },
     { label: "PDF", value: "pdf" },
     { label: "DOCX", value: "docx" },
+    { label: "Notes", value: "note" },
     { label: "Pending", value: "pending" },
     { label: "Indexing", value: "indexing" },
     { label: "Indexed", value: "indexed" },

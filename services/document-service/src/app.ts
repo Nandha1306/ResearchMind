@@ -15,6 +15,10 @@ const app = express();
 // SEC-015: no CORS here (it used to reflect ANY origin when CORS_ORIGIN was
 // unset). Browsers only call the gateway, which applies the allow-list.
 app.use(helmet());
+// Notes (Phase 5): 50,000 characters of any script, even fully JSON-escaped,
+// must fit (same reasoning as summarize-meeting, REQ-082). Mounted before the
+// default 100 kB parser, which then sees an already-parsed body.
+app.use("/api/documents/notes", express.json({ limit: "320kb" }));
 app.use(express.json());
 app.use(morgan(ACCESS_LOG_FORMAT));
 

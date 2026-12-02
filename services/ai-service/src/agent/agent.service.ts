@@ -7,11 +7,13 @@ import { agentLimits } from "./agent.config";
 import { buildAgentSystemPrompt, wrapToolResult } from "./agent.prompt";
 import { getAsUser } from "./service-clients";
 import { findTool, toolDefinitions } from "./tools/registry";
-import { AgentToolError, type AgentContext } from "./tools/types";
+import { AgentToolError, type ActionType, type AgentContext } from "./tools/types";
 import type { IAgentStep } from "../models/AgentRun";
 
 /**
- * The AI agent loop (Phase 5, PR 1: read-only tools).
+ * The AI agent loop (Phase 5). Read tools run during the loop; write tools
+ * only propose changes, which run after the user approves them
+ * (agent-approval.service.ts).
  *
  *   ask the LLM (with the tool list) -> run the tools it requests -> give it
  *   the results -> repeat, until it answers without a tool call.
@@ -27,7 +29,7 @@ import type { IAgentStep } from "../models/AgentRun";
  *  - errors reach the client as fixed codes/messages; details are logged redacted.
  */
 
-export type AgentEventType = "step" | "step_result" | "answer" | "error" | "done";
+export type AgentEventType = "step" | "step_result" | "answer" | "approval_required" | "error" | "done";
 
 export type AgentErrorCode = "LLM_UNAVAILABLE" | "AGENT_TIMEOUT" | "AGENT_EMPTY_ANSWER" | "AGENT_FAILED";
 
@@ -48,6 +50,15 @@ export interface AgentRunInput {
   signal: AbortSignal;
 }
 
+/** A change a write tool proposed during the run (performed only after approval). */
+export interface ProposedAction {
+  actionId: string;
+  type: ActionType;
+  args: Record<string, unknown>;
+  preview: string;
+  warnings: string[];
+}
+
 export interface AgentRunResult {
   status: "completed" | "failed" | "aborted";
   answer: string;
@@ -56,6 +67,8 @@ export interface AgentRunResult {
   rounds: number;
   limitReached: boolean;
   aiModel: string;
+  /** Proposed changes (completed runs only; a failed run proposes nothing). */
+  proposals: ProposedAction[];
 }
 
 /** The LLM client (a property so tests can replace it with a scripted fake). */
@@ -136,6 +149,8 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
   let rounds = 0;
   let toolCalls = 0;
   let limitReached = false;
+  const proposals: ProposedAction[] = [];
+  const maxProposals = agentLimits.maxProposedActions();
 
   const result = (status: AgentRunResult["status"], answer: string, errorCode: AgentErrorCode | null): AgentRunResult => ({
     status,
@@ -145,6 +160,8 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
     rounds,
     limitReached,
     aiModel: XAI_MODEL,
+    // Only a completed run offers its proposals for approval.
+    proposals: status === "completed" ? proposals : [],
   });
 
   const fail = (code: AgentErrorCode): AgentRunResult => {
@@ -185,7 +202,7 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
           ),
           ...(finalCall ? {} : { tools: toolDefinitions(), tool_choice: "auto" }),
           temperature: 0.1,
-          max_tokens: 1500,
+          max_tokens: agentLimits.maxOutputTokens(),
         },
         { timeout: timeouts.llmRequestMs(), signal }
       );
@@ -277,10 +294,30 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
         payload = { error: summary };
       } else {
         try {
-          const output = await tool.execute(parsedArgs, ctx);
-          ok = true;
-          summary = tool.summarize(output);
-          payload = output;
+          if (tool.kind === "read") {
+            const output = await tool.execute(parsedArgs, ctx);
+            ok = true;
+            summary = tool.summarize(output);
+            payload = output;
+          } else if (proposals.length >= maxProposals) {
+            summary = `Proposal limit reached (${maxProposals} changes per run); not proposed.`;
+            payload = { error: summary };
+          } else {
+            // Write tools never change anything here: they PROPOSE a change,
+            // which runs only after the user approves it.
+            const proposal = await tool.propose(parsedArgs, ctx);
+            const actionId = `a${proposals.length + 1}`;
+            proposals.push({ actionId, type: tool.actionType, ...proposal });
+            ok = true;
+            summary = `Proposed: ${proposal.preview}`;
+            payload = {
+              status: "proposed",
+              actionId,
+              preview: proposal.preview,
+              warnings: proposal.warnings,
+              note: "Not done yet: the user will review and approve or reject this change after your answer.",
+            };
+          }
         } catch (error) {
           if (input.signal.aborted) return result("aborted", "", null);
           if (timeoutSignal.aborted) return fail("AGENT_TIMEOUT");

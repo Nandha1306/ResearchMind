@@ -30,6 +30,10 @@ import { MathMarkdown } from "../components/ui/MathMarkdown";
 const PdfViewerModal = lazy(() =>
   import("../components/documents/PdfViewerModal").then((m) => ({ default: m.PdfViewerModal }))
 );
+// Phase 5: a cited note opens in the note viewer (it has no file to download).
+const NoteViewerModal = lazy(() =>
+  import("../components/documents/NoteViewerModal").then((m) => ({ default: m.NoteViewerModal }))
+);
 
 export const SemanticSearchPage: React.FC = () => {
   const { currentWorkspace } = useWorkspaceStore();
@@ -87,6 +91,7 @@ export const SemanticSearchPage: React.FC = () => {
   }, [location, workspaceId, submitQuery, navigate]);
   const [activeFilter, setActiveFilter] = useState<"all" | "pdf" | "docx">("all");
   const [selectedPdf, setSelectedPdf] = useState<DocumentItem | null>(null);
+  const [selectedNote, setSelectedNote] = useState<DocumentItem | null>(null);
 
   // Filter sources based on selected fileType filter
   const filteredSources = useMemo(() => {
@@ -114,6 +119,8 @@ export const SemanticSearchPage: React.FC = () => {
     if (doc) {
       if (doc.fileType === "pdf") {
         setSelectedPdf(doc);
+      } else if (doc.fileType === "note") {
+        setSelectedNote(doc);
       } else {
         // Private file (SEC-005): fetched through the authenticated API and saved.
         void downloadDocumentFile(documentApi.getDocumentFile, doc._id, doc.originalName).catch(() => {
@@ -430,6 +437,13 @@ export const SemanticSearchPage: React.FC = () => {
             document={selectedPdf}
             onClose={() => setSelectedPdf(null)}
           />
+        </Suspense>
+      )}
+
+      {/* Note Viewer Modal (Phase 5) */}
+      {selectedNote && (
+        <Suspense fallback={null}>
+          <NoteViewerModal document={selectedNote} onClose={() => setSelectedNote(null)} />
         </Suspense>
       )}
     </div>

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AGENT_LIST_LIMIT } from "../agent.config";
 import { getAsUser } from "../service-clients";
-import type { AgentTool } from "./types";
+import type { AgentReadTool } from "./types";
 
 const schema = z.object({});
 
@@ -14,7 +14,7 @@ type Result = { members: Member[]; total: number };
  * workspace-service's rules apply; e-mail addresses are deliberately not
  * passed to the LLM at all.
  */
-export const getTeamMembers: AgentTool<Args, Result> = {
+export const getTeamMembers: AgentReadTool<Args, Result> = {
   name: "get_team_members",
   description: "List the workspace's team members (user id and name). Use it to resolve task assignee ids to names.",
   schema,

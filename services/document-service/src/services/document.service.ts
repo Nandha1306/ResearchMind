@@ -217,6 +217,49 @@ export const uploadDocument = asyncHandler(
   }
 );
 
+/**
+ * Create a note (Phase 5): a Markdown document written in the app (by a
+ * member, or by the AI agent after the member approved it). Stored like an
+ * upload but with fileType "note", no stored file, and the content as its
+ * text; it is queued for embedding so search can find it. The caller has
+ * checked membership and validated the input (createNoteSchema).
+ */
+export const createNote = async ({
+  workspaceId,
+  userId,
+  title,
+  content,
+  noteType,
+}: {
+  workspaceId: string;
+  userId: string;
+  title: string;
+  content: string;
+  noteType: "note" | "meeting_summary" | "literature_review" | "report_section";
+}) => {
+  const document = await Document.create({
+    workspaceId,
+    uploadedBy: userId,
+    originalName: title,
+    fileType: "note",
+    noteType,
+    fileSize: Buffer.byteLength(content, "utf8"),
+    extractedText: content,
+    embeddingStatus: "pending",
+  });
+
+  try {
+    await addEmbeddingJob({ documentId: document._id.toString(), workspaceId: document.workspaceId });
+  } catch (error) {
+    // Message only (see uploadDocument). The note is kept; the recovery sweep
+    // re-queues pending documents, and the user can retry from the library.
+    console.error("Failed to enqueue embedding job for a note:", (error as Error)?.message);
+    await Document.findByIdAndUpdate(document._id, { embeddingStatus: "failed" });
+    document.embeddingStatus = "failed";
+  }
+  return document;
+};
+
 /** Most documents in one list page (ISS-043); also the default page size. */
 export const DOCUMENT_LIST_MAX = 500;
 
