@@ -1,5 +1,7 @@
 import { Router } from "express";
-import { getDocuments, getDocument, deleteDocumentHandler, reindexDocumentHandler } from "../controllers/document.controller";
+import { getDocuments, getDocument, deleteDocumentHandler, reindexDocumentHandler, createNoteHandler } from "../controllers/document.controller";
+import { validate } from "../../../../packages/validation/validation";
+import { createNoteSchema } from "../../../../packages/validation/schemas/note.schema";
 import { upload } from "../middlewares/upload.middleware";
 import { uploadDocument } from "../controllers/upload.controller";
 import { streamDocumentFile } from "../controllers/document-file.controller";
@@ -49,6 +51,14 @@ router.post(
   "/:id/reindex",
   authenticate,
   reindexDocumentHandler
+);
+
+/** Create a Markdown note (Phase 5; no file; indexed for search). */
+router.post(
+  "/notes",
+  authenticate,
+  validate(createNoteSchema),
+  createNoteHandler
 );
 
 /** Upload a PDF or DOCX document. */

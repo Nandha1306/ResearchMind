@@ -36,7 +36,7 @@ export const upsertDocumentEmbeddings = async ({
   documentId: string;
   workspaceId: string;
   uploadedBy: string;
-  fileType: "pdf" | "docx";
+  fileType: "pdf" | "docx" | "note";
   chunks: {
     index: number;
     text: string;

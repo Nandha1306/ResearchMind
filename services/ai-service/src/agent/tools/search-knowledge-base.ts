@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { semanticSearch } from "../../services/query.service";
-import { AgentToolError, type AgentTool } from "./types";
+import { AgentToolError, type AgentReadTool } from "./types";
 
 const SNIPPET_CHARS = 700;
 
@@ -17,7 +17,7 @@ type Result = { results: { documentId: string; title: string; score: number; pas
  * retrieval: relevance cut-off, model filter, and the live-document check
  * that drops deleted or foreign documents (SEC-012).
  */
-export const searchKnowledgeBase: AgentTool<Args, Result> = {
+export const searchKnowledgeBase: AgentReadTool<Args, Result> = {
   name: "search_knowledge_base",
   description:
     "Semantically search the workspace's uploaded documents (papers, notes). Returns the most relevant passages with their document id and title. Use it to find information before answering.",

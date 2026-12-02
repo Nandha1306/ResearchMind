@@ -1,4 +1,7 @@
-export type DocumentFileType = "pdf" | "docx";
+import type { NoteType } from "../lib/validations/note.schema";
+
+/** "note": a Markdown note written in the app (Phase 5); it has no stored file. */
+export type DocumentFileType = "pdf" | "docx" | "note";
 
 export type EmbeddingStatus = "pending" | "indexing" | "indexed" | "failed";
 
@@ -8,6 +11,8 @@ export interface DocumentItem {
   uploadedBy: string;
   originalName: string;
   fileType: DocumentFileType;
+  /** Kind of note (fileType "note" only). */
+  noteType?: NoteType | null;
   fileSize: number;
   /**
    * Whether the document has a stored file. Files are private (SEC-005): the

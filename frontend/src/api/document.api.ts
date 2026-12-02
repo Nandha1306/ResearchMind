@@ -1,6 +1,7 @@
 import axiosInstance from "./axios";
 import type { DocumentItem, DocumentApiResponse } from "../types/document.types";
 import { fetchAllPages, type GetFn, type PagedList } from "./paging";
+import type { NoteType } from "../lib/validations/note.schema";
 
 const listGet: GetFn = (url, config) => axiosInstance.get(url, config);
 
@@ -41,6 +42,24 @@ export const documentApi = {
       responseType: "blob",
     });
     return response.data;
+  },
+
+  /** Create a Markdown note (Phase 5). It is indexed for search like an upload. */
+  createNote: async (
+    workspaceId: string,
+    note: { title: string; content: string; noteType: NoteType }
+  ): Promise<DocumentItem> => {
+    const response = await axiosInstance.post<DocumentApiResponse<DocumentItem>>("/documents/notes", {
+      workspaceId,
+      ...note,
+    });
+    return response.data.data;
+  },
+
+  /** One document including its extracted text (used to show a note). */
+  getDocument: async (documentId: string): Promise<DocumentItem> => {
+    const response = await axiosInstance.get<DocumentApiResponse<DocumentItem>>(`/documents/${documentId}`);
+    return response.data.data;
   },
 
   /** Delete a document by ID. */

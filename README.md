@@ -1,6 +1,6 @@
 # ResearchMind
 
-**An AI research workspace for student project teams.** Upload your papers and reports, ask questions answered only from your own documents with cited sources, turn meeting notes into tasks, and track the work on a Kanban board.
+**An AI research workspace for student project teams.** Upload your papers and reports, write notes, ask questions answered only from your own documents with cited sources, turn meeting notes into tasks, track the work on a Kanban board, and give an AI agent multi-step instructions: it looks things up across the workspace and proposes tasks and notes that are created only after you approve them.
 
 [![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
@@ -38,9 +38,10 @@ A student team's project knowledge ends up scattered across drives, chat threads
 
 ResearchMind puts that material in one workspace per team and makes it searchable by meaning:
 
-1. **Store** the team's PDF and DOCX documents in a private, shared workspace.
+1. **Store** the team's PDF and DOCX documents, and Markdown notes written in the app, in a private, shared workspace.
 2. **Ask** questions in plain language. Answers come from the team's own documents (retrieval-augmented generation) and are streamed back with their sources.
 3. **Act**: turn raw meeting notes into a structured summary and import the action items as tasks on a Kanban board.
+4. **Delegate**: give the AI agent an instruction such as *"find the overdue tasks and plan follow-ups"*. It searches, reads and lists what it needs, step by step, and **proposes** tasks or notes. Nothing changes until a person approves.
 
 ---
 
@@ -51,8 +52,10 @@ ResearchMind puts that material in one workspace per team and makes it searchabl
 | **Accounts** | Register, log in and log out. Short-lived access tokens with rotating refresh tokens and reuse detection. |
 | **Team workspaces** | Create a workspace, or join one with an 8-character invite code. The owner can remove and readmit members, and removing a member rotates the invite code. All data is isolated per workspace. |
 | **Documents** | Upload PDF or DOCX files (up to 10 MB). Text is extracted, the original is stored privately, and the document is indexed in the background. Indexing status is shown live, with re-index and delete. PDFs open in an in-app viewer. |
+| **Notes** | Write Markdown notes in the app (up to 50,000 characters), typed as **Note**, **Meeting summary**, **Literature review** or **Report section**. Notes sit next to uploads, are indexed for search, can be cited in answers, and open in a safe Markdown viewer. The AI agent can propose notes too. |
 | **AI Q&A (RAG)** | Ask a question across the workspace's documents. The answer streams token by token over Server-Sent Events, with source citations, Markdown and LaTeX rendering, a stop button and per-user history. |
 | **Meeting summarizer** | Paste meeting notes and get structured JSON back: summary, attendees, decisions, action items, open questions and next meeting. Selected action items can be imported to a board in one idempotent bulk request. |
+| **AI agent** *(API; app page in progress)* | Give one instruction in plain language. The agent calls tools step by step (search documents, read a document, list documents, tasks, boards and members) and streams each step live. It can **propose** new tasks (with assignee, due date, priority and board) and new notes; they are created only when the user approves them, and approval is single-use and expires after 10 minutes. The agent acts with the user's own permissions and never sees e-mail addresses. |
 | **Task management** | Boards, tasks, subtasks, priorities, due dates and assignees (who must be workspace members), plus a per-task activity log. Drag-and-drop Kanban with optimistic updates. |
 | **Overview dashboard** | Indexed-document, Q&A-session and member counts, the latest Q&A answer, and the workspace invite code. |
 
@@ -105,6 +108,7 @@ flowchart LR
     R -->|"BLPOP"| AI
     AI -->|"internal: claim · source · status · live docs"| DOC
     DOC -->|"internal: delete vectors"| AI
+    AI -->|"agent tools and approved changes<br/>(user's own token)"| TASK
 
     AUTH --> MA
     WS --> MW
@@ -120,9 +124,9 @@ flowchart LR
 | `api-gateway` | 5000 | The only public entry point. Verifies the access token, applies Redis-backed rate limits and CORS, rejects non-canonical paths, strips spoofable headers, assigns request IDs and proxies to the services. Optional Swagger UI. |
 | `auth-service` | 5001 | Users, password hashing, access and refresh tokens, refresh rotation, login throttling. |
 | `workspace-service` | 5002 | Workspaces, invite codes, membership checks and member management. It is the authority every other service asks "is this user a member?". |
-| `document-service` | 5003 | Upload validation, sandboxed text extraction, private file storage, document records, the embedding job lifecycle and the recovery sweep. |
+| `document-service` | 5003 | Upload validation, sandboxed text extraction, private file storage, notes, document records, the embedding job lifecycle and the recovery sweep. |
 | `task-service` | 5004 | Boards, tasks, subtasks, activity log and idempotent bulk import. |
-| `ai-service` | 5006 | Embedding worker, retrieval, streamed RAG answers, Q&A history and the meeting summarizer. The worker can also run as a separate process (`start:worker`). |
+| `ai-service` | 5006 | Embedding worker, retrieval, streamed RAG answers, Q&A history, the meeting summarizer, and the AI agent (tool-calling loop, proposals, approvals, run history). The worker can also run as a separate process (`start:worker`). |
 
 **Two kinds of calls between services:**
 
@@ -219,6 +223,46 @@ The stream sends a heartbeat every 15 s and has an idle timeout between tokens. 
 1. The user pastes notes (10–50,000 characters).
 2. `POST /api/ai/summarize-meeting` asks the LLM for JSON output and rejects truncated responses. The output is validated against a zod schema, so the UI only ever receives well-formed data. This endpoint does not stream.
 3. The user picks action items and a board. The frontend sends them to `POST /api/tasks/workspaces/:id/tasks/bulk` with an `importKey`. Repeating the same import is a no-op (`replayed: true`), and a different payload under the same key is rejected with `409`.
+
+### 4. The AI agent: tools, proposals and approval
+
+The agent answers one instruction with a **tool-calling loop** (ReAct style) over the OpenAI-compatible API of Groq/xAI. The LLM decides which tool to call next; ai-service runs it and feeds the result back, until the LLM answers.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant AI as ai-service (agent)
+    participant L as LLM (Groq / xAI)
+    participant S as Task / Document / Workspace services
+
+    U->>AI: POST /api/ai/agent { instruction } (SSE)
+    loop until the LLM answers (max 8 rounds, 15 tool calls, 2 min)
+        AI->>L: conversation + tool definitions
+        L-->>AI: call a tool (e.g. list_tasks)
+        AI->>S: read as the user (their own token)
+        S-->>AI: data
+        AI-->>U: event: step / step_result
+    end
+    Note over AI: create_task / create_document only PROPOSE:<br/>names, boards and dates are resolved, nothing is written
+    AI-->>U: event: answer, then approval_required { runId, actions }
+    U->>AI: POST /api/ai/agent/runs/:runId/approve
+    AI->>S: create the tasks (one idempotent bulk request) and notes, as the user
+    AI-->>U: { status: approved, actions: [ done, … ] }
+```
+
+| Tools | |
+|-------|---|
+| Read (run during the loop) | `search_knowledge_base`, `list_documents`, `read_document`, `list_tasks` (overdue, due soon, status, assignee), `list_boards`, `get_team_members` |
+| Write (proposals only) | `create_task`, `create_document` (a note) |
+
+**Safety by design:**
+
+- **Your permissions only.** The agent calls the other services with the user's own token, so their usual membership and visibility checks apply.
+- **Strict tools.** Only registered tools can run, and every argument is validated with zod.
+- **Untrusted tool output.** Tool results are wrapped as untrusted data with a per-run nonce, so text inside a document cannot pose as instructions.
+- **Approval before any change.** Approval belongs to the run's own user, is single-use (an atomic status change, so a double click creates nothing twice) and expires after 10 minutes.
+- **No guessing.** An assignee name is matched to exactly one member; if it is unclear, the task is proposed unassigned with a warning.
+- **Private history.** Each user sees only their own runs, and a run abandoned mid-way is not stored.
 
 ---
 
@@ -317,16 +361,18 @@ erDiagram
     TASK ||--o{ TASK : "subtasks (parentTaskId)"
     TASK ||--o{ TASK_ACTIVITY : "history"
     WORKSPACE ||--o{ AI_SESSION : "Q&A history"
+    WORKSPACE ||--o{ AGENT_RUN : "agent runs"
     DOCUMENT ||--o{ VECTOR : "chunks (Pinecone)"
 
     USER { string name string email string password_bcrypt }
     REFRESH_TOKEN { string tokenHash date rotatedAt date expiresAt }
     WORKSPACE { string name string ownerId string inviteCode array members }
-    DOCUMENT { string originalName string fileType string embeddingStatus int embeddingAttempts int claimSequence }
+    DOCUMENT { string originalName string fileType "pdf, docx or note" string noteType string embeddingStatus int embeddingAttempts int claimSequence }
     BOARD { string workspaceId string name }
     TASK { string title string status string priority string assigneeId date dueDate string importKey }
     TASK_ACTIVITY { string taskId string action object payload }
     AI_SESSION { string userId string query string answer array sources string aiModel }
+    AGENT_RUN { string userId string instruction string status array steps array actions date expiresAt }
     VECTOR { string id "documentId-chunk-N" string text int chunkIndex }
 ```
 
@@ -334,13 +380,13 @@ erDiagram
 |----------|-------------|
 | auth | `users`, `refreshtokens` (TTL), `loginthrottles` (TTL) |
 | workspace | `workspaces` (members, invite code, removed members) |
-| document | `documents` (metadata, extracted text, embedding state, soft delete) |
+| document | `documents` (uploads and notes: metadata, extracted text or note content, embedding state, soft delete) |
 | task | `boards`, `tasks`, `taskactivities` |
-| ai | `aisessions` |
+| ai | `aisessions` (Q&A history), `agentruns` (agent steps, proposed changes and their approval state) |
 | Pinecone | one namespace per workspace. Vector id `<documentId>-chunk-<n>`, with metadata `documentId`, `workspaceId`, `uploadedBy`, `fileType`, `chunkIndex`, `text`, `embeddingModel` |
 | Redis | `rl:*` rate-limit counters, `researchmind:embedding:jobs` list |
 
-Task fields: `status` is `todo | in_progress | done`, and `priority` is `low | medium | high`.
+Task fields: `status` is `todo | in_progress | done`, and `priority` is `low | medium | high`. Note types: `note | meeting_summary | literature_review | report_section`.
 
 ---
 
@@ -358,10 +404,11 @@ All routes go through the gateway at `http://localhost:5000/api`. Every route ex
 |------|-----------|
 | **Auth** | `POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `GET /auth/me` |
 | **Workspaces** | `POST /workspaces` · `GET /workspaces` · `POST /workspaces/join` · `GET /workspaces/:id` · `GET /workspaces/:id/membership` · `GET /workspaces/:id/members` · `DELETE /workspaces/:id/members/:userId` · `POST /workspaces/:id/members/:userId/readmit` |
-| **Documents** | `POST /documents/upload` · `GET /documents/workspace/:workspaceId` · `GET /documents/:id` · `GET /documents/:id/file` · `POST /documents/:id/reindex` · `DELETE /documents/:id` |
+| **Documents** | `POST /documents/upload` · `POST /documents/notes` · `GET /documents/workspace/:workspaceId` · `GET /documents/:id` · `GET /documents/:id/file` · `POST /documents/:id/reindex` · `DELETE /documents/:id` |
 | **Boards** | `POST`, `GET /tasks/workspaces/:wid/boards` · `GET`, `PATCH`, `DELETE /tasks/workspaces/:wid/boards/:id` |
 | **Tasks** | `POST`, `GET /tasks/workspaces/:wid/tasks` · `POST /tasks/workspaces/:wid/tasks/bulk` · `GET`, `PATCH`, `DELETE /tasks/workspaces/:wid/tasks/:id` · `GET /tasks/workspaces/:wid/tasks/:id/activities` |
 | **AI** | `POST /ai/query` (SSE) · `POST /ai/search` · `GET /ai/sessions/workspace/:workspaceId` · `POST /ai/summarize-meeting` |
+| **AI agent** | `POST /ai/agent` (SSE) · `GET /ai/agent/runs/workspace/:workspaceId` · `POST /ai/agent/runs/:runId/approve` · `POST /ai/agent/runs/:runId/reject` |
 
 **Gateway rate limits:**
 
@@ -372,6 +419,7 @@ All routes go through the gateway at `http://localhost:5000/api`. Every route ex
 | All auth routes | 60 per min per IP |
 | AI query and search (shared) | 30 per hour per user |
 | Meeting summarizer | 20 per hour per user |
+| AI agent runs | 15 per hour per user |
 | Everything else | 100 per min per user |
 
 The full reference, including request bodies, status codes and internal routes, is in [docs/reference/api.md](docs/reference/api.md). Swagger UI is served at `http://localhost:5000/api-docs` when the gateway runs with `API_DOCS_ENABLED=true`.
@@ -396,13 +444,13 @@ ResearchMind/
 │   ├── workspace-service/     Workspaces, invite codes, membership
 │   ├── document-service/      Upload, sandboxed extraction, queue producer, recovery sweep
 │   ├── task-service/          Boards, tasks, activity, bulk import
-│   ├── ai-service/            RAG, SSE answers, summarizer, embedding worker
+│   ├── ai-service/            RAG, SSE answers, summarizer, AI agent, embedding worker
 │   └── notification-service/  Empty placeholder (not implemented)
 ├── packages/
 │   ├── shared/                Auth middleware, membership client, errors, redaction,
 │   │                          lifecycle (listen/mongo/redis/shutdown), paging, CORS
-│   └── validation/            zod schemas (auth, workspace, task, ai) + validate()
-├── tests/                     80 test files (unit, integration, timing) + helpers
+│   └── validation/            zod schemas (auth, workspace, task, ai, note) + validate()
+├── tests/                     86 test files (unit, integration, timing) + helpers
 ├── docker/mongo/              Per-service MongoDB user provisioning script
 ├── docker-compose.yml         MongoDB + Redis (loopback only, credentials required)
 ├── docker-compose.tools.yml   Optional mongo-express
@@ -502,12 +550,14 @@ npm run typecheck:tests
 npm run lint
 ```
 
-The **80 test files** cover:
+The **86 test files** cover:
 
 - Gateway security: path guard, CORS, header stripping, rate limits, trust proxy, upstream timeouts
 - JWT hardening, refresh rotation and expiry, login throttling and timing
 - Workspace isolation and owner permissions
 - RAG context isolation and live-document filtering
+- The AI agent: the tool loop and its limits, every tool, prompt-injection handling, and the approval flow (single use, expiry, ownership, concurrent approvals), with a scripted fake LLM
+- Notes: creation, validation, indexing hand-off and client/server rule parity
 - SSE streaming, disconnects and heartbeats
 - The PDF/DOCX extraction sandbox and upload limits
 - The embedding job lifecycle
@@ -531,15 +581,16 @@ See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
 ## Project status
 
-**Implemented:** everything described above.
+**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–4 are complete, and **phase 5 (AI agent)** is in progress. The agent backend, its tools, approvals and notes are done; the agent page in the app is next.
 
 **Not implemented yet:**
 
-- AI agent with tool calling, literature-review generator, report drafter and onboarding summary.
+- The AI agent page in the app (the agent works through the API today), and posting agent messages to team chat (with chat, phase 7).
+- Literature-review generator, report drafter and onboarding summary.
   - The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders in the UI.
 - Real-time chat or WebSockets, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub.
 - Password reset, Google sign-in and profile editing. The buttons say "coming soon".
-- Markdown and TXT ingestion. Only PDF and DOCX are accepted.
+- Uploading Markdown or TXT files. Uploads accept PDF and DOCX; Markdown notes are written in the app.
 - Multi-turn conversation memory in Q&A. Each question is answered on its own.
 - Workspace roles beyond owner and member, and expiring invite codes.
 - Service Dockerfiles and a deployment setup. Compose runs only the infrastructure (MongoDB and Redis).
