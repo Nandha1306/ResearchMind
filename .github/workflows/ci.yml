@@ -75,7 +75,9 @@ jobs:
         run: npx tsx --test tests/lint-ratchet.test.ts
       - name: No focused tests
         run: |
-          if grep -RnE '\.only\(|only: *true' tests; then
+          # "only: true" must be its own key: "overdue_only: true" (an agent
+          # tool argument in the tests) is not a focused test.
+          if grep -RnE '\.only\(|(^|[^[:alnum:]_])only: *true' tests; then
             echo "focused tests found"
             exit 1
           fi
