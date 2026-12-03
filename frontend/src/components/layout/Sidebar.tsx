@@ -5,6 +5,7 @@ import { useWorkspaceStore } from "../../store/workspace.store";
 import { CreateWorkspaceModal } from "../workspace/CreateWorkspaceModal";
 import { JoinWorkspaceModal } from "../workspace/JoinWorkspaceModal";
 import {
+  Bot,
   Brain,
   LayoutDashboard,
   CheckSquare,
@@ -59,6 +60,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
     ],
     aiTools: [
       { name: "AI Researcher", icon: Cpu, path: "/dashboard/ai-researcher" },
+      { name: "AI Agent", icon: Bot, path: "/dashboard/agent" },
       { name: "Literature Review", icon: BookOpen, path: "/dashboard/literature-review" },
       { name: "Meeting Notes", icon: FileCode, path: "/dashboard/meeting-notes" },
       { name: "Report Drafter", icon: PenTool, path: "/dashboard/report-drafter" },

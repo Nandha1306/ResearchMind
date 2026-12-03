@@ -114,6 +114,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     if (path.startsWith("/dashboard/sources")) return "Sources";
     if (path.startsWith("/dashboard/analytics")) return "Analytics";
     if (path.startsWith("/dashboard/ai-researcher")) return "AI Researcher";
+    if (path.startsWith("/dashboard/agent")) return "AI Agent";
     if (path.startsWith("/dashboard/literature-review")) return "Literature Review";
     if (path.startsWith("/dashboard/meeting-notes")) return "Meeting Notes";
     if (path.startsWith("/dashboard/report-drafter")) return "Report Drafter";
