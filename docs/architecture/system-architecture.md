@@ -239,6 +239,7 @@ Graceful shutdown is handled by `packages/shared/lifecycle/shutdown.ts`, trigger
 | `/dashboard/documents` | same | Documents (upload, list, status, PDF viewer, re-index, delete) |
 | `/dashboard/ai-researcher` | same | Semantic search / RAG Q&A (answers rendered as hardened Markdown + KaTeX, ARC-002) |
 | `/app/workspace/:id/search` | same | Deep link (REQ-128, Wave 4): selects workspace `:id` if the user is a member, then redirects to `/dashboard/ai-researcher` (router state such as `initialQuery` is kept); a non-member or malformed id redirects without switching. The server still enforces membership |
+| `/dashboard/agent` | same | AI agent (Phase 5): instruction, live tool steps, answer (hardened Markdown), approval of proposed tasks and notes, private run history |
 | `/dashboard/meeting-notes` | same | Meeting summariser and task import |
 | `/dashboard/sources`, `/analytics`, `/literature-review`, `/report-drafter`, `/settings` | same | **Placeholder** ("module is currently in development") |
 | `*` | — | Redirects to `/dashboard` when signed in, otherwise `/login` |
