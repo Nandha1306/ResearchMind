@@ -50,3 +50,15 @@ export const markdownOptions: Omit<Options, "children"> = {
   urlTransform: safeUrlTransform,
   components: { a: SafeLink },
 };
+
+/**
+ * The same hardening without math (Phase 6): for literature reviews, whose
+ * server-built Markdown escapes brackets as `\[` `\]` (comparison table,
+ * references) and whose paper text may contain `$` amounts. With math on,
+ * those would be read as LaTeX delimiters.
+ */
+export const plainMarkdownOptions: Omit<Options, "children"> = {
+  ...markdownOptions,
+  remarkPlugins: [remarkGfm],
+  rehypePlugins: [],
+};

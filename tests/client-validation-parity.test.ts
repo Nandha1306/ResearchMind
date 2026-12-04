@@ -152,3 +152,41 @@ describe("Phase 5 PR 3: the client agent instruction rule matches the server (3.
     assert.strictEqual(CLIENT_MAX_AGENT_INSTRUCTION_LENGTH, MAX_AGENT_INSTRUCTION_LENGTH);
   });
 });
+
+describe("Phase 6 PR 2: the client review request rules match the server", () => {
+  const workspaceId = "a".repeat(24);
+  const id = (n: number) => n.toString(16).padStart(24, "0");
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => id(i + 1));
+
+  test("same limits: 2 papers minimum, focus up to 300 characters; the client maximum is ai-service's default", async () => {
+    const client = await import("../frontend/src/lib/validations/review.schema.ts");
+    const server = await import("../packages/validation/schemas/ai.schema");
+    assert.strictEqual(client.MIN_REVIEW_PAPERS, server.MIN_REVIEW_PAPERS);
+    assert.strictEqual(client.MAX_REVIEW_FOCUS_LENGTH, server.MAX_REVIEW_FOCUS_LENGTH);
+    assert.ok(client.MAX_REVIEW_PAPERS <= server.MAX_REVIEW_PAPERS_CEILING);
+    // REVIEW_MAX_PAPERS unset in tests: ai-service uses its default.
+    const saved = process.env.REVIEW_MAX_PAPERS;
+    delete process.env.REVIEW_MAX_PAPERS;
+    try {
+      const { reviewLimits } = await import("../services/ai-service/src/review/review.config");
+      assert.strictEqual(client.MAX_REVIEW_PAPERS, reviewLimits.maxPapers());
+    } finally {
+      if (saved !== undefined) process.env.REVIEW_MAX_PAPERS = saved;
+    }
+  });
+
+  test("reviewSelectionProblem and reviewFocusProblem agree with generateReviewSchema", async () => {
+    const { reviewSelectionProblem, reviewFocusProblem } = await import("../frontend/src/lib/validations/review.schema.ts");
+    const { generateReviewSchema } = await import("../packages/validation/schemas/ai.schema");
+    for (const documentIds of [[], ids(1), ids(2), ids(8), [id(1), id(1)], [id(10), id(10).toUpperCase()]]) {
+      const server = generateReviewSchema.safeParse({ workspaceId, documentIds }).success;
+      assert.strictEqual(reviewSelectionProblem(documentIds) === null, server, JSON.stringify(documentIds));
+    }
+    // Above the client's maximum the client refuses earlier than the schema's ceiling (ai-service answers 400).
+    assert.notStrictEqual(reviewSelectionProblem(ids(9)), null);
+    for (const focus of ["", "   ", "RAG evaluation", "x".repeat(300), ` ${"x".repeat(300)} `, "x".repeat(301), "tab\tinside", "line\nbreak", "\tedge\t", "த".repeat(300)]) {
+      const server = generateReviewSchema.safeParse({ workspaceId, documentIds: ids(2), focus }).success;
+      assert.strictEqual(reviewFocusProblem(focus) === null, server, JSON.stringify(focus.slice(0, 20)));
+    }
+  });
+});

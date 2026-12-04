@@ -47,7 +47,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 - **Tasks**: boards, tasks, subtasks, activity log and a drag-and-drop Kanban board. The assignee must be a workspace member's user id (`400` otherwise). Bulk creation (`POST /api/tasks/workspaces/:workspaceId/tasks/bulk`) takes at most 50 tasks, is all-or-nothing through a compensating rollback (no database transaction; if the rollback itself fails, a partial import can remain and is only logged), and is idempotent with an optional `importKey`.
 - **Tests/CI**: `npm test` runs `tests/*.test.ts` and then, serialized, `tests/*.timing.ts` with Node's test runner via `tsx` (Wave 6 final local run: 794 unit tests including 1 opt-in skip, 57 timing tests) against a disposable MongoDB and Redis (`TEST_MONGO_URI`, `TEST_REDIS_URL`). GitHub Actions (`.github/workflows/ci.yml`, rewritten in Wave 6) has five required jobs: `static` (typecheck of services, frontend and tests, lint with at most 3 warnings), `build` (all seven builds), `test` (unit and timing stages against an authenticated MongoDB and a password-protected Redis started on loopback), `compose-runtime` and `audit`. It has not run on GitHub yet. See [docs/testing.md](docs/testing.md).
 
-**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no real-time chat or WebSockets, no literature review page yet (the generator's backend exists, Phase 6 PR 1), no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders.
+**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no real-time chat or WebSockets, no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
 
 **Verification status.** How far each feature is backed by evidence. "Automated tests" means `npm test` (with `TEST_MONGO_URI`); no test calls a live provider, and React components are not tested.
 
@@ -76,7 +76,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Cloudinary storage, Voyage embeddings, Pinecone storage/search, Groq/xAI answers and summaries | Externally unverified (live providers) | Stubbed in every test; answer quality, citations and retrieval relevance unmeasured |
 | AI agent | Implemented (Phase 5) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The AI Agent page (`/dashboard/agent`) shows the steps live, the answer, approval cards and the user's own run history. Posting to a team channel waits for chat (Phase 7) |
 | Notes | Implemented (Phase 5) | Markdown notes with four types, indexed for search, created in the app or proposed by the agent |
-| Literature review generator | Partially implemented (Phase 6, backend) | `POST /api/ai/generate-review` over SSE reads each selected paper in full (in parts, merged into a paper card; a 20,000-character fallback), stores cards for reuse, groups the papers into themes, streams one section per theme, and builds the comparison table, citations and references on the server; private review history. The Literature Review page, saving as a note and PDF export come in Phase 6 PR 2 |
+| Literature review generator | Implemented (Phase 6) | `POST /api/ai/generate-review` over SSE reads each selected paper in full (in parts, merged into a paper card; a 20,000-character fallback), stores cards for reuse, groups the papers into themes, streams one section per theme, and builds the comparison table, citations and references on the server; private review history. The Literature Review page (`/dashboard/literature-review`) picks 2–8 uploaded papers and a focus, shows each paper's progress and the sections as they are written, reports skipped papers and citation problems, saves the review as a *Literature review* note, and exports it as PDF (browser print) or Markdown |
 | Report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
 
 ---
@@ -176,7 +176,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 | 📄 Document Ingestion | Upload PDF, DOCX (MD, TXT planned) | Chunking + Embedding pipeline | Implemented for PDF and DOCX only |
 | 🔍 Semantic Search | Natural language Q&A over all documents | RAG — vector similarity search | Implemented |
 | 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | In progress: backend done (read tools, task and note proposals, approval flow); no UI yet |
-| 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Backend implemented (Phase 6, PR 1); the page is still a placeholder |
+| 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Implemented (Phase 6): backend and Literature Review page |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created manually, from meeting action items (bulk creation), or by the AI agent after approval |
 | 💬 Project Chat | Real-time team messaging | WebSocket + pub/sub | Roadmap / not yet implemented |
@@ -1085,9 +1085,9 @@ The frontend displays this as a formatted summary and offers task creation from 
 
 ---
 
-### 11.3 Literature Review Generator — backend implemented (Phase 6, PR 1)
+### 11.3 Literature Review Generator — implemented (Phase 6)
 
-> **Implemented differently from the sketch below.** The user selects 2–8 uploaded papers (notes are refused) instead of "all PDFs". Each paper is read **in full**: split into parts, notes taken from each part, merged into a paper card; if that fails, one call reads the first 20,000 characters (marked partial). Cards are stored in MongoDB and reused. Themes, sections and the introduction, gaps and conclusion are written by the LLM citing paper ids; the server turns the ids into `[Author et al., Year]` citations, removes invented ones, and builds a **comparison table** (method, dataset, results, limitations) and the references itself. The review is stored in a private history, not saved as a document automatically: saving it as a note and PDF export are in PR 2. See `docs/reference/api.md` §5c.
+> **Implemented differently from the sketch below.** The user selects 2–8 uploaded papers (notes are refused) instead of "all PDFs". Each paper is read **in full**: split into parts, notes taken from each part, merged into a paper card; if that fails, one call reads the first 20,000 characters (marked partial). Cards are stored in MongoDB and reused. Themes, sections and the introduction, gaps and conclusion are written by the LLM citing paper ids; the server turns the ids into `[Author et al., Year]` citations, removes invented ones, and builds a **comparison table** (method, dataset, results, limitations) and the references itself. The review is stored in a private history, not saved as a document automatically: the page saves it as a *Literature review* note on request, and exports it as PDF through the browser's print dialog (no html2pdf or puppeteer) or as Markdown. See `docs/reference/api.md` §5c.
 
 **Endpoint:** `POST /api/ai/generate-review`
 
@@ -1623,7 +1623,7 @@ Each workspace has its own Pinecone namespace. Vectors from one team are complet
 
 ### Core Components
 
-> Design. Implemented components live in `frontend/src/components/{auth,dashboard,documents,kanban,layout,ui,workspace}`. Agent, literature review, chat and progress dashboard components do not exist.
+> Design. Implemented components live in `frontend/src/components/{agent,auth,dashboard,documents,kanban,layout,review,ui,workspace}` (`review`: the literature review). Chat and progress dashboard components do not exist.
 
 ```
 <AppShell>
@@ -1837,16 +1837,16 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 6 — Literature Review Generator (Week 7) — [STATUS: in progress; backend implemented (PR 1), page in PR 2]
+### 🟦 Phase 6 — Literature Review Generator (Week 7) — [STATUS: implemented]
 **Goal:** Auto-generate a literature review from uploaded papers.
 
 - [x] `/ai/generate-review` endpoint (`POST /api/ai/generate-review`, SSE; private review history)
 - [x] Multi-pass generation (full paper read in parts → paper cards → themes → sections → introduction, gaps, conclusion), with a 20,000-character fallback and stored cards
 - [x] Comparison table (method, dataset, results, limitations), built by the server from the cards
 - [x] Citation tracking (claim → source doc): paper ids checked and turned into citations by the server; references from the cards; quotes checked against the paper text
-- [ ] Literature Review page with paper selection + streaming preview
-- [ ] Save output as new document
-- [ ] Export to PDF (html2pdf or puppeteer)
+- [x] Literature Review page with paper selection + streaming preview (per-paper progress, sections as they are written, private history)
+- [x] Save output as new document (a *Literature review* note, indexed for search like any note)
+- [x] Export to PDF (browser print of the review only, light colours; no html2pdf or puppeteer), plus Copy and Download Markdown
 
 ✅ **Checkpoint:** Select 5 papers, generate a formatted literature review with citations, export as PDF.
 
@@ -2426,7 +2426,7 @@ vercel --prod
 
 ## 23. Portfolio & Presentation Guide
 
-> This guide describes the **target** product. Several claims below are not true of the current code: no chat, WebSockets or Redis pub/sub; no literature review page yet (the backend exists, Phase 6 PR 1); no deployment, demo account or seed data; and five implemented backend services plus the gateway (not 7 microservices). The AI agent exists (Phase 5), but it cannot write a literature review yet: in the demo flow, use an instruction such as "Find all tasks due this week and summarize them" instead. Check [Current Implementation Status](#current-implementation-status) before presenting.
+> This guide describes the **target** product. Several claims below are not true of the current code: no chat, WebSockets or Redis pub/sub; no deployment, demo account or seed data; and five implemented backend services plus the gateway (not 7 microservices). The AI agent exists (Phase 5), but it does not write literature reviews: in the demo flow, generate the review on the Literature Review page (Phase 6), and give the agent an instruction such as "Find all tasks due this week and summarize them". Check [Current Implementation Status](#current-implementation-status) before presenting.
 
 ### Live Demo Checklist
 
@@ -2522,7 +2522,7 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 
 ### Specialized AI Features
 - [x] Meeting notes summarizer (structured output)
-- [x] Literature review generator (multi-pass; backend, the page comes in Phase 6 PR 2)
+- [x] Literature review generator (multi-pass; Literature Review page, save as note, PDF export)
 - [ ] Report section drafter
 - [ ] New member onboarding summary
 - [ ] SSE streaming on all AI endpoints

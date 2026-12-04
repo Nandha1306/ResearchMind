@@ -77,7 +77,13 @@ export const NoteViewerModal: React.FC<NoteViewerModalProps> = ({ document: note
               <span>Could not load this note. Please try again.</span>
             </div>
           ) : (
-            <MathMarkdown content={data.extractedText ?? ""} className="text-[13px] leading-relaxed" />
+            // A saved literature review (Phase 6) is plain Markdown: its escaped
+            // brackets and `$` amounts must not be read as LaTeX.
+            <MathMarkdown
+              content={data.extractedText ?? ""}
+              math={note.noteType !== "literature_review"}
+              className="text-[13px] leading-relaxed"
+            />
           )}
         </div>
       </div>
