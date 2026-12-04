@@ -31,7 +31,7 @@ import { REDIS_DB_OFFSETS, createRedisProxy, deleteKeys, redisSkip, testRedisUrl
 
 setTestSecrets();
 
-const LIMITS = { login: 5, register: 3, aiQuery: 30, aiSummarize: 20, aiAgent: 15, api: 100 };
+const LIMITS = { login: 5, register: 3, aiQuery: 30, aiSummarize: 20, aiAgent: 15, aiReview: 5, api: 100 };
 const MAX_LATENCY_MS = 1000;
 const RECOVERY_DEADLINE_MS = 10_000;
 const USER = "665f1c2b9d3e4a00dddd0005";
@@ -206,6 +206,18 @@ infraDescribe("Gateway rate limits with a real Redis (SEC-003, RT-001, RT-001b)"
     const before = upstreams.count("ai-query");
     await aiQuery("/api/ai/query");
     assert.strictEqual(upstreams.count("ai-query"), before + 1);
+  });
+
+  test("Phase 6: literature reviews have their own 5/h limit that holds across path variants", async () => {
+    await deleteKeys(direct, "rl:*");
+    const reviewPaths = variantsOf("/api/ai/generate-review").flatMap((v) => [v, "/api/ai/generate-review", "/api/ai/generate-review/"]);
+    while (reviewPaths.length < 2 * LIMITS.aiReview) reviewPaths.push("/api/ai/generate-review");
+    for (const path of reviewPaths) await aiQuery(path);
+    assert.strictEqual(upstreams.count("ai-review"), LIMITS.aiReview);
+    // The review budget is separate: agent runs are not consumed by reviews.
+    const before = upstreams.count("ai-agent");
+    await aiQuery("/api/ai/agent");
+    assert.strictEqual(upstreams.count("ai-agent"), before + 1);
   });
 
   /*

@@ -37,7 +37,7 @@
     "packages/*"
   ],
   "dependencies": {
-    "mongoose": "^9.12.1",
+    "mongoose": "^9.12.3",
     "winston": "^3.19.0",
     "zod": "^4.6.7"
   },
