@@ -453,7 +453,7 @@ ResearchMind/
 │   ├── shared/                Auth middleware, membership client, errors, redaction,
 │   │                          lifecycle (listen/mongo/redis/shutdown), paging, CORS
 │   └── validation/            zod schemas (auth, workspace, task, ai, note) + validate()
-├── tests/                     91 test files (unit, integration, timing) + helpers
+├── tests/                     92 test files (unit, integration, timing) + helpers
 ├── docker/mongo/              Per-service MongoDB user provisioning script
 ├── docker-compose.yml         MongoDB + Redis (loopback only, credentials required)
 ├── docker-compose.tools.yml   Optional mongo-express
@@ -553,7 +553,7 @@ npm run typecheck:tests
 npm run lint
 ```
 
-The **91 test files** cover:
+The **92 test files** cover:
 
 - Gateway security: path guard, CORS, header stripping, rate limits, trust proxy, upstream timeouts
 - JWT hardening, refresh rotation and expiry, login throttling and timing
@@ -561,7 +561,7 @@ The **91 test files** cover:
 - RAG context isolation and live-document filtering
 - The AI agent: the tool loop and its limits, every tool, prompt-injection handling, and the approval flow (single use, expiry, ownership, concurrent approvals), with a scripted fake LLM
 - Notes: creation, validation, indexing hand-off and client/server rule parity
-- The literature review: reading papers in parts with the 20,000-character fallback, stored paper cards, themes, citations checked by the server, the comparison table and references, private history, with a fake LLM; the page's stream reader and state, live citation labels matching the server's, and the plain Markdown the review is shown in
+- The literature review: reading papers in parts with the 20,000-character fallback, stored paper cards, themes, citations checked by the server, the comparison table and references, private history, provider rate limits (waits as `retry-after` says, every request within 8,000 tokens a minute), with a fake LLM; the page's stream reader and state, live citation labels matching the server's, the plain Markdown the review is shown in, and the store that keeps a review running while the user is on another page
 - SSE streaming, disconnects and heartbeats
 - The PDF/DOCX extraction sandbox and upload limits
 - The embedding job lifecycle

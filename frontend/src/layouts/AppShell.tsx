@@ -4,6 +4,7 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { TopBar } from "../components/layout/TopBar";
 import { RightContextPanel } from "../components/layout/RightContextPanel";
 import { useAuthStore } from "../store/auth.store";
+import { useReviewRunStore } from "../store/review-run.store";
 import { Loader2, X } from "lucide-react";
 
 export const AppShell: React.FC = () => {
@@ -13,6 +14,20 @@ export const AppShell: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isRightPanelOpen, setIsRightPanelOpen] = useState(true);
+
+  // A literature review keeps running on other pages, but not across a reload
+  // or a closed tab: ask the browser to confirm leaving while one runs.
+  const isReviewRunning = useReviewRunStore((state) => state.isRunning);
+  useEffect(() => {
+    if (!isReviewRunning) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      // Older browsers show the prompt only when returnValue is set.
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [isReviewRunning]);
 
   // Automatically adjust layouts based on window size
   useEffect(() => {

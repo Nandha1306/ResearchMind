@@ -3,10 +3,10 @@ import { XAI_MODEL } from "../config/grok";
 import { isLlmUnavailableError } from "../errors/llm.error";
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
 import { PaperCard as PaperCardModel } from "../models/PaperCard";
-import { PAPER_CARD_PROMPT_VERSION, reviewLimits } from "./review.config";
-import { completeJson } from "./review.llm";
+import { MERGE_NOTES_CHARS, PAPER_CARD_PROMPT_VERSION, reviewLimits } from "./review.config";
+import { completeJson, type OnRateLimitWait } from "./review.llm";
 import { paperCardSchema, type PaperCard } from "./review.schemas";
-import { buildCardPrompt, buildMergePrompt, buildPartNotesPrompt, dataBlock, paperBlock } from "./review.prompts";
+import { buildCardPrompt, buildMergePrompt, buildPartNotesPrompt, dataBlock, notesForPrompt, paperBlock } from "./review.prompts";
 import { PaperSkippedError, readPaperText, splitIntoParts } from "./paper-reader";
 import { verifyQuotes, type Coverage } from "./review-format";
 
@@ -50,6 +50,8 @@ export interface BuildPaperCardInput {
   onPart?: (part: number, parts: number) => void;
   /** The fallback read (first REVIEW_FALLBACK_CHARS characters) is starting. */
   onFallback?: () => void;
+  /** A call waits on the provider's rate limit for `seconds`. */
+  onWait?: OnRateLimitWait;
 }
 
 /** The papercards store (a property so tests can replace it). */
@@ -73,16 +75,18 @@ const withVerifiedQuotes = (card: PaperCard, text: string) => {
 /** Read the text in parts and merge the notes into one card. */
 const fullRead = async (text: string, input: BuildPaperCardInput, counter: { calls: number }) => {
   const parts = splitIntoParts(text, reviewLimits.partChars());
-  const maxTokens = reviewLimits.jsonMaxTokens();
+  const cardTokens = reviewLimits.cardMaxTokens();
+  const onWait = input.onWait;
   if (parts.length === 1) {
     input.onPart?.(1, 1);
     counter.calls++;
     const card = await completeJson(paperCardSchema, {
       system: buildCardPrompt(input.nonce, "whole"),
       user: paperBlock(input.nonce, input.paperId, 1, 1, parts[0]),
-      maxTokens,
+      maxTokens: cardTokens,
       signal: input.signal,
       operation: "review paper card",
+      onWait,
     });
     return card;
   }
@@ -95,23 +99,21 @@ const fullRead = async (text: string, input: BuildPaperCardInput, counter: { cal
       await completeJson(paperCardSchema, {
         system: buildPartNotesPrompt(input.nonce),
         user: paperBlock(input.nonce, input.paperId, i + 1, parts.length, parts[i]),
-        maxTokens,
+        maxTokens: reviewLimits.notesMaxTokens(),
         signal: input.signal,
         operation: "review part notes",
+        onWait,
       })
     );
   }
   counter.calls++;
   return completeJson(paperCardSchema, {
     system: buildMergePrompt(input.nonce),
-    user: dataBlock(
-      input.nonce,
-      `notes of ${input.paperId}`,
-      notes.map((note, index) => ({ part: `${index + 1} of ${parts.length}`, ...note }))
-    ),
-    maxTokens,
+    user: dataBlock(input.nonce, `notes of ${input.paperId}`, notesForPrompt(notes, MERGE_NOTES_CHARS)),
+    maxTokens: cardTokens,
     signal: input.signal,
     operation: "review merge notes",
+    onWait,
   });
 };
 
@@ -168,9 +170,10 @@ export const buildPaperCard = async (input: BuildPaperCardInput): Promise<PaperC
     const raw = await completeJson(paperCardSchema, {
       system: buildCardPrompt(input.nonce, "beginning"),
       user: paperBlock(input.nonce, input.paperId, 1, 1, beginning),
-      maxTokens: reviewLimits.jsonMaxTokens(),
+      maxTokens: reviewLimits.cardMaxTokens(),
       signal: input.signal,
       operation: "review fallback card",
+      onWait: input.onWait,
     });
     const { card, dropped } = withVerifiedQuotes(raw, beginning);
     return { ...base, card, coverage: "partial", cached: false, llmCalls: counter.calls, droppedQuotes: dropped };

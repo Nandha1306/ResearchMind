@@ -106,20 +106,105 @@ export const dataBlock = (nonce: string, label: string, value: unknown) =>
     `</data-${nonce}>`,
   ].join("\n");
 
-/** Cards as the later passes see them, keyed by paper id. */
-export const cardsForPrompt = (papers: Array<{ paperId: string; card: PaperCard }>) =>
-  papers.map(({ paperId, card }) => ({
-    id: paperId,
-    title: card.title,
-    authors: card.authors.slice(0, 6),
-    year: card.year,
-    problem: card.problem,
-    method: card.method,
-    dataset: card.dataset,
-    results: card.results,
-    advantages: card.advantages,
-    limitations: card.limitations,
-  }));
+/** The long free-text fields that are shortened to fit a prompt budget. */
+const LONG_FIELDS = ["title", "problem", "method", "dataset", "results", "advantages", "limitations"] as const;
+const MIN_FIELD_CHARS = 40;
+const MAX_FIELD_CHARS = 1_500;
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…` : text);
+
+/** Size of a value as dataBlock writes it. */
+const blockSize = (value: unknown) => JSON.stringify(value, null, 1).length;
+
+/**
+ * Shorten the long text fields of `items` evenly (the same per-field cap for
+ * all) to the largest cap that keeps them within `budgetChars` as JSON. Ids,
+ * authors, years and quotes are never cut. When even the smallest cap does
+ * not fit, that smallest cap is used. Pure; exported for tests.
+ */
+export const shortenToFit = <T extends Record<string, unknown>>(items: T[], budgetChars: number): T[] => {
+  if (blockSize(items) <= budgetChars) return items;
+  const withCap = (cap: number) =>
+    items.map((item) => {
+      const copy: Record<string, unknown> = { ...item };
+      for (const field of LONG_FIELDS) if (typeof copy[field] === "string") copy[field] = cut(copy[field] as string, cap);
+      return copy as T;
+    });
+  let low = MIN_FIELD_CHARS;
+  let high = MAX_FIELD_CHARS;
+  let best = withCap(MIN_FIELD_CHARS);
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = withCap(mid);
+    if (blockSize(candidate) <= budgetChars) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
+};
+
+/**
+ * Cards as the later passes see them, keyed by paper id, shortened to about
+ * `budgetChars` characters in all (SECTION_CARDS_CHARS, BRIEF_CARDS_CHARS) so
+ * one request stays within the provider's per-minute token budget.
+ */
+export const cardsForPrompt = (papers: Array<{ paperId: string; card: PaperCard }>, budgetChars: number = Infinity) =>
+  shortenToFit(
+    papers.map(({ paperId, card }) => ({
+      id: paperId,
+      title: card.title,
+      authors: card.authors.slice(0, 6),
+      year: card.year,
+      problem: card.problem,
+      method: card.method,
+      dataset: card.dataset,
+      results: card.results,
+      advantages: card.advantages,
+      limitations: card.limitations,
+    })),
+    budgetChars
+  );
+
+/** Quotes passed to the merge call in all (the merged card keeps at most 6). */
+const MERGE_QUOTES = 8;
+
+/**
+ * The notes of every part of one paper, for the merge call, within
+ * `budgetChars`. Authors are given once (from the first part that names
+ * them: the title page) and at most MERGE_QUOTES quotes in all, taken from
+ * every part in turn, so ten long parts still fit.
+ */
+export const notesForPrompt = (notes: PaperCard[], budgetChars: number = Infinity) => {
+  const authorsFrom = notes.findIndex((note) => note.authors.length > 0);
+  const quotes: string[][] = notes.map(() => []);
+  let taken = 0;
+  for (let round = 0; taken < MERGE_QUOTES && notes.some((note) => note.quotes.length > round); round++) {
+    notes.forEach((note, index) => {
+      if (taken < MERGE_QUOTES && round < note.quotes.length) {
+        quotes[index].push(note.quotes[round]);
+        taken++;
+      }
+    });
+  }
+  return shortenToFit(
+    notes.map((note, index) => ({
+      part: `${index + 1} of ${notes.length}`,
+      ...note,
+      authors: index === authorsFrom ? note.authors : [],
+      quotes: quotes[index],
+    })),
+    budgetChars
+  );
+};
+
+/** The opening of each theme section, for the frame call, within `budgetChars` in all. */
+export const sectionExcerpts = (sections: Array<{ title: string; body: string }>, budgetChars: number = Infinity) => {
+  const each = sections.length > 0 ? Math.max(200, Math.floor(budgetChars / sections.length)) : 0;
+  return sections.map(({ title, body }) => ({ theme: title, text: cut(body, each) }));
+};
 
 const focusLine = (focus: string | null) =>
   focus ? `The review's focus, set by the user: "${focus.replace(/["\r\n]/g, " ")}".` : "The user set no particular focus.";
@@ -164,7 +249,7 @@ ${UNTRUSTED_RULE(nonce)}
 
 /** Pass 4: introduction, research gaps and conclusion (JSON). */
 export const buildFramePrompt = (nonce: string, focus: string | null) => `
-You are ResearchMind's literature review writer. You are given the paper cards, the themes and the theme sections already written. Write the remaining parts of the literature review as a JSON object:
+You are ResearchMind's literature review writer. You are given the paper cards (shortened), and the opening of each theme section already written. Write the remaining parts of the literature review as a JSON object:
 
 {
   "introduction": "string",

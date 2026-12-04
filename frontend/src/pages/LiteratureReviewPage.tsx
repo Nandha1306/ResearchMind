@@ -23,7 +23,9 @@ import { liveMarkdown, reviewableDocuments, toggleSelection } from "../utils/rev
  * an optional focus; ai-service reads each paper in full, groups the papers
  * into themes, writes a section per theme and the frame around them, and
  * builds the citations, comparison table and references itself
- * (docs/reference/api.md §5c). Sections appear here as they are written.
+ * (docs/reference/api.md §5c). Sections appear here as they are written; the
+ * review keeps running while the user is on another page
+ * (store/review-run.store.ts).
  */
 export const LiteratureReviewPage: React.FC = () => {
   const { currentWorkspace } = useWorkspaceStore();
@@ -235,6 +237,7 @@ export const LiteratureReviewPage: React.FC = () => {
             error={review.historyError}
             activeReviewId={view?.reviewId ?? null}
             openingId={review.openingId}
+            disabled={isRunning}
             hasMore={review.hasMoreHistory}
             loadingMore={review.loadingMoreHistory}
             onOpen={(record) => void review.openReview(record)}

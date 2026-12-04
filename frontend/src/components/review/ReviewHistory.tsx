@@ -9,6 +9,8 @@ interface ReviewHistoryProps {
   activeReviewId: string | null;
   /** The review being fetched to open. */
   openingId: string | null;
+  /** A review is being written: stored reviews open once it ends. */
+  disabled?: boolean;
   hasMore: boolean;
   loadingMore: boolean;
   onOpen: (review: ReviewRecord) => void;
@@ -22,6 +24,7 @@ export const ReviewHistory: React.FC<ReviewHistoryProps> = ({
   error,
   activeReviewId,
   openingId,
+  disabled = false,
   hasMore,
   loadingMore,
   onOpen,
@@ -61,9 +64,10 @@ export const ReviewHistory: React.FC<ReviewHistoryProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpen(review)}
-                  disabled={openingId !== null}
+                  disabled={disabled || openingId !== null}
+                  title={disabled ? "Available when the review being written has finished" : undefined}
                   aria-current={activeReviewId === review._id ? "true" : undefined}
-                  className={`w-full p-3 rounded-lg border text-left transition-all cursor-pointer group disabled:cursor-wait ${
+                  className={`w-full p-3 rounded-lg border text-left transition-all cursor-pointer group ${disabled ? "disabled:cursor-not-allowed disabled:opacity-60" : "disabled:cursor-wait"} ${
                     activeReviewId === review._id
                       ? "bg-accent-bg border-accent-primary"
                       : "bg-bg-elevated hover:bg-bg-elevated/80 border-border-subtle"
