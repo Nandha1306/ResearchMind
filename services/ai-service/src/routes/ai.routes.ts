@@ -20,6 +20,8 @@ import {
   rejectAgentRunHandler,
 } from "../controllers/agent.controller";
 import { requireWorkspaceMembership } from "../middlewares/workspace.middleware";
+import { generateReviewSchema } from "../../../../packages/validation/schemas/ai.schema";
+import { generateReviewHandler, getReviewHandler, getReviewsHandler } from "../controllers/review.controller";
 
 const router = Router();
 
@@ -82,6 +84,28 @@ router.post(
   "/agent/runs/:runId/reject",
   authenticate,
   rejectAgentRunHandler
+);
+
+/** POST /api/ai/generate-review - literature review from selected papers (Phase 6), over SSE. */
+router.post(
+  "/generate-review",
+  authenticate,
+  validate(generateReviewSchema),
+  generateReviewHandler
+);
+
+/** GET /api/ai/reviews/workspace/:workspaceId - the caller's own reviews (paged, no review text). */
+router.get(
+  "/reviews/workspace/:workspaceId",
+  authenticate,
+  getReviewsHandler
+);
+
+/** GET /api/ai/reviews/:reviewId - one of the caller's own reviews, in full. */
+router.get(
+  "/reviews/:reviewId",
+  authenticate,
+  getReviewHandler
 );
 
 export default router;

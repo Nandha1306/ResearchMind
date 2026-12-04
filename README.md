@@ -452,7 +452,7 @@ ResearchMind/
 │   ├── shared/                Auth middleware, membership client, errors, redaction,
 │   │                          lifecycle (listen/mongo/redis/shutdown), paging, CORS
 │   └── validation/            zod schemas (auth, workspace, task, ai, note) + validate()
-├── tests/                     87 test files (unit, integration, timing) + helpers
+├── tests/                     90 test files (unit, integration, timing) + helpers
 ├── docker/mongo/              Per-service MongoDB user provisioning script
 ├── docker-compose.yml         MongoDB + Redis (loopback only, credentials required)
 ├── docker-compose.tools.yml   Optional mongo-express
@@ -552,7 +552,7 @@ npm run typecheck:tests
 npm run lint
 ```
 
-The **87 test files** cover:
+The **90 test files** cover:
 
 - Gateway security: path guard, CORS, header stripping, rate limits, trust proxy, upstream timeouts
 - JWT hardening, refresh rotation and expiry, login throttling and timing
@@ -560,6 +560,7 @@ The **87 test files** cover:
 - RAG context isolation and live-document filtering
 - The AI agent: the tool loop and its limits, every tool, prompt-injection handling, and the approval flow (single use, expiry, ownership, concurrent approvals), with a scripted fake LLM
 - Notes: creation, validation, indexing hand-off and client/server rule parity
+- The literature review: reading papers in parts with the 20,000-character fallback, stored paper cards, themes, citations checked by the server, the comparison table and references, private history, with a fake LLM
 - SSE streaming, disconnects and heartbeats
 - The PDF/DOCX extraction sandbox and upload limits
 - The embedding job lifecycle
@@ -583,12 +584,12 @@ See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
 ## Project status
 
-**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–5 are implemented, including **phase 5 (AI agent)**: the tool-calling agent, approvals, notes and the AI Agent page. Next is phase 6, the literature-review generator.
+**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–5 are implemented, including **phase 5 (AI agent)**: the tool-calling agent, approvals, notes and the AI Agent page. **Phase 6 (literature-review generator) is in progress:** the backend is implemented (`POST /api/ai/generate-review`, see [docs/reference/api.md](docs/reference/api.md) §5c); the Literature Review page, saving a review as a note and PDF export come next.
 
 **Not implemented yet:**
 
 - Posting agent messages to team chat (it comes with chat, phase 7).
-- Literature-review generator, report drafter and onboarding summary.
+- The Literature Review page (its backend exists), the report drafter and the onboarding summary.
   - The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders in the UI.
 - Real-time chat or WebSockets, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub.
 - Password reset, Google sign-in and profile editing. The buttons say "coming soon".
