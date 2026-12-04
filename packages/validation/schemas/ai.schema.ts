@@ -57,6 +57,30 @@ export const agentApproveSchema = z.object({
     .optional(),
 });
 
+/**
+ * Literature review (Phase 6). The number of papers is checked again against
+ * REVIEW_MAX_PAPERS (default 8) by ai-service; this is the hard ceiling.
+ */
+export const MIN_REVIEW_PAPERS = 2;
+export const MAX_REVIEW_PAPERS_CEILING = 20;
+export const MAX_REVIEW_FOCUS_LENGTH = 300;
+
+/** POST /api/ai/generate-review */
+export const generateReviewSchema = z.object({
+  workspaceId: workspaceIdSchema,
+  documentIds: z
+    .array(z.string().regex(/^[a-f0-9]{24}$/i, "Invalid document ID"))
+    .min(MIN_REVIEW_PAPERS, `Select at least ${MIN_REVIEW_PAPERS} papers`)
+    .max(MAX_REVIEW_PAPERS_CEILING, `Select at most ${MAX_REVIEW_PAPERS_CEILING} papers`)
+    .refine((ids) => new Set(ids.map((value) => value.toLowerCase())).size === ids.length, "Each paper can be selected only once"),
+  focus: z
+    .string()
+    .trim()
+    .max(MAX_REVIEW_FOCUS_LENGTH, `Focus cannot exceed ${MAX_REVIEW_FOCUS_LENGTH} characters`)
+    .regex(/^[^\u0000-\u001f\u007f]*$/, "Focus cannot contain control characters")
+    .optional(),
+});
+
 export const summarizeMeetingSchema = z.object({
   workspaceId: workspaceIdSchema,
   text: z

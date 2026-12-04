@@ -142,6 +142,7 @@ export const startUpstreams = async () => {
   ai.post("/api/ai/search", record("ai-search"));
   ai.post("/api/ai/summarize-meeting", record("ai-summarize"));
   ai.post("/api/ai/agent", record("ai-agent"));
+  ai.post("/api/ai/generate-review", record("ai-review"));
   ai.use(notFound);
 
   const generic = express();

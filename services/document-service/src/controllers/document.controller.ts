@@ -296,11 +296,14 @@ export const DOCUMENT_TEXT_DEFAULT_CHARS = 12_000;
 export const DOCUMENT_TEXT_MAX_CHARS = 50_000;
 
 /**
- * GET /internal/documents/:id/text?workspaceId=&maxChars= (ai-service agent,
- * Phase 5 `read_document`). The extracted text of one live document of
- * `workspaceId`, truncated to `maxChars`. ai-service checks the caller's
- * membership of `workspaceId` BEFORE calling; this route only guarantees the
- * document belongs to that workspace and is not (being) deleted:
+ * GET /internal/documents/:id/text?workspaceId=&maxChars=&offset= (ai-service:
+ * the agent's `read_document`, Phase 5, and the literature review, Phase 6).
+ * The extracted text of one live document of `workspaceId`: at most
+ * `maxChars` characters starting at `offset` (default 0), so a long paper is
+ * read page by page. `truncated` means text remains after this page.
+ * ai-service checks the caller's membership of `workspaceId` BEFORE calling;
+ * this route only guarantees the document belongs to that workspace and is
+ * not (being) deleted:
  *   404 not found (or not an ObjectId), 410 deleted, 403 other workspace.
  * The extracted text is never returned by the public /api/documents routes.
  */
@@ -315,6 +318,11 @@ export const getDocumentTextHandler = async (req: any, res: Response) => {
   const maxChars = Number.isInteger(rawMax)
     ? Math.min(Math.max(rawMax, 1), DOCUMENT_TEXT_MAX_CHARS)
     : DOCUMENT_TEXT_DEFAULT_CHARS;
+  const rawOffset = req.query?.offset;
+  if (rawOffset !== undefined && (typeof rawOffset !== "string" || !/^\d{1,9}$/.test(rawOffset))) {
+    throw new AppError("Invalid document text request", 400);
+  }
+  const offset = rawOffset === undefined ? 0 : Number(rawOffset);
 
   const refuse = (status: number, reason: string) =>
     res.status(status).json({ success: false, message: `Document text unavailable: ${reason}`, reason });
@@ -336,8 +344,9 @@ export const getDocumentTextHandler = async (req: any, res: Response) => {
       fileType: document.fileType,
       embeddingStatus: document.embeddingStatus,
       totalChars: text.length,
-      truncated: text.length > maxChars,
-      text: text.slice(0, maxChars),
+      offset,
+      truncated: text.length > offset + maxChars,
+      text: text.slice(offset, offset + maxChars),
     },
   });
 };
