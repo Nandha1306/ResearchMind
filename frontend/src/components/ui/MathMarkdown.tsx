@@ -1,11 +1,16 @@
 import React from "react";
 import ReactMarkdown from "react-markdown";
 import "katex/dist/katex.min.css";
-import { markdownOptions } from "./markdown-options";
+import { markdownOptions, plainMarkdownOptions } from "./markdown-options";
 
 interface MathMarkdownProps {
   content: string;
   className?: string;
+  /**
+   * false: plain Markdown without LaTeX (literature reviews, Phase 6), so
+   * escaped brackets and `$` stay text. Same hardening either way.
+   */
+  math?: boolean;
 }
 
 /**
@@ -36,14 +41,14 @@ const preprocessLaTeX = (content: string): string => {
  * hardened options from markdown-options.ts (ARC-002): no raw HTML, no
  * images, http(s) links only, KaTeX without trust.
  */
-export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = "" }) => {
-  const formattedContent = preprocessLaTeX(content);
-
+export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = "", math = true }) => {
   return (
     <div className={`prose prose-neutral dark:prose-invert max-w-none text-sm leading-relaxed space-y-3 ${className}`}>
-      <ReactMarkdown {...markdownOptions}>
-        {formattedContent}
-      </ReactMarkdown>
+      {math ? (
+        <ReactMarkdown {...markdownOptions}>{preprocessLaTeX(content)}</ReactMarkdown>
+      ) : (
+        <ReactMarkdown {...plainMarkdownOptions}>{content.replace(INVISIBLE_SPACES, " ")}</ReactMarkdown>
+      )}
     </div>
   );
 };

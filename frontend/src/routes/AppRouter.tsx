@@ -134,6 +134,9 @@ const MeetingSummarizerPage = lazy(() =>
 );
 const KanbanPage = lazy(() => import("../pages/KanbanPage").then((m) => ({ default: m.KanbanPage })));
 const AgentPage = lazy(() => import("../pages/AgentPage").then((m) => ({ default: m.AgentPage })));
+const LiteratureReviewPage = lazy(() =>
+  import("../pages/LiteratureReviewPage").then((m) => ({ default: m.LiteratureReviewPage }))
+);
 
 // Generic placeholder page to render for sub-routes under development
 const PlaceholderPage: React.FC<{ title: string }> = ({ title }) => {
@@ -220,7 +223,7 @@ export const AppRouter: React.FC = () => {
               <Route path="/dashboard/ai-researcher" element={<SemanticSearchPage />} />
               <Route path="/dashboard/agent" element={<AgentPage />} />
               <Route path="/app/workspace/:id/search" element={<WorkspaceSearchDeepLink />} />
-              <Route path="/dashboard/literature-review" element={<PlaceholderPage title="Literature Review Summarizer" />} />
+              <Route path="/dashboard/literature-review" element={<LiteratureReviewPage />} />
               <Route path="/dashboard/meeting-notes" element={<MeetingSummarizerPage />} />
               <Route path="/dashboard/report-drafter" element={<PlaceholderPage title="Report Drafter Copilot" />} />
               <Route path="/dashboard/settings" element={<PlaceholderPage title="Workspace Settings" />} />

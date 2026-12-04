@@ -56,6 +56,7 @@ ResearchMind puts that material in one workspace per team and makes it searchabl
 | **AI Q&A (RAG)** | Ask a question across the workspace's documents. The answer streams token by token over Server-Sent Events, with source citations, Markdown and LaTeX rendering, a stop button and per-user history. |
 | **Meeting summarizer** | Paste meeting notes and get structured JSON back: summary, attendees, decisions, action items, open questions and next meeting. Selected action items can be imported to a board in one idempotent bulk request. |
 | **AI agent** | Give one instruction in plain language on the **AI Agent** page. The agent calls tools step by step (search documents, read a document, list documents, tasks, boards and members), and the page shows each step live, then the answer. The agent can **propose** new tasks (with assignee, due date, priority and board) and new notes. They appear as approval cards with any warnings and a countdown; you approve all or some of them, or reject them. Approval is single-use and expires after 10 minutes. The agent acts with the user's own permissions and never sees e-mail addresses. Each user sees a private history of their own runs. |
+| **Literature review** | On the **Literature Review** page, pick 2 to 8 uploaded papers and an optional focus. Each paper is read **in full** (in parts, merged into a paper card; the first 20,000 characters if that fails), the papers are grouped into themes, and a section per theme streams onto the page as it is written. The server adds the introduction, research gaps and conclusion, turns the model's paper ids into `[Author et al., Year]` citations (removing invented ones), and builds the **comparison table** and the references itself. Skipped papers and citation problems are reported. Save the review as a *Literature review* note, export it as PDF (browser print), copy or download the Markdown. Each user sees a private history of their own reviews. |
 | **Task management** | Boards, tasks, subtasks, priorities, due dates and assignees (who must be workspace members), plus a per-task activity log. Drag-and-drop Kanban with optimistic updates. |
 | **Overview dashboard** | Indexed-document, Q&A-session and member counts, the latest Q&A answer, and the workspace invite code. |
 
@@ -452,7 +453,7 @@ ResearchMind/
 │   ├── shared/                Auth middleware, membership client, errors, redaction,
 │   │                          lifecycle (listen/mongo/redis/shutdown), paging, CORS
 │   └── validation/            zod schemas (auth, workspace, task, ai, note) + validate()
-├── tests/                     90 test files (unit, integration, timing) + helpers
+├── tests/                     91 test files (unit, integration, timing) + helpers
 ├── docker/mongo/              Per-service MongoDB user provisioning script
 ├── docker-compose.yml         MongoDB + Redis (loopback only, credentials required)
 ├── docker-compose.tools.yml   Optional mongo-express
@@ -552,7 +553,7 @@ npm run typecheck:tests
 npm run lint
 ```
 
-The **90 test files** cover:
+The **91 test files** cover:
 
 - Gateway security: path guard, CORS, header stripping, rate limits, trust proxy, upstream timeouts
 - JWT hardening, refresh rotation and expiry, login throttling and timing
@@ -560,13 +561,13 @@ The **90 test files** cover:
 - RAG context isolation and live-document filtering
 - The AI agent: the tool loop and its limits, every tool, prompt-injection handling, and the approval flow (single use, expiry, ownership, concurrent approvals), with a scripted fake LLM
 - Notes: creation, validation, indexing hand-off and client/server rule parity
-- The literature review: reading papers in parts with the 20,000-character fallback, stored paper cards, themes, citations checked by the server, the comparison table and references, private history, with a fake LLM
+- The literature review: reading papers in parts with the 20,000-character fallback, stored paper cards, themes, citations checked by the server, the comparison table and references, private history, with a fake LLM; the page's stream reader and state, live citation labels matching the server's, and the plain Markdown the review is shown in
 - SSE streaming, disconnects and heartbeats
 - The PDF/DOCX extraction sandbox and upload limits
 - The embedding job lifecycle
 - Log redaction
 - Compose security and repository hygiene
-- Frontend helper modules: the Q&A and agent stream parsers, the agent page state, token refresh and CSP
+- Frontend helper modules: the Q&A, agent and review stream parsers, the agent and review page state, token refresh and CSP
 
 See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
@@ -584,13 +585,13 @@ See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
 ## Project status
 
-**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–5 are implemented, including **phase 5 (AI agent)**: the tool-calling agent, approvals, notes and the AI Agent page. **Phase 6 (literature-review generator) is in progress:** the backend is implemented (`POST /api/ai/generate-review`, see [docs/reference/api.md](docs/reference/api.md) §5c); the Literature Review page, saving a review as a note and PDF export come next.
+**Implemented:** everything described above. Development follows the phases in [ResearchMind_readme.md](ResearchMind_readme.md#16-phase-by-phase-build-plan): phases 1–6 are implemented, including **phase 5 (AI agent)**: the tool-calling agent, approvals, notes and the AI Agent page, and **phase 6 (literature-review generator)**: `POST /api/ai/generate-review` (see [docs/reference/api.md](docs/reference/api.md) §5c) and the Literature Review page, which streams the review as it is written, keeps a private history, saves a review as a note and exports it as Markdown or PDF.
 
 **Not implemented yet:**
 
 - Posting agent messages to team chat (it comes with chat, phase 7).
-- The Literature Review page (its backend exists), the report drafter and the onboarding summary.
-  - The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders in the UI.
+- The report drafter and the onboarding summary.
+  - The Sources, Analytics, Report Drafter and Settings pages are placeholders in the UI.
 - Real-time chat or WebSockets, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub.
 - Password reset, Google sign-in and profile editing. The buttons say "coming soon".
 - Uploading Markdown or TXT files. Uploads accept PDF and DOCX; Markdown notes are written in the app.

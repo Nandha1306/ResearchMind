@@ -6,6 +6,7 @@ import type {
   AgentStep,
   AgentStreamEvent,
 } from "../types/agent.types";
+import { readSseStream, TypedSseParser, type SseStreamOutcome } from "./sse-reader";
 
 /*
  * AI agent stream (Phase 5, PR 3): parsing POST /api/ai/agent's Server-Sent
@@ -81,43 +82,13 @@ export const toAgentEvent = (name: string, data: unknown): AgentStreamEvent | nu
 };
 
 /** Incremental SSE parser for the agent stream: chunk boundaries may fall anywhere. */
-export class AgentStreamParser {
-  private buffer = "";
-
-  push(chunk: string): AgentStreamEvent[] {
-    this.buffer += chunk;
-    const blocks = this.buffer.split(/\r?\n\r?\n/);
-    this.buffer = blocks.pop() ?? "";
-    const events: AgentStreamEvent[] = [];
-    for (const block of blocks) {
-      let name = "";
-      const data: string[] = [];
-      for (const line of block.split(/\r?\n/)) {
-        // Comment lines (": ping" heartbeats) carry no event.
-        if (line.startsWith("event:")) name = line.slice(6).trim();
-        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-      }
-      if (!name || data.length === 0) continue;
-      try {
-        const event = toAgentEvent(name, JSON.parse(data.join("\n")));
-        if (event) events.push(event);
-      } catch {
-        // A malformed payload is skipped; the run's outcome comes from `done`.
-      }
-    }
-    return events;
-  }
-
-  /** Parse a final event that was not followed by a blank line. */
-  flush(): AgentStreamEvent[] {
-    if (!this.buffer.trim()) return [];
-    const rest = this.buffer;
-    this.buffer = "";
-    return this.push(`${rest}\n\n`);
+export class AgentStreamParser extends TypedSseParser<AgentStreamEvent> {
+  constructor() {
+    super(toAgentEvent);
   }
 }
 
-export type AgentStreamOutcome = { kind: "done" } | { kind: "incomplete" };
+export type AgentStreamOutcome = SseStreamOutcome;
 
 /**
  * Read the agent stream to its end, handing each event to `onEvent` in order.
@@ -125,41 +96,12 @@ export type AgentStreamOutcome = { kind: "done" } | { kind: "incomplete" };
  * delivering anything more, once `isCurrent` turns false (the user stopped the
  * run or started another).
  */
-export const readAgentStream = async (
+export const readAgentStream = (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onEvent: (event: AgentStreamEvent) => void,
   isCurrent: () => boolean = () => true
-): Promise<AgentStreamOutcome | null> => {
-  const parser = new AgentStreamParser();
-  const decoder = new TextDecoder();
-  let finished = false;
-
-  const deliver = (events: AgentStreamEvent[]) => {
-    for (const event of events) {
-      if (finished) return;
-      onEvent(event);
-      if (event.type === "done") finished = true;
-    }
-  };
-
-  while (!finished) {
-    const { done, value } = await reader.read();
-    if (!isCurrent()) {
-      reader.cancel().catch(() => undefined);
-      return null;
-    }
-    if (done) break;
-    if (value && value.length > 0) deliver(parser.push(decoder.decode(value, { stream: true })));
-  }
-
-  if (finished) {
-    reader.cancel().catch(() => undefined);
-    return { kind: "done" };
-  }
-  deliver(parser.push(decoder.decode()));
-  deliver(parser.flush());
-  return finished ? { kind: "done" } : { kind: "incomplete" };
-};
+): Promise<AgentStreamOutcome | null> =>
+  readSseStream(reader, { toEvent: toAgentEvent, onEvent, isFinal: (event) => event.type === "done", isCurrent });
 
 // ---------------------------------------------------------------------------
 // The run the page shows: a live run, or one opened from the history.
