@@ -250,3 +250,56 @@
   padding-left: 0.75rem;
   color: var(--text-secondary);
 }
+/*
+ * Literature review PDF export (Phase 6): ReviewDocument renders a copy of the
+ * review into <body> (outside #root) and sets html.rm-print-review while the
+ * print dialog is open. Only then does printing show the review instead of
+ * the app, in light colours whatever the theme.
+ */
+.review-print-root {
+  display: none;
+}
+
+@media print {
+  html.rm-print-review,
+  html.rm-print-review body {
+    background: #fff !important;
+  }
+  html.rm-print-review #root {
+    display: none !important;
+  }
+  html.rm-print-review .review-print-root {
+    display: block !important;
+    --text-primary: #111;
+    --text-secondary: #333;
+    --text-muted: #555;
+    --border-default: #bbb;
+    --border-subtle: #ddd;
+    --bg-elevated: #f2f2f2;
+    --accent-primary: #1d4ed8;
+    color: #111;
+    padding: 0;
+  }
+  html.rm-print-review .review-print-root .prose table {
+    border-radius: 0;
+    font-size: 9pt;
+    break-inside: auto;
+  }
+  html.rm-print-review .review-print-root .prose th,
+  html.rm-print-review .review-print-root .prose td {
+    padding: 0.35rem 0.5rem;
+    vertical-align: top;
+  }
+  html.rm-print-review .review-print-root .prose tr {
+    break-inside: avoid;
+  }
+  html.rm-print-review .review-print-root .prose h1,
+  html.rm-print-review .review-print-root .prose h2,
+  html.rm-print-review .review-print-root .prose h3 {
+    break-after: avoid;
+  }
+}
+
+@page {
+  margin: 18mm 16mm;
+}
