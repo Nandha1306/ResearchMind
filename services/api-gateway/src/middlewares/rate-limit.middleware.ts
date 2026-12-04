@@ -267,6 +267,22 @@ export const aiAgentRateLimiter = rateLimit({
   ),
 });
 
+/**
+ * POST /api/ai/generate-review — 5 per hour per user (Phase 6). One review
+ * reads every selected paper in full and makes about 10-30 LLM calls, so it
+ * has the tightest AI budget.
+ */
+export const aiReviewRateLimiter = rateLimit({
+  ...baseOptions,
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  keyGenerator: userOrIpKey,
+  store: store("ai-review"),
+  handler: tooManyRequests(
+    "You've reached the hourly limit for literature reviews. Please try again later."
+  ),
+});
+
 /** POST /api/ai/summarize-meeting — 20 per hour per user. */
 export const aiSummarizeRateLimiter = rateLimit({
   ...baseOptions,

@@ -123,6 +123,7 @@ Defined in `services/api-gateway/src/middlewares/rate-limit.middleware.ts`.
 | `ai-query` | `POST /api/ai/query`, `POST /api/ai/search` (shared counter) | 30 per hour | `user:<userId>` | `You've reached the hourly limit for AI research requests. Please try again later.` |
 | `ai-summarize` | `POST /api/ai/summarize-meeting` | 20 per hour | `user:<userId>` | `You've reached the hourly limit for meeting summaries. Please try again later.` |
 | `ai-agent` (Phase 5) | `POST /api/ai/agent` | 15 per hour | `user:<userId>` | Own budget: one run makes several LLM calls and searches. `You've reached the hourly limit for AI agent runs. Please try again later.` |
+| `ai-review` (Phase 6) | `POST /api/ai/generate-review` | 5 per hour | `user:<userId>` | Own budget: one review reads every selected paper in full and makes about 10–30 LLM calls. `You've reached the hourly limit for literature reviews. Please try again later.` |
 | `api` (general) | everything under `/api/workspaces`, `/api/documents`, `/api/tasks`, `/api/ai` | 100 per minute | `user:<userId>` | Applied after the AI limiters, so AI calls count against both. `Too many requests. Please slow down and try again shortly.` |
 | `auth-api` (`authApiRateLimiter`, Wave 5) | every `/api/auth/*` route: refresh, `/me`, logout, and login/register after their own limiters | 60 requests per minute | client IP | SEC-021: refresh, `/me` and logout used to have no limit. `Too many requests. Please slow down and try again shortly.` A `429` on refresh does **not** sign the SPA out; it keeps the session and retries later. |
 
@@ -180,6 +181,9 @@ Key:
 | GET | `/api/ai/agent/runs/workspace/:workspaceId` (Phase 5) | Bearer | yes | yes | 4.6 |
 | POST | `/api/ai/agent/runs/:runId/approve` (Phase 5) | Bearer | own run, member | yes | 5b |
 | POST | `/api/ai/agent/runs/:runId/reject` (Phase 5) | Bearer | own run, member | yes | 5b |
+| POST | `/api/ai/generate-review` (SSE, Phase 6) | Bearer | yes | not yet (PR 2) | 4.6, 5c |
+| GET | `/api/ai/reviews/workspace/:workspaceId` (Phase 6) | Bearer | yes | not yet (PR 2) | 4.6 |
+| GET | `/api/ai/reviews/:reviewId` (Phase 6) | Bearer | own review, member | not yet (PR 2) | 4.6 |
 
 "Bearer" means the token is checked by both the gateway and the service, except where the table says "(auth-service)".
 
@@ -402,6 +406,9 @@ All routes go through gateway `authenticate` and the shared `authenticate`. The 
 | `POST /api/ai/summarize-meeting` | `workspaceId`; `text`: trimmed, 10..50000 chars | `{ success, data: { meeting_date, attendees: string[], summary, decisions: string[], action_items: [{ task, assignee, due }], open_questions: string[], next_meeting } }`. Missing values are returned as `""` or `[]`. The summary is **not stored** | The membership check runs **before** validation: no workspace id returns 400 `Workspace ID is required`, a malformed one returns 400 `Invalid workspace ID`, and a non-member gets **403** `You are not a member of this workspace`. Then 400 validation; **502** `AI service is temporarily unavailable. Please try again.` (provider error, timeout, or empty or unparseable output); 413 only if the JSON body exceeds 320 kB (REQ-082, Wave 5: 50,000 characters of any script, even fully JSON-escaped, fit; it was 100 kB, which rejected 40,000 Tamil characters); 429 |
 | `POST /api/ai/agent` (Phase 5) | `workspaceId`; `instruction`: trimmed, 3..2000 chars | **200** `text/event-stream` (§5a) | Before the stream starts, as JSON: 401; 400 validation; **403** non-member (no LLM call); 503 membership check unavailable; 429 (`ai-agent`). Errors after the stream started arrive as an `error` event (§5a) |
 | `GET /api/ai/agent/runs/workspace/:workspaceId` (Phase 5) | `limit`?, `cursor`? (query; default 20, cap 100) | `{ success, data: AgentRun[], meta: { limit, nextCursor, hasMore } }`. **Private:** only the caller's own runs in that workspace, newest first. Each run is returned without `userId` and without the actions' `args` (a proposed note can hold 50,000 characters; `preview` describes the change). A run still `awaiting_approval` after its `expiresAt` is listed as `expired`, with its proposed actions `expired` (read-time only; approving it would answer 410) | 401; 400 invalid workspace id; 403 non-member; 503 |
+| `POST /api/ai/generate-review` (Phase 6) | `workspaceId`; `documentIds`: 2..20 distinct document ids, and at most `REVIEW_MAX_PAPERS` (default 8); `focus`?: trimmed, ≤ 300 characters, no control characters | **200** `text/event-stream` (§5c) | Before the stream starts, as JSON: 401; 400 validation (including `Select at most N papers`); **403** non-member (no paper is read, no LLM call); 503 membership check unavailable; 429 (`ai-review`). Errors after the stream started arrive as an `error` event (§5c) |
+| `GET /api/ai/reviews/workspace/:workspaceId` (Phase 6) | `limit`?, `cursor`? (query; default 20, cap 100) | `{ success, data: ReviewRun[], meta: { limit, nextCursor, hasMore } }`. **Private:** only the caller's own reviews in that workspace, newest first, without `markdown`, the paper cards and `userId` (§6) | 401; 400 invalid workspace id or cursor; 403 non-member; 503 |
+| `GET /api/ai/reviews/:reviewId` (Phase 6) | — | `{ success, data: ReviewRun }` in full (Markdown, cards, themes, citation report), without `userId` | 401; **404** `Review not found` (malformed id, no such review, or another user's review: not told apart); 403 no longer a member of the review's workspace; 503 |
 
 ---
 
@@ -503,6 +510,47 @@ The AI agent (`services/ai-service/src/agent/`) answers one instruction by calli
 
 **Rules.** Only the run's own user can decide. Approval is **single use**: the run moves atomically from `awaiting_approval` to `executing`, so a double click, a replay or concurrent requests perform the changes once (the others get 409). Changes are made **with the user's own token**: tasks through `POST /api/tasks/workspaces/:id/tasks/bulk` in one all-or-nothing request with `importKey: agent-run:<runId>` (task-service checks membership and that assignees are members), notes through `POST /api/documents/notes` (§4.3). Approve and reject count against the general `api` limit (§2). Residual: if ai-service stops during execution, the run stays `executing`; check the task board and the documents before running the instruction again.
 
+## 5c. SSE protocol: `POST /api/ai/generate-review` (Phase 6)
+
+The literature review generator (`services/ai-service/src/review/`) writes a review from the papers the user selected: **read → group → write → verify.** The stream uses the same framing, heartbeat (`: ping` every `SSE_HEARTBEAT_MS`) and disconnect handling as §5. LLM calls run one after another (provider per-minute token limits); each is retried by the OpenAI SDK on 429, 408, 409 and 5xx as the provider's `retry-after` header says (`REVIEW_LLM_MAX_RETRIES`).
+
+**Passes.**
+
+1. **Paper cards**, one paper after another (`paper-card.service.ts`). Papers get ids `P1`, `P2`, … in the order selected.
+   - The text comes from `GET /internal/documents/:id/text` (internal token, §7), page by page with `offset`, up to `REVIEW_PAPER_MAX_CHARS` (150,000). Notes (`fileType: "note"`) are refused.
+   - **Stored card:** a card made earlier for exactly this text (SHA-256 of the characters read), card prompt version and model is reused, with no LLM call (`papercards`, §6).
+   - **Full read:** the text is split into parts of `REVIEW_PART_CHARS` (25,000) at paragraph, line or sentence breaks. One JSON call takes notes from each part, and one call merges the notes into the card. A paper that fits in one part takes one call. The card is then stored.
+   - **Fallback:** if a call of the full read fails after its retries, or the run has used `REVIEW_FULL_READ_SHARE` (60 %) of `REVIEW_RUN_TIMEOUT_MS`, one call reads the first `REVIEW_FALLBACK_CHARS` (20,000) characters. Its card is marked `partial` and is not stored.
+   - If the fallback fails too, or the paper cannot be read, it is **skipped** and reported. At least 2 papers must remain.
+   - Quotes on a card are kept only if they appear in the text that was read (spacing, quotes, dashes and line-end hyphenation normalised).
+2. **Themes:** one JSON call groups the cards into 2..`REVIEW_MAX_THEMES` (5) themes. Unknown ids are dropped. Papers left out go to an "Other related work" theme (or to the last theme when there is no room). No usable theme means one theme with all papers.
+3. **Sections:** one streamed call per theme, written only from that theme's cards, citing papers as `[P1]`, `[P1, P3]`.
+4. **Frame:** one JSON call writes the introduction, research gaps and conclusion.
+5. **Server side, no LLM:**
+   - citation labels from the cards ("Kumar et al., 2023"; equal labels become "2023a", "2023b");
+   - `[P#]` markers become labels, and unknown ids are removed and reported;
+   - the **comparison table** (Paper, Method, Dataset, Key results, Limitations; one row per paper; `†` marks a partial card and `‡` a paper cut at `REVIEW_PAPER_MAX_CHARS`);
+   - the **references**, from the cards;
+   - the Markdown: `# Title`, `## 1. Introduction`, one numbered section per theme, `Comparison of Reviewed Papers`, `Research Gaps`, `Conclusion`, `References`.
+
+| Event | Data | When |
+|---|---|---|
+| `start` | `{ title, papers: [{ paperId, documentId }] }` | First event |
+| `paper_start` | `{ paperId }` | A paper is being read |
+| `paper_progress` | `{ paperId, part, parts, fallback }` | Part `part` of `parts` is being read; `fallback: true` when the fallback read starts |
+| `paper_done` | `{ paperId, ok: true, title, authors, year, coverage, cached }` (`coverage`: `full`, `capped` or `partial`) or `{ paperId, ok: false, reason, message }` (`reason`: `not_found`, `deleted`, `forbidden`, `not_a_paper`, `empty_text`, `unavailable`, `llm_failed`; fixed messages) | The paper's card is ready, or the paper was skipped |
+| `stage` | `{ stage: "themes" \| "frame" }` | Before the themes call and before the frame call |
+| `themes` | `{ themes: [{ key, name, description, paperIds }], labels: { P1: "Kumar et al., 2023", … } }` | After grouping. `labels` lets the client show citations while sections stream |
+| `section_start` | `{ key, title }` | A theme section starts (`key`: `t1`, `t2`, …) |
+| `token` | `{ key, text }` | Section text as it is written (raw `[P#]` markers) |
+| `section_done` | `{ key }` | The section is complete |
+| `error` | `{ code, message }`; codes `REVIEW_NOT_ENOUGH_PAPERS`, `LLM_UNAVAILABLE`, `REVIEW_TIMEOUT`, `REVIEW_FAILED`. Fixed messages; provider text is never sent | The review failed |
+| `done` | `{ reviewId, status: "completed", title, markdown, citationReport: { removed, sectionsWithoutCitations, droppedQuotes }, skippedPapers }` or `{ reviewId, status: "failed" }`; `reviewId` is null if storing failed | Always last while the client is connected |
+
+**Safety.** Paper text, and every model output derived from it (cards, notes, sections), reaches the LLM inside `<paper-<nonce>>` and `<data-<nonce>>` blocks with a random per-review nonce, neutralised like RAG sources (SEC-011); the prompts mark them as untrusted data. The model never writes citations or references directly: it can only cite ids, which the server checks. A client disconnect stops the run (the LLM call is aborted) and nothing is stored (ISS-015 rule). Reviews are stored in `reviewruns` (`ReviewRun`, §6), private to their user; a failed review is stored with its error code and no Markdown.
+
+**Limits** (`environment-variables.md`): `REVIEW_MAX_PAPERS` (8), `REVIEW_PAPER_MAX_CHARS` (150,000), `REVIEW_PART_CHARS` (25,000), `REVIEW_FALLBACK_CHARS` (20,000), `REVIEW_MAX_THEMES` (5), `REVIEW_JSON_MAX_TOKENS` (4,096), `REVIEW_SECTION_MAX_TOKENS` (1,200), `REVIEW_RUN_TIMEOUT_MS` (10 min), `REVIEW_LLM_MAX_RETRIES` (3), `REVIEW_FULL_READ_SHARE` (60 %).
+
 ---
 
 ## 6. Response object shapes
@@ -518,6 +566,8 @@ These are raw Mongoose documents serialised to JSON, so they include `_id`, `cre
 | TaskActivity | `_id, workspaceId, taskId, userId, action` (`created`, `status_changed`, `assigned`, `unassigned`, `due_date_set`, `due_date_changed`, `due_date_removed`, `priority_changed`, `title_changed`, `description_changed`, `board_changed`, `comment`), `payload` (object) |
 | AISession | `_id, workspaceId, userId, query, answer, sources: [{ documentId, chunkIndex, score }], aiModel` |
 | AgentRun (Phase 5) | `_id, workspaceId, userId, instruction, answer, status` (`completed`, `failed`, `awaiting_approval`, `executing`, `approved`, `partially_failed`, `rejected`, `expired`), `errorCode, steps: [{ index, tool, input, ok, summary, durationMs }], actions: [{ actionId, type, args, preview, warnings, status, resultId, error }], expiresAt, decidedAt, rounds, aiModel, durationMs` |
+| ReviewRun (Phase 6) | `_id, workspaceId, userId, title, focus, documentIds, status` (`completed`, `failed`), `errorCode, papers: [{ paperId, documentId, fileTitle, label, coverage, cached, card }], skippedPapers: [{ documentId, title, reason, message }], themes: [{ name, description, paperIds }], markdown, citationReport: { removed, sectionsWithoutCitations, droppedQuotes }, llmCalls, aiModel, durationMs`. A `card` is `{ title, authors, year, venue, problem, method, dataset, results, advantages, limitations, quotes }` |
+| PaperCard (Phase 6, server only) | `workspaceId, documentId, textHash` (SHA-256 of the text read), `readChars, totalChars, promptVersion, aiModel, coverage` (`full`, `capped`), `card, llmCalls, lastUsedAt`. Unique on `{ workspaceId, documentId, textHash, readChars, promptVersion, aiModel }`; removed 90 days after its last use (TTL index). Never returned by a route |
 | User (auth responses) | `id, name, email, avatar` (default `""`). The password is never returned |
 
 ---
@@ -537,7 +587,7 @@ These routes are mounted at `/internal` on each service. They are **not proxied 
 | POST | `/internal/documents/:id/embedding/claim` (document-service :5003) | as above | ai-service worker | — | `{ success, data: { documentId, workspaceId, embeddingAttempts, claimToken } }` | `{ success: false, message: "Document not claimable: <reason>", reason }`: 404 `not-found`, 410 `deleted`, 409 `already-indexed` \| `in-progress` \| `retry-limit` (maximum 3 attempts) |
 | GET | `/internal/documents/:id/embedding-source?workspaceId=&claimToken=` (document-service :5003) | shared `requireInternalServiceToken` | ai-service worker (SEC-006: jobs are pointers; the text is fetched here) | — | `{ success, data: { documentId, workspaceId, uploadedBy, fileType, extractedText } }`, `Cache-Control: no-store`. Only for the **current** claim | 400 malformed parameters; 404 `not-found`; 410 `deleted`; **403** `workspace-mismatch` (the job names another workspace); **409** `claim-not-current` |
 | POST | `/internal/documents/live` (document-service :5003) | shared `requireInternalServiceToken` | ai-service retrieval (query and search), once per request | `{ workspaceId, documentIds: string[] (≤ 200) }` | `{ success, data: { liveDocumentIds, liveDocuments } }`: `liveDocumentIds` are the ids that exist, are not deleted and belong to `workspaceId` (one batched query; unchanged). `liveDocuments: [{ id, name }]` was **added** in Wave 4 (ISS-029) with each document's original file name, used to label sources in the prompt. ai-service accepts responses with or without `liveDocuments`, so the two services can be deployed in either order. `Cache-Control: no-store`. Retrieval drops every other match; the session history uses the same route to redact sources of deleted documents | 400 malformed body |
-| GET | `/internal/documents/:id/text?workspaceId=&maxChars=` (document-service :5003, Phase 5) | shared `requireInternalServiceToken` | ai-service agent (`read_document`), after the run's membership check | — | `{ success, data: { documentId, title, fileType, embeddingStatus, totalChars, truncated, text } }`; `maxChars` default 12,000, capped at 50,000. `Cache-Control: no-store` | 400 invalid `workspaceId`; **404** missing or malformed id; **410** deleted; **403** other workspace (no text in any refusal). The public `/api/documents` routes never return `extractedText` |
+| GET | `/internal/documents/:id/text?workspaceId=&maxChars=&offset=` (document-service :5003, Phase 5; `offset` Phase 6) | shared `requireInternalServiceToken` | ai-service agent (`read_document`) and literature review (§5c), after the membership check | — | `{ success, data: { documentId, title, fileType, embeddingStatus, totalChars, offset, truncated, text } }`: at most `maxChars` characters (default 12,000, capped at 50,000) starting at `offset` (default 0), so long text is read page by page; `truncated` means text remains after this page. `Cache-Control: no-store` | 400 invalid `workspaceId` or `offset` (not a non-negative integer, or repeated); **404** missing or malformed id; **410** deleted; **403** other workspace (no text in any refusal). The public `/api/documents` routes never return `extractedText` |
 | POST | `/internal/workspaces/:workspaceId/members/:userId/unassign` (task-service :5004) | shared `requireInternalServiceToken` | workspace-service, after a member removal | — | `{ success, data: { unassigned: number } }`: that user's tasks in the workspace get `assigneeId: null` | 400 malformed ids |
 | DELETE | `/internal/vectors/workspaces/:workspaceId/documents/:documentId` (ai-service :5006) | shared `requireInternalServiceToken` | document-service (delete, recovery sweep) | — | `{ success, data: { workspaceId, documentId, vectorsDeleted: true } }`. Idempotent | 400 `Invalid workspace or document id`; 500 on a Pinecone failure |
 

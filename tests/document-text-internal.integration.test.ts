@@ -100,6 +100,28 @@ infraDescribe("Phase 5: internal document text route for the agent's read_docume
     assert.strictEqual(capped.data.text.length, 50_000);
   });
 
+  test("Phase 6: offset reads the text page by page; truncated says whether text remains", async () => {
+    const first = (await (await getText(ids.long, `workspaceId=${WS}&maxChars=50000`)).json()).data;
+    assert.strictEqual(first.offset, 0);
+    assert.strictEqual(first.truncated, true);
+    const second = (await (await getText(ids.long, `workspaceId=${WS}&maxChars=50000&offset=50000`)).json()).data;
+    assert.strictEqual(second.offset, 50_000);
+    assert.strictEqual(second.text.length, 10_000);
+    assert.strictEqual(second.truncated, false);
+    assert.strictEqual(second.totalChars, 60_000);
+    assert.strictEqual(first.text + second.text, LONG_TEXT, "the pages join up exactly");
+
+    const past = (await (await getText(ids.long, `workspaceId=${WS}&offset=999999`)).json()).data;
+    assert.strictEqual(past.text, "");
+    assert.strictEqual(past.truncated, false);
+  });
+
+  test("Phase 6: an invalid offset is 400 (negative, not a number, repeated)", async () => {
+    for (const query of ["offset=-1", "offset=abc", "offset=1.5", "offset=1&offset=2"]) {
+      assert.strictEqual((await getText(ids.live, `workspaceId=${WS}&${query}`)).status, 400, query);
+    }
+  });
+
   test("403 for another workspace's document, 410 for a deleted one, 404 for a missing or malformed id", async () => {
     assert.strictEqual((await getText(ids.foreign, `workspaceId=${WS}`)).status, 403);
     assert.strictEqual((await getText(ids.deleted, `workspaceId=${WS}`)).status, 410);

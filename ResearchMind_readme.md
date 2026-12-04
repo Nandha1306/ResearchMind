@@ -47,7 +47,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 - **Tasks**: boards, tasks, subtasks, activity log and a drag-and-drop Kanban board. The assignee must be a workspace member's user id (`400` otherwise). Bulk creation (`POST /api/tasks/workspaces/:workspaceId/tasks/bulk`) takes at most 50 tasks, is all-or-nothing through a compensating rollback (no database transaction; if the rollback itself fails, a partial import can remain and is only logged), and is idempotent with an optional `importKey`.
 - **Tests/CI**: `npm test` runs `tests/*.test.ts` and then, serialized, `tests/*.timing.ts` with Node's test runner via `tsx` (Wave 6 final local run: 794 unit tests including 1 opt-in skip, 57 timing tests) against a disposable MongoDB and Redis (`TEST_MONGO_URI`, `TEST_REDIS_URL`). GitHub Actions (`.github/workflows/ci.yml`, rewritten in Wave 6) has five required jobs: `static` (typecheck of services, frontend and tests, lint with at most 3 warnings), `build` (all seven builds), `test` (unit and timing stages against an authenticated MongoDB and a password-protected Redis started on loopback), `compose-runtime` and `audit`. It has not run on GitHub yet. See [docs/testing.md](docs/testing.md).
 
-**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no real-time chat or WebSockets, no AI agent, no literature review generator, report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders.
+**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no real-time chat or WebSockets, no literature review page yet (the generator's backend exists, Phase 6 PR 1), no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Literature Review, Report Drafter and Settings pages are placeholders.
 
 **Verification status.** How far each feature is backed by evidence. "Automated tests" means `npm test` (with `TEST_MONGO_URI`); no test calls a live provider, and React components are not tested.
 
@@ -67,16 +67,17 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Boards, task CRUD, activity log | Implemented but partially verified | Tested through assignee and bulk paths only |
 | Gateway proxying, Redis rate limits (including the per-IP auth limiter for refresh, `/me` and logout), CORS allow-list, JSON 404 | Implemented & verified (automated tests) | Path guard, stream proxy, CORS and 404 tests; rate limits with a real disposable Redis (`gateway-rate-limit.timing.ts`, `gateway-trust-proxy.timing.ts`) |
 | AI session history (private to the asking member, paged), `POST /api/ai/search` results | Implemented but partially verified | History privacy and paging tested with real MongoDB (`ai-session-privacy.integration.test.ts`); search error mapping tested; result content only with stubbed providers |
-| Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, Overview) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
+| Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, AI Agent, Overview) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
 | Document ingestion formats | Partially implemented | Uploads: PDF and DOCX; Markdown notes are written in the app; Markdown/TXT file upload planned |
-| AI task creation | Partially implemented | Only via meeting action items → bulk creation; no agent |
+| AI task creation | Implemented (Phase 5) | From meeting action items (bulk creation), or proposed by the AI agent and created after the user approves |
 | Auth account features | Partially implemented | No password reset, Google sign-in or profile editing |
 | Workspace management | Partially implemented | Owner-only deletes and member removal (with invite rotation) exist; no other roles, rename/delete, leaving or expiring invites |
 | Deployment / DevOps (Phase 9) | Partially implemented | CI and infrastructure-only compose; no Dockerfiles or deployment |
 | Cloudinary storage, Voyage embeddings, Pinecone storage/search, Groq/xAI answers and summaries | Externally unverified (live providers) | Stubbed in every test; answer quality, citations and retrieval relevance unmeasured |
 | AI agent | Implemented (Phase 5) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The AI Agent page (`/dashboard/agent`) shows the steps live, the answer, approval cards and the user's own run history. Posting to a team channel waits for chat (Phase 7) |
 | Notes | Implemented (Phase 5) | Markdown notes with four types, indexed for search, created in the app or proposed by the agent |
-| Literature review, report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
+| Literature review generator | Partially implemented (Phase 6, backend) | `POST /api/ai/generate-review` over SSE reads each selected paper in full (in parts, merged into a paper card; a 20,000-character fallback), stores cards for reuse, groups the papers into themes, streams one section per theme, and builds the comparison table, citations and references on the server; private review history. The Literature Review page, saving as a note and PDF export come in Phase 6 PR 2 |
+| Report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
 
 ---
 
@@ -175,9 +176,9 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 | 📄 Document Ingestion | Upload PDF, DOCX (MD, TXT planned) | Chunking + Embedding pipeline | Implemented for PDF and DOCX only |
 | 🔍 Semantic Search | Natural language Q&A over all documents | RAG — vector similarity search | Implemented |
 | 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | In progress: backend done (read tools, task and note proposals, approval flow); no UI yet |
-| 📚 Literature Review Generator | Auto-generate review from papers | RAG + structured generation | Roadmap / not yet implemented (placeholder page) |
+| 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Backend implemented (Phase 6, PR 1); the page is still a placeholder |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
-| ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created from meeting action items via bulk creation (no agent) |
+| ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created manually, from meeting action items (bulk creation), or by the AI agent after approval |
 | 💬 Project Chat | Real-time team messaging | WebSocket + pub/sub | Roadmap / not yet implemented |
 | 📊 Progress Tracker | Visual project timeline | Aggregation + AI insight | Roadmap / not yet implemented |
 | 🔔 Smart Notifications | Relevant alerts, not noise | Event-driven + AI filtering | Roadmap / not yet implemented |
@@ -233,7 +234,7 @@ A real background data pipeline:
 
 ### ✅ Structured Output Generation
 
-> **Status:** only the meeting summarizer exists. It uses schema-guided prompting, and the JSON output is validated with zod. Literature reviews, multi-pass generation and page-level citation tracking are roadmap / not yet implemented.
+> **Status:** the meeting summarizer and the literature review generator (Phase 6, backend) use schema-guided prompting with zod-validated JSON. The review is multi-pass (paper cards, themes, sections, frame) and every citation is tracked to a source **document**; page-level citations are not implemented (extracted text keeps no page numbers).
 
 For literature reviews and meeting summaries, the system uses:
 - Schema-guided prompting to force structured JSON output
@@ -592,7 +593,7 @@ redis.publish("workspace:events", JSON.stringify({
 
 ### 8.5 Task Service — Port 5004
 
-Kanban task management. Tasks are created manually or in bulk from meeting-summary action items (there is no AI agent).
+Kanban task management. Tasks are created manually, in bulk from meeting-summary action items, or by the AI agent once the user approves its proposals.
 
 **Endpoints (as implemented, all under `/api/tasks/workspaces/:workspaceId`):**
 ```
@@ -635,7 +636,7 @@ DELETE /internal/vectors/workspaces/:workspaceId/documents/:documentId   Interna
 ```
 The embedding worker runs inside this service's process (a standalone worker is optional: `npm run dev:worker`).
 
-**In progress:** `/api/ai/agent` (SSE; read tools and approval-gated task and note proposals; `docs/reference/api.md` §5a, §5b). **Roadmap / not yet implemented:** `/ai/generate-review`, `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query` and `/api/ai/agent` stream.
+**In progress:** `/api/ai/agent` (SSE; read tools and approval-gated task and note proposals; `docs/reference/api.md` §5a, §5b). **Implemented (Phase 6, backend):** `/api/ai/generate-review` (SSE) and the review history (`docs/reference/api.md` §5c). **Roadmap / not yet implemented:** `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query`, `/api/ai/agent` and `/api/ai/generate-review` stream.
 
 ---
 
@@ -813,7 +814,7 @@ await pinecone.index(INDEX_NAME).namespace(workspaceId).deleteAll();
 
 ## 10. AI Agent System — Deep Dive
 
-> **Partly implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is not built yet; `post_channel_message` moves to Phase 7 (chat). The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
+> **Implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is the AI Agent page (`/dashboard/agent`); `post_channel_message` moves to Phase 7 (chat). The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
 
 ### 10.1 What the Agent Can Do
 
@@ -1084,9 +1085,11 @@ The frontend displays this as a formatted summary and offers task creation from 
 
 ---
 
-### 11.3 Literature Review Generator — Roadmap / not yet implemented
+### 11.3 Literature Review Generator — backend implemented (Phase 6, PR 1)
 
-**Endpoint (planned):** `POST /ai/generate-review`
+> **Implemented differently from the sketch below.** The user selects 2–8 uploaded papers (notes are refused) instead of "all PDFs". Each paper is read **in full**: split into parts, notes taken from each part, merged into a paper card; if that fails, one call reads the first 20,000 characters (marked partial). Cards are stored in MongoDB and reused. Themes, sections and the introduction, gaps and conclusion are written by the LLM citing paper ids; the server turns the ids into `[Author et al., Year]` citations, removes invented ones, and builds a **comparison table** (method, dataset, results, limitations) and the references itself. The review is stored in a private history, not saved as a document automatically: saving it as a note and PDF export are in PR 2. See `docs/reference/api.md` §5c.
+
+**Endpoint:** `POST /api/ai/generate-review`
 
 **How it works:**
 ```
@@ -1834,12 +1837,13 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 6 — Literature Review Generator (Week 7) — [STATUS: not started; placeholder page only]
+### 🟦 Phase 6 — Literature Review Generator (Week 7) — [STATUS: in progress; backend implemented (PR 1), page in PR 2]
 **Goal:** Auto-generate a literature review from uploaded papers.
 
-- [ ] `/ai/generate-review` endpoint
-- [ ] Multi-pass generation (themes → sections → full review)
-- [ ] Citation tracking (claim → source doc)
+- [x] `/ai/generate-review` endpoint (`POST /api/ai/generate-review`, SSE; private review history)
+- [x] Multi-pass generation (full paper read in parts → paper cards → themes → sections → introduction, gaps, conclusion), with a 20,000-character fallback and stored cards
+- [x] Comparison table (method, dataset, results, limitations), built by the server from the cards
+- [x] Citation tracking (claim → source doc): paper ids checked and turned into citations by the server; references from the cards; quotes checked against the paper text
 - [ ] Literature Review page with paper selection + streaming preview
 - [ ] Save output as new document
 - [ ] Export to PDF (html2pdf or puppeteer)
@@ -2422,7 +2426,7 @@ vercel --prod
 
 ## 23. Portfolio & Presentation Guide
 
-> This guide describes the **target** product. Several claims below are not true of the current code: no chat, WebSockets, Redis pub/sub, AI agent or literature review generator; no deployment, demo account or seed data; and five implemented backend services plus the gateway (not 7 microservices). Check [Current Implementation Status](#current-implementation-status) before presenting.
+> This guide describes the **target** product. Several claims below are not true of the current code: no chat, WebSockets or Redis pub/sub; no literature review page yet (the backend exists, Phase 6 PR 1); no deployment, demo account or seed data; and five implemented backend services plus the gateway (not 7 microservices). The AI agent exists (Phase 5), but it cannot write a literature review yet: in the demo flow, use an instruction such as "Find all tasks due this week and summarize them" instead. Check [Current Implementation Status](#current-implementation-status) before presenting.
 
 ### Live Demo Checklist
 
@@ -2518,7 +2522,7 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 
 ### Specialized AI Features
 - [x] Meeting notes summarizer (structured output)
-- [ ] Literature review generator (multi-pass)
+- [x] Literature review generator (multi-pass; backend, the page comes in Phase 6 PR 2)
 - [ ] Report section drafter
 - [ ] New member onboarding summary
 - [ ] SSE streaming on all AI endpoints
