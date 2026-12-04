@@ -4,6 +4,7 @@ import { useAuthStore } from "../../store/auth.store";
 import { useWorkspaceStore } from "../../store/workspace.store";
 import { CreateWorkspaceModal } from "../workspace/CreateWorkspaceModal";
 import { JoinWorkspaceModal } from "../workspace/JoinWorkspaceModal";
+import { useReviewRunStore } from "../../store/review-run.store";
 import {
   Bot,
   Brain,
@@ -35,6 +36,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
   const [showWorkspaceDropdown, setShowWorkspaceDropdown] = useState(false);
   const [isCreateWorkspaceModalOpen, setIsCreateWorkspaceModalOpen] = useState(false);
   const [isJoinWorkspaceModalOpen, setIsJoinWorkspaceModalOpen] = useState(false);
+  // A literature review running (or finished unseen) while the user is elsewhere.
+  const isReviewRunning = useReviewRunStore((state) => state.isRunning);
+  const reviewEndedUnseen = useReviewRunStore((state) => state.unseenResult && state.run !== null);
+  const reviewCompleted = useReviewRunStore((state) => state.run?.view.status === "completed");
 
   // Active workspace role lookup
   const userRole = React.useMemo(() => {
@@ -239,6 +244,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
                 >
                   <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-accent-primary" : "text-text-secondary group-hover:text-text-primary"}`} />
                   {!isCollapsed && <span className="text-[13px] font-medium">{item.name}</span>}
+                  {item.path === "/dashboard/literature-review" && (isReviewRunning || reviewEndedUnseen) && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          isCollapsed ? "absolute top-1.5 right-1.5" : "ml-auto"
+                        } ${isReviewRunning ? "bg-accent-primary animate-pulse" : reviewCompleted ? "bg-emerald-500" : "bg-destructive"}`}
+                      />
+                      <span className="sr-only">
+                        {isReviewRunning ? "(review in progress)" : reviewCompleted ? "(review ready)" : "(review ended without a result)"}
+                      </span>
+                    </>
+                  )}
 
                   {/* Tooltip for collapsed state */}
                   {isCollapsed && (

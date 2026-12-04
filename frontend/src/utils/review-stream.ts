@@ -106,6 +106,10 @@ export const toReviewEvent = (name: string, data: unknown): ReviewStreamEvent | 
           };
     case "stage":
       return d.stage === "themes" || d.stage === "frame" ? { type: "stage", stage: d.stage } : null;
+    case "rate_limited": {
+      const seconds = typeof d.seconds === "number" && Number.isFinite(d.seconds) && d.seconds > 0 ? Math.ceil(d.seconds) : null;
+      return seconds ? { type: "rate_limited", seconds, paperId: asString(d.paperId) || null } : null;
+    }
     case "themes": {
       const labels: Record<string, string> = {};
       for (const [id, label] of Object.entries(asRecord(d.labels))) {
@@ -136,6 +140,7 @@ export const toReviewEvent = (name: string, data: unknown): ReviewStreamEvent | 
         type: "error",
         code: asString(d.code, "REVIEW_FAILED"),
         message: asString(d.message, storedReviewErrorMessage("REVIEW_FAILED")),
+        retryAfterSeconds: typeof d.retryAfterSeconds === "number" && d.retryAfterSeconds > 0 ? d.retryAfterSeconds : null,
       };
     case "done": {
       const reviewId = typeof d.reviewId === "string" && d.reviewId ? d.reviewId : null;
@@ -239,6 +244,8 @@ export interface ReviewView {
   focus: string;
   papers: ReviewPaperView[];
   stage: ReviewStage | null;
+  /** Waiting for the AI provider's per-minute limit (cleared by the next event). */
+  waiting: { seconds: number; paperId: string | null } | null;
   themes: ReviewTheme[];
   labels: Record<string, string>;
   sections: ReviewSectionView[];
@@ -281,6 +288,7 @@ export const emptyReviewView = (
   focus: focus.trim(),
   papers: selection.map((paper, index) => waitingPaper(`P${index + 1}`, paper.documentId, paper.name)),
   stage: null,
+  waiting: null,
   themes: [],
   labels: {},
   sections: [],
@@ -302,9 +310,22 @@ const updatePaper = (view: ReviewView, paperId: string, change: (paper: ReviewPa
 const nameOf = (view: ReviewView, documentId: string) =>
   view.papers.find((paper) => paper.documentId === documentId)?.name ?? "";
 
+/** " Try again in about N minutes." for a known wait (empty otherwise). */
+export const tryAgainIn = (seconds: number | null | undefined): string => {
+  if (!seconds || seconds <= 0) return "";
+  const minutes = Math.ceil(seconds / 60);
+  return ` Try again in about ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+};
+
 /** Apply one stream event. Pure: returns a new view. Events after `done` are ignored. */
 export const applyReviewEvent = (view: ReviewView, event: ReviewStreamEvent): ReviewView => {
   if (view.finished) return view;
+  if (event.type === "rate_limited") return { ...view, waiting: { seconds: event.seconds, paperId: event.paperId } };
+  // Any other event means the wait is over.
+  return applyProgressEvent(view.waiting ? { ...view, waiting: null } : view, event);
+};
+
+const applyProgressEvent = (view: ReviewView, event: Exclude<ReviewStreamEvent, { type: "rate_limited" }>): ReviewView => {
   switch (event.type) {
     case "start":
       return {
@@ -359,7 +380,7 @@ export const applyReviewEvent = (view: ReviewView, event: ReviewStreamEvent): Re
     case "section_done":
       return { ...view, sections: view.sections.map((s) => (s.key === event.key ? { ...s, done: true } : s)) };
     case "error":
-      return { ...view, error: { code: event.code, message: event.message } };
+      return { ...view, error: { code: event.code, message: event.message + tryAgainIn(event.retryAfterSeconds) } };
     case "done":
       if (event.status === "completed") {
         return {
@@ -441,6 +462,8 @@ export const storedReviewErrorMessage = (code: string): string => {
       return "At least two of the selected papers must be readable to write a review. See the papers marked as skipped, then try again.";
     case "LLM_UNAVAILABLE":
       return "AI service is temporarily unavailable. Please try again.";
+    case "LLM_QUOTA_EXCEEDED":
+      return "The AI provider's usage limit has been reached. Papers read in full so far were saved, so a later attempt continues from them.";
     case "REVIEW_TIMEOUT":
       return "The review took too long and was stopped. Try fewer or shorter papers.";
     default:
@@ -478,6 +501,10 @@ export const describePaper = (paper: ReviewPaperView): string => {
 /** What the review is doing now, for the status line. */
 export const describeStage = (view: ReviewView): string => {
   if (view.finished) return view.status === "completed" ? "Finished" : "Stopped";
+  if (view.waiting) {
+    const where = view.waiting.paperId ? ` (paper ${view.waiting.paperId})` : "";
+    return `Waiting about ${view.waiting.seconds} s for the AI provider's per-minute limit${where}`;
+  }
   switch (view.stage) {
     case "reading": {
       const reading = view.papers.find((paper) => paper.status === "reading");

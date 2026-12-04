@@ -224,6 +224,40 @@ describe("review stream: the view", () => {
     assert.strictEqual(describeStage(fold(events.slice(0, 16))), "Writing the introduction, research gaps and conclusion");
   });
 
+  test("a provider rate-limit wait is shown, with the paper, until the next event", () => {
+    const events = parse([
+      HAPPY[0],
+      HAPPY[1],
+      sse("rate_limited", { seconds: 7, paperId: "P1" }),
+      HAPPY[2],
+      sse("stage", { stage: "themes" }),
+      sse("rate_limited", { seconds: 19.2 }),
+    ]);
+    assert.deepStrictEqual(events[2], { type: "rate_limited", seconds: 7, paperId: "P1" });
+    assert.deepStrictEqual(events[5], { type: "rate_limited", seconds: 20, paperId: null });
+    const waiting = fold(events.slice(0, 3));
+    assert.strictEqual(describeStage(waiting), "Waiting about 7 s for the AI provider's per-minute limit (paper P1)");
+    assert.strictEqual(fold(events.slice(0, 4)).waiting, null, "the next event ends the wait");
+    assert.strictEqual(describeStage(fold(events.slice(0, 4))), "Reading paper P1 (1 of 3)");
+    assert.strictEqual(describeStage(fold(events)), "Waiting about 20 s for the AI provider's per-minute limit");
+    for (const bad of [{}, { seconds: 0 }, { seconds: -3 }, { seconds: "7" }]) assert.deepStrictEqual(parse([sse("rate_limited", bad)]), []);
+  });
+
+  test("a used-up provider quota says when to try again", () => {
+    const events = parse([
+      HAPPY[0],
+      sse("error", { code: "LLM_QUOTA_EXCEEDED", message: storedReviewErrorMessage("LLM_QUOTA_EXCEEDED"), retryAfterSeconds: 575 }),
+      sse("done", { reviewId: "r1", status: "failed" }),
+    ]);
+    const view = fold(events);
+    assert.strictEqual(view.error?.code, "LLM_QUOTA_EXCEEDED");
+    assert.match(view.error!.message, /usage limit has been reached\. .* Try again in about 10 minutes\.$/);
+    const once = fold(parse([HAPPY[0], sse("error", { code: "LLM_QUOTA_EXCEEDED", message: "Limit.", retryAfterSeconds: 30 })]));
+    assert.strictEqual(once.error?.message, "Limit. Try again in about 1 minute.");
+    const unknown = fold(parse([HAPPY[0], sse("error", { code: "LLM_QUOTA_EXCEEDED", message: "Limit.", retryAfterSeconds: "soon" })]));
+    assert.strictEqual(unknown.error?.message, "Limit.");
+  });
+
   test("the fallback read is shown as such", () => {
     const view = fold(parse([HAPPY[0], HAPPY[1], sse("paper_progress", { paperId: "P1", part: 1, parts: 1, fallback: true })]));
     assert.strictEqual(describePaper(view.papers[0]), "Reading the beginning (fallback)");

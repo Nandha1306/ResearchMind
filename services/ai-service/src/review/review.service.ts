@@ -3,10 +3,10 @@ import { XAI_MODEL } from "../config/grok";
 import { LLM_UNAVAILABLE_MESSAGE, isLlmUnavailableError } from "../errors/llm.error";
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
 import type { ICitationReport, IReviewPaper, IReviewTheme, ISkippedPaper } from "../models/ReviewRun";
-import { reviewLimits } from "./review.config";
-import { completeJson, streamMarkdown, ReviewAbortedError } from "./review.llm";
+import { BRIEF_CARDS_CHARS, FRAME_SECTIONS_CHARS, SECTION_CARDS_CHARS, reviewLimits } from "./review.config";
+import { completeJson, streamMarkdown, ReviewAbortedError, ProviderQuotaError } from "./review.llm";
 import { frameSchema, themesSchema, type PaperCard } from "./review.schemas";
-import { buildFramePrompt, buildSectionPrompt, buildThemesPrompt, cardsForPrompt, dataBlock } from "./review.prompts";
+import { buildFramePrompt, buildSectionPrompt, buildThemesPrompt, cardsForPrompt, dataBlock, sectionExcerpts } from "./review.prompts";
 import { buildPaperCard } from "./paper-card.service";
 import { PaperSkippedError } from "./paper-reader";
 import {
@@ -49,15 +49,23 @@ export type ReviewEventType =
   | "section_start"
   | "token"
   | "section_done"
+  | "rate_limited"
   | "error"
   | "done";
 
-export type ReviewErrorCode = "REVIEW_NOT_ENOUGH_PAPERS" | "LLM_UNAVAILABLE" | "REVIEW_TIMEOUT" | "REVIEW_FAILED";
+export type ReviewErrorCode =
+  | "REVIEW_NOT_ENOUGH_PAPERS"
+  | "LLM_UNAVAILABLE"
+  | "LLM_QUOTA_EXCEEDED"
+  | "REVIEW_TIMEOUT"
+  | "REVIEW_FAILED";
 
 export const REVIEW_ERROR_MESSAGES: Record<ReviewErrorCode, string> = {
   REVIEW_NOT_ENOUGH_PAPERS:
     "At least two of the selected papers must be readable to write a review. See the papers marked as skipped, then try again.",
   LLM_UNAVAILABLE: LLM_UNAVAILABLE_MESSAGE,
+  LLM_QUOTA_EXCEEDED:
+    "The AI provider's usage limit has been reached. Papers read in full so far were saved, so a later attempt continues from them.",
   REVIEW_TIMEOUT: "The review took too long and was stopped. Try fewer or shorter papers.",
   REVIEW_FAILED: "The review stopped because of an unexpected error. Please try again.",
 };
@@ -158,9 +166,9 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
     llmCalls,
     aiModel: XAI_MODEL,
   });
-  const fail = (code: ReviewErrorCode): ReviewResult => {
+  const fail = (code: ReviewErrorCode, extra: Record<string, unknown> = {}): ReviewResult => {
     if (input.signal.aborted) return result("aborted", null);
-    input.emit("error", { code, message: REVIEW_ERROR_MESSAGES[code] });
+    input.emit("error", { code, message: REVIEW_ERROR_MESSAGES[code], ...extra });
     return result("failed", code);
   };
 
@@ -182,6 +190,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
           allowFullRead: Date.now() < fullReadUntil,
           onPart: (part, parts) => input.emit("paper_progress", { paperId, part, parts, fallback: false }),
           onFallback: () => input.emit("paper_progress", { paperId, part: 1, parts: 1, fallback: true }),
+          onWait: (seconds) => input.emit("rate_limited", { seconds, paperId }),
         });
         llmCalls += card.llmCalls;
         droppedQuotes += card.droppedQuotes;
@@ -207,18 +216,23 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
     const labels = assignLabels(read);
     read.forEach((paper, index) => (paper.label = labels[index]));
     const labelMap = new Map(read.map((paper) => [paper.paperId, paper.label]));
-    const cardsOf = (ids: string[]) =>
-      cardsForPrompt(read.filter((paper) => ids.includes(paper.paperId)).map((paper) => ({ paperId: paper.paperId, card: paper.card as PaperCard })));
+    const cardsOf = (ids: string[], budgetChars: number) =>
+      cardsForPrompt(
+        read.filter((paper) => ids.includes(paper.paperId)).map((paper) => ({ paperId: paper.paperId, card: paper.card as PaperCard })),
+        budgetChars
+      );
+    const onWait = (seconds: number) => input.emit("rate_limited", { seconds });
 
     // 2. Themes.
     input.emit("stage", { stage: "themes" });
     llmCalls++;
     const proposed = await completeJson(themesSchema, {
       system: buildThemesPrompt(nonce, reviewLimits.maxThemes(), input.focus),
-      user: `${dataBlock(nonce, "paper cards", cardsOf(read.map((paper) => paper.paperId)))}\n\nGroup these papers into themes.`,
+      user: `${dataBlock(nonce, "paper cards", cardsOf(read.map((paper) => paper.paperId), BRIEF_CARDS_CHARS))}\n\nGroup these papers into themes.`,
       maxTokens: reviewLimits.jsonMaxTokens(),
       signal,
       operation: "review themes",
+      onWait,
     });
     themes = normaliseThemes(proposed.themes, read.map((paper) => paper.paperId), reviewLimits.maxThemes());
     input.emit("themes", {
@@ -236,13 +250,14 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
         system: buildSectionPrompt(nonce, input.focus),
         user: [
           dataBlock(nonce, "theme", { name: theme.name, description: theme.description }),
-          dataBlock(nonce, "paper cards", cardsOf(theme.paperIds)),
+          dataBlock(nonce, "paper cards", cardsOf(theme.paperIds, SECTION_CARDS_CHARS)),
           "Write the section for this theme.",
         ].join("\n\n"),
         maxTokens: reviewLimits.sectionMaxTokens(),
         signal,
         operation: "review section",
         onToken: (text) => input.emit("token", { key, text }),
+        onWait,
       });
       sections.push({ key, title: theme.name, body, paperIds: theme.paperIds });
       input.emit("section_done", { key });
@@ -254,13 +269,14 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
     const frame = await completeJson(frameSchema, {
       system: buildFramePrompt(nonce, input.focus),
       user: [
-        dataBlock(nonce, "paper cards", cardsOf(read.map((paper) => paper.paperId))),
-        dataBlock(nonce, "theme sections", sections.map(({ title: name, body }) => ({ theme: name, text: body }))),
+        dataBlock(nonce, "paper cards", cardsOf(read.map((paper) => paper.paperId), BRIEF_CARDS_CHARS)),
+        dataBlock(nonce, "theme sections", sectionExcerpts(sections, FRAME_SECTIONS_CHARS)),
         "Write the introduction, research gaps and conclusion.",
       ].join("\n\n"),
       maxTokens: reviewLimits.jsonMaxTokens(),
       signal,
       operation: "review frame",
+      onWait,
     });
 
     // 5. Server side: citations, table, references, Markdown.
@@ -299,6 +315,11 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
     if (input.signal.aborted) return result("aborted", null);
     if (timeoutSignal.aborted) return fail("REVIEW_TIMEOUT");
     if (isLlmUnavailableError(error)) return fail("LLM_UNAVAILABLE");
+    if (error instanceof ProviderQuotaError) {
+      // Our own number (not provider text): when to try again, for the client.
+      const retryAfterSeconds = error.retryAfterMs === null ? null : Math.ceil(error.retryAfterMs / 1000);
+      return fail("LLM_QUOTA_EXCEEDED", { retryAfterSeconds });
+    }
     console.error("[ai-service] Literature review failed:", describeErrorForLog(error));
     return fail("REVIEW_FAILED");
   } finally {

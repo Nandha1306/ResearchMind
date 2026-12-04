@@ -109,11 +109,14 @@ export type ReviewStreamEvent =
     }
   | { type: "paper_done"; paperId: string; ok: false; reason: string; message: string }
   | { type: "stage"; stage: "themes" | "frame" }
+  /** The AI provider's per-minute limit was reached; the review waits `seconds` and tries again. */
+  | { type: "rate_limited"; seconds: number; paperId: string | null }
   | { type: "themes"; themes: ReviewTheme[]; labels: Record<string, string> }
   | { type: "section_start"; key: string; title: string }
   | { type: "token"; key: string; text: string }
   | { type: "section_done"; key: string }
-  | { type: "error"; code: string; message: string }
+  /** `retryAfterSeconds`: LLM_QUOTA_EXCEEDED only, when the provider said how long to wait. */
+  | { type: "error"; code: string; message: string; retryAfterSeconds?: number | null }
   | {
       type: "done";
       reviewId: string | null;

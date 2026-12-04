@@ -512,14 +512,25 @@ The AI agent (`services/ai-service/src/agent/`) answers one instruction by calli
 
 ## 5c. SSE protocol: `POST /api/ai/generate-review` (Phase 6)
 
-The literature review generator (`services/ai-service/src/review/`) writes a review from the papers the user selected: **read → group → write → verify.** The stream uses the same framing, heartbeat (`: ping` every `SSE_HEARTBEAT_MS`) and disconnect handling as §5. LLM calls run one after another (provider per-minute token limits); each is retried by the OpenAI SDK on 429, 408, 409 and 5xx as the provider's `retry-after` header says (`REVIEW_LLM_MAX_RETRIES`).
+The literature review generator (`services/ai-service/src/review/`) writes a review from the papers the user selected: **read → group → write → verify.** The stream uses the same framing, heartbeat (`: ping` every `SSE_HEARTBEAT_MS`) and disconnect handling as §5. LLM calls run one after another, and each is sized to fit a provider's per-minute token budget (Groq's free tier: 8,000 tokens a minute, counting a request's input **and** its `max_tokens`).
+
+**Retries** (`review.llm.ts`; the OpenAI SDK's own retries are off):
+- **Rate limit** (429, or Groq's 413 `rate_limit_exceeded` "tokens per minute"): wait as long as `retry-after-ms`, `retry-after` (seconds or a date) or the message's "try again in …" says (20 s if it says nothing), at least 1 s and at most `REVIEW_RATE_LIMIT_MAX_WAIT_MS` (65 s), then try again; up to `REVIEW_RATE_LIMIT_WAITS` (6) waits per call. Each wait is announced with a `rate_limited` event. A rate limit is not a failure of the full read.
+- **Used-up quota:** when the provider asks for a **longer** wait than `REVIEW_RATE_LIMIT_MAX_WAIT_MS` (Groq's daily limit, "tokens per day", asks for minutes), there is no wait and no fallback read (it would be refused too): the review stops with `LLM_QUOTA_EXCEEDED` and `retryAfterSeconds`. Cards of papers already read in full stay stored, so a later attempt continues from them.
+- **Never fits:** a per-minute answer whose request alone is above the limit ("Limit 8000, Requested 8929") is not waited on; it fails like any other request error (the paper falls back).
+- **Transient** (408, 409, 5xx, a lost connection or a request timeout): up to `REVIEW_LLM_MAX_RETRIES` (3) retries after 0.5, 1, 2 … s (at most 8 s, or `retry-after`).
+- Anything else (including a 413 that is not a rate limit) fails the call at once. A wait ends at once when the client disconnects or the run times out.
+
+**Request sizes.** Output budgets: `REVIEW_NOTES_MAX_TOKENS` (2,500) for a part's notes; `REVIEW_CARD_MAX_TOKENS` (2,500) for a whole-paper, merge or fallback card; `REVIEW_JSON_MAX_TOKENS` (3,000) for themes and frame; `REVIEW_SECTION_MAX_TOKENS` (1,200) per section. gpt-oss models are asked for `reasoning_effort: "low"` (reasoning counts as output). Inputs that grow with the number of papers are shortened to fixed sizes: card fields are cut evenly (never ids, authors, years or quotes) to 10,000 characters of cards for the themes and frame calls and 14,000 for a section; the merge call gets the notes of all parts within 16,000 characters (authors once, at most 8 quotes in all); the frame call gets the opening of each section, 4,000 characters in all. With 8 papers of 10 parts, every request stays under 8,000 tokens (`review-route.test.ts`).
+
+**On a free tier** a full read of 5 long papers takes about 20 minutes (about one large call a minute): set `REVIEW_RUN_TIMEOUT_MS=1800000` (30 min).
 
 **Passes.**
 
 1. **Paper cards**, one paper after another (`paper-card.service.ts`). Papers get ids `P1`, `P2`, … in the order selected.
    - The text comes from `GET /internal/documents/:id/text` (internal token, §7), page by page with `offset`, up to `REVIEW_PAPER_MAX_CHARS` (150,000). Notes (`fileType: "note"`) are refused.
    - **Stored card:** a card made earlier for exactly this text (SHA-256 of the characters read), card prompt version and model is reused, with no LLM call (`papercards`, §6).
-   - **Full read:** the text is split into parts of `REVIEW_PART_CHARS` (25,000) at paragraph, line or sentence breaks. One JSON call takes notes from each part, and one call merges the notes into the card. A paper that fits in one part takes one call. The card is then stored.
+   - **Full read:** the text is split into parts of `REVIEW_PART_CHARS` (16,000) at paragraph, line or sentence breaks. One JSON call takes notes from each part, and one call merges the notes into the card. A paper that fits in one part takes one call. The card is then stored.
    - **Fallback:** if a call of the full read fails after its retries, or the run has used `REVIEW_FULL_READ_SHARE` (60 %) of `REVIEW_RUN_TIMEOUT_MS`, one call reads the first `REVIEW_FALLBACK_CHARS` (20,000) characters. Its card is marked `partial` and is not stored.
    - If the fallback fails too, or the paper cannot be read, it is **skipped** and reported. At least 2 papers must remain.
    - Quotes on a card are kept only if they appear in the text that was read (spacing, quotes, dashes and line-end hyphenation normalised).
@@ -540,16 +551,17 @@ The literature review generator (`services/ai-service/src/review/`) writes a rev
 | `paper_progress` | `{ paperId, part, parts, fallback }` | Part `part` of `parts` is being read; `fallback: true` when the fallback read starts |
 | `paper_done` | `{ paperId, ok: true, title, authors, year, coverage, cached }` (`coverage`: `full`, `capped` or `partial`) or `{ paperId, ok: false, reason, message }` (`reason`: `not_found`, `deleted`, `forbidden`, `not_a_paper`, `empty_text`, `unavailable`, `llm_failed`; fixed messages) | The paper's card is ready, or the paper was skipped |
 | `stage` | `{ stage: "themes" \| "frame" }` | Before the themes call and before the frame call |
+| `rate_limited` | `{ seconds, paperId? }` (`paperId` while reading a paper) | The provider's per-minute limit was reached; the review waits `seconds` and tries the same call again. Any later event means the wait is over |
 | `themes` | `{ themes: [{ key, name, description, paperIds }], labels: { P1: "Kumar et al., 2023", … } }` | After grouping. `labels` lets the client show citations while sections stream |
 | `section_start` | `{ key, title }` | A theme section starts (`key`: `t1`, `t2`, …) |
 | `token` | `{ key, text }` | Section text as it is written (raw `[P#]` markers) |
 | `section_done` | `{ key }` | The section is complete |
-| `error` | `{ code, message }`; codes `REVIEW_NOT_ENOUGH_PAPERS`, `LLM_UNAVAILABLE`, `REVIEW_TIMEOUT`, `REVIEW_FAILED`. Fixed messages; provider text is never sent | The review failed |
+| `error` | `{ code, message }`; codes `REVIEW_NOT_ENOUGH_PAPERS`, `LLM_UNAVAILABLE`, `LLM_QUOTA_EXCEEDED` (with `retryAfterSeconds`, or null), `REVIEW_TIMEOUT`, `REVIEW_FAILED`. Fixed messages; provider text is never sent | The review failed |
 | `done` | `{ reviewId, status: "completed", title, markdown, citationReport: { removed, sectionsWithoutCitations, droppedQuotes }, skippedPapers }` or `{ reviewId, status: "failed" }`; `reviewId` is null if storing failed | Always last while the client is connected |
 
 **Safety.** Paper text, and every model output derived from it (cards, notes, sections), reaches the LLM inside `<paper-<nonce>>` and `<data-<nonce>>` blocks with a random per-review nonce, neutralised like RAG sources (SEC-011); the prompts mark them as untrusted data. The model never writes citations or references directly: it can only cite ids, which the server checks. A client disconnect stops the run (the LLM call is aborted) and nothing is stored (ISS-015 rule). Reviews are stored in `reviewruns` (`ReviewRun`, §6), private to their user; a failed review is stored with its error code and no Markdown.
 
-**Limits** (`environment-variables.md`): `REVIEW_MAX_PAPERS` (8), `REVIEW_PAPER_MAX_CHARS` (150,000), `REVIEW_PART_CHARS` (25,000), `REVIEW_FALLBACK_CHARS` (20,000), `REVIEW_MAX_THEMES` (5), `REVIEW_JSON_MAX_TOKENS` (4,096), `REVIEW_SECTION_MAX_TOKENS` (1,200), `REVIEW_RUN_TIMEOUT_MS` (10 min), `REVIEW_LLM_MAX_RETRIES` (3), `REVIEW_FULL_READ_SHARE` (60 %).
+**Limits** (`environment-variables.md`): `REVIEW_MAX_PAPERS` (8), `REVIEW_PAPER_MAX_CHARS` (150,000), `REVIEW_PART_CHARS` (16,000), `REVIEW_FALLBACK_CHARS` (20,000), `REVIEW_MAX_THEMES` (5), `REVIEW_NOTES_MAX_TOKENS` (2,500), `REVIEW_CARD_MAX_TOKENS` (2,500), `REVIEW_JSON_MAX_TOKENS` (3,000), `REVIEW_SECTION_MAX_TOKENS` (1,200), `REVIEW_RUN_TIMEOUT_MS` (10 min; 30 min recommended on a free tier), `REVIEW_LLM_MAX_RETRIES` (3), `REVIEW_RATE_LIMIT_WAITS` (6), `REVIEW_RATE_LIMIT_MAX_WAIT_MS` (65 s), `REVIEW_FULL_READ_SHARE` (60 %).
 
 ---
 
