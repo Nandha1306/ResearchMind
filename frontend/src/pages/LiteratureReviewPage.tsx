@@ -41,6 +41,8 @@ export const LiteratureReviewPage: React.FC = () => {
 
   const [selected, setSelected] = useState<string[]>([]);
   const [focus, setFocus] = useState("");
+  // "These papers are public": lets the backup AI provider read them if the main one is busy. Off by default.
+  const [allowBackup, setAllowBackup] = useState(false);
   // Papers deleted since they were selected drop out of the selection.
   const liveSelection = useMemo(() => selected.filter((id) => papers.some((doc) => doc._id === id)), [selected, papers]);
   const selectionProblem = reviewSelectionProblem(liveSelection);
@@ -51,7 +53,8 @@ export const LiteratureReviewPage: React.FC = () => {
     if (isRunning || selectionProblem || focusProblem) return;
     void review.run(
       liveSelection.map((id) => ({ documentId: id, name: documentNames[id] ?? "" })),
-      focus
+      focus,
+      allowBackup
     );
   };
 
@@ -127,6 +130,28 @@ export const LiteratureReviewPage: React.FC = () => {
                   {focusProblem ?? `The angle the review should take; it also becomes the title. ${focus.length}/${MAX_REVIEW_FOCUS_LENGTH}`}
                 </p>
               </div>
+
+              {review.backupProvider && (
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-bg-elevated border border-border-subtle">
+                  <input
+                    id="review-allow-backup"
+                    type="checkbox"
+                    checked={allowBackup}
+                    onChange={(e) => setAllowBackup(e.target.checked)}
+                    aria-describedby="review-allow-backup-help"
+                    className="mt-0.5 w-4 h-4 accent-[var(--color-accent-primary)] cursor-pointer shrink-0"
+                  />
+                  <div className="space-y-0.5">
+                    <label htmlFor="review-allow-backup" className="text-[12.5px] font-semibold text-text-primary cursor-pointer">
+                      These papers are public. If the main AI is busy, {review.backupProvider.label} may read them.
+                    </label>
+                    <p id="review-allow-backup-help" className="text-[11px] text-text-muted">
+                      Makes long reviews much faster. {review.backupProvider.label} may use this text to improve its
+                      products: leave it unticked for private or unpublished work.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-border-subtle">
                 <p className="text-[11px] text-text-muted">

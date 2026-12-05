@@ -3,6 +3,7 @@ import { grokClient, XAI_MODEL } from "../config/grok";
 import { timeouts } from "../config/timeouts";
 import { LlmUnavailableError, isLlmUnavailableError, logLlmFailure } from "../errors/llm.error";
 import { reviewLimits } from "./review.config";
+import { backupLlm } from "../config/backup-llm";
 
 /**
  * LLM calls of the literature review (Phase 6).
@@ -22,6 +23,14 @@ import { reviewLimits } from "./review.config";
  *   - anything else (400, 401, a real 413 ...) fails at once.
  * Every wait ends at once when the review is stopped.
  *
+ * Backup provider (config/backup-llm.ts, e.g. Google Gemini): only when the
+ * review's user allowed it (ProviderRoute.backup). Then the primary never
+ * waits on a rate limit: the call goes to the backup at once, and the primary
+ * rests for as long as it asked (60 s after a failure) before it is tried
+ * again. Any primary failure (rate limit, used-up quota, error after its
+ * retries, unusable output) moves the call to the backup, unless a section
+ * already streamed text. The backup's own rate limits are waited on as above.
+ *
  * Failures become LlmUnavailableError (fixed client message), a used-up
  * quota stays ProviderQuotaError; an aborted call (client gone, run timeout)
  * rethrows the abort as ReviewAbortedError.
@@ -31,6 +40,12 @@ import { reviewLimits } from "./review.config";
 export const reviewLlm = {
   complete: (params: any, options: { timeout: number; signal: AbortSignal; maxRetries: number }) =>
     grokClient.chat.completions.create(params, options) as Promise<any>,
+  /** The backup provider (only called when a route has one). */
+  completeBackup: (params: any, options: { timeout: number; signal: AbortSignal; maxRetries: number }) => {
+    const backup = backupLlm();
+    if (!backup) throw new Error("The backup AI provider is not configured");
+    return backup.client.chat.completions.create(params, options) as Promise<any>;
+  },
   /** Wait `ms`, or less when `signal` aborts (replaceable in tests). */
   sleep: (ms: number, signal: AbortSignal): Promise<void> =>
     new Promise((resolve) => {
@@ -65,6 +80,14 @@ export class ProviderQuotaError extends Error {
     super("The AI provider's usage limit has been reached");
     this.name = "ProviderQuotaError";
     this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** The primary is rate limited while a backup is available: the call moves to the backup (no wait). */
+export class ProviderBusyError extends ProviderQuotaError {
+  constructor(retryAfterMs: number | null) {
+    super(retryAfterMs);
+    this.name = "ProviderBusyError";
   }
 }
 
@@ -169,7 +192,18 @@ export type OnRateLimitWait = (seconds: number) => void;
 /** Run one provider request with the review's retry rules (top of this file). */
 export const callWithRetries = async <T>(
   request: () => Promise<T>,
-  { signal, operation, onWait }: { signal: AbortSignal; operation: string; onWait?: OnRateLimitWait }
+  {
+    signal,
+    operation,
+    onWait,
+    switchOnRateLimit = false,
+  }: {
+    signal: AbortSignal;
+    operation: string;
+    onWait?: OnRateLimitWait;
+    /** A backup is available: a rate limit throws ProviderBusyError instead of waiting. */
+    switchOnRateLimit?: boolean;
+  }
 ): Promise<T> => {
   let rateWaits = 0;
   let retries = 0;
@@ -180,6 +214,7 @@ export const callWithRetries = async <T>(
       if (signal.aborted) throw error;
       let waitMs: number;
       const rateLimited = isRateLimited(error);
+      if (rateLimited && switchOnRateLimit) throw new ProviderBusyError(retryAfterMs(error));
       if (rateLimited && exceedsPerMinuteLimit(error)) {
         throw error; // can never fit: fails like any other request error
       }
@@ -207,6 +242,119 @@ export const callWithRetries = async <T>(
   }
 };
 
+export type ProviderId = "primary" | "backup";
+/** Why calls moved: the primary was rate limited ("busy") or failed ("error"); back on the primary ("recovered"). */
+export type SwitchReason = "busy" | "error" | "recovered";
+
+/** Which provider a review's calls go to (one per run; see the top of this file). */
+export interface ProviderRoute {
+  /** The backup the user allowed for this review; null: the primary only. */
+  backup: { model: string; label: string; reasoningEffort: string | null } | null;
+  /** The primary is not tried before this time (ms since epoch). */
+  primaryRestUntil: number;
+  restReason: "busy" | "error";
+  /** Provider of the latest call; a change is announced with onSwitch. */
+  current: ProviderId;
+  /** Calls each provider answered. */
+  answered: Record<ProviderId, number>;
+  /** Model that answered the latest call. */
+  lastModel: string;
+  onSwitch?: (to: ProviderId, reason: SwitchReason) => void;
+}
+
+export const createProviderRoute = ({
+  allowBackup,
+  onSwitch,
+}: {
+  allowBackup: boolean;
+  onSwitch?: (to: ProviderId, reason: SwitchReason) => void;
+}): ProviderRoute => {
+  const config = allowBackup ? backupLlm() : null;
+  return {
+    backup: config ? { model: config.model, label: config.label, reasoningEffort: config.reasoningEffort } : null,
+    primaryRestUntil: 0,
+    restReason: "busy",
+    current: "primary",
+    answered: { primary: 0, backup: 0 },
+    lastModel: XAI_MODEL,
+    onSwitch,
+  };
+};
+
+/** The primary rests this long after a failure (not a rate limit) before it is tried again. */
+const PRIMARY_REST_AFTER_ERROR_MS = 60_000;
+const PRIMARY_REST_MIN_MS = 5_000;
+/** Output budget of a backup JSON call (its per-minute budget is large; room for reasoning). */
+const BACKUP_JSON_MIN_TOKENS = 8_192;
+
+const requestParams = (
+  provider: ProviderId,
+  route: ProviderRoute | undefined,
+  { system, user, maxTokens }: { system: string; user: string; maxTokens: number },
+  kind: "json" | "stream"
+): Record<string, unknown> => {
+  const messages = [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ];
+  if (provider === "primary" || !route?.backup) {
+    return { model: XAI_MODEL, messages, temperature: 0.2, max_tokens: maxTokens, ...providerExtras(XAI_MODEL) };
+  }
+  const backup = route.backup;
+  return {
+    model: backup.model,
+    messages,
+    temperature: 0.2,
+    max_tokens: kind === "json" ? Math.max(maxTokens, BACKUP_JSON_MIN_TOKENS) : maxTokens,
+    ...(backup.reasoningEffort ? { reasoning_effort: backup.reasoningEffort } : {}),
+  };
+};
+
+const completeOn = (provider: ProviderId) => (provider === "backup" ? reviewLlm.completeBackup : reviewLlm.complete);
+
+/**
+ * Run one call on the route's providers (top of this file). `canSwitch`
+ * says whether a failed primary call may still be repeated on the backup.
+ */
+const onProviders = async <T>(
+  route: ProviderRoute | undefined,
+  signal: AbortSignal,
+  operation: string,
+  attempt: (provider: ProviderId, switchOnRateLimit: boolean) => Promise<T>,
+  canSwitch: () => boolean
+): Promise<T> => {
+  const run = async (provider: ProviderId, reason: SwitchReason): Promise<T> => {
+    if (route && route.current !== provider) {
+      route.current = provider;
+      route.onSwitch?.(provider, reason);
+    }
+    const result = await attempt(provider, provider === "primary" && Boolean(route?.backup));
+    if (route) {
+      route.answered[provider]++;
+      route.lastModel = provider === "backup" && route.backup ? route.backup.model : XAI_MODEL;
+    }
+    return result;
+  };
+  if (!route?.backup) return run("primary", "recovered");
+  if (Date.now() < route.primaryRestUntil) return run("backup", route.restReason);
+  try {
+    return await run("primary", "recovered");
+  } catch (error) {
+    if (signal.aborted || error instanceof ReviewAbortedError) throw error;
+    const busy = error instanceof ProviderQuotaError;
+    if (!(busy || isLlmUnavailableError(error)) || !canSwitch()) throw error;
+    const restMs = busy
+      ? Math.max((error as ProviderQuotaError).retryAfterMs ?? PRIMARY_REST_AFTER_ERROR_MS, PRIMARY_REST_MIN_MS)
+      : PRIMARY_REST_AFTER_ERROR_MS;
+    route.primaryRestUntil = Date.now() + restMs;
+    route.restReason = busy ? "busy" : "error";
+    console.warn(
+      `[ai-service] ${operation}: main AI provider ${busy ? "rate limited" : "failed"}; using ${route.backup.label} (main provider rests ${Math.ceil(restMs / 1000)} s)`
+    );
+    return run("backup", route.restReason);
+  }
+};
+
 /** Remove accidental Markdown fences around JSON. Pure; exported for tests. */
 export const stripJsonFences = (content: string) =>
   content
@@ -222,29 +370,56 @@ export const stripJsonFences = (content: string) =>
  * JSON or a schema mismatch is a failure ("malformed_content"), never a
  * half-accepted result.
  */
-export const completeJson = async <S extends z.ZodTypeAny>(
+type CallInput = {
+  system: string;
+  user: string;
+  maxTokens: number;
+  signal: AbortSignal;
+  operation: string;
+  onWait?: OnRateLimitWait;
+  /** The review's providers; without it, the primary only. */
+  route?: ProviderRoute;
+};
+
+/**
+ * A reply that was cut off, empty, not JSON or not the asked-for shape is
+ * asked for once more on the same provider before the call counts as failed:
+ * models slip now and then, and one slip would otherwise send a whole paper
+ * to the fallback read.
+ */
+export const UNUSABLE_REPLY_RETRIES = 1;
+
+const isUnusableReply = (error: unknown) =>
+  isLlmUnavailableError(error) && (error.reason === "malformed_content" || error.reason === "empty_content");
+
+export const completeJson = async <S extends z.ZodTypeAny>(schema: S, input: CallInput): Promise<z.infer<S>> =>
+  onProviders(
+    input.route,
+    input.signal,
+    input.operation,
+    async (provider, switchOnRateLimit) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await completeJsonOn(provider, switchOnRateLimit, schema, input);
+        } catch (error) {
+          if (attempt >= UNUSABLE_REPLY_RETRIES || !isUnusableReply(error) || input.signal.aborted) throw error;
+          console.warn(`[ai-service] ${input.operation}${provider === "backup" ? " (backup)" : ""}: unusable reply; asking once more`);
+        }
+      }
+    },
+    () => true
+  );
+
+const completeJsonOn = async <S extends z.ZodTypeAny>(
+  provider: ProviderId,
+  switchOnRateLimit: boolean,
   schema: S,
-  {
-    system,
-    user,
-    maxTokens,
-    signal,
-    operation,
-    onWait,
-  }: { system: string; user: string; maxTokens: number; signal: AbortSignal; operation: string; onWait?: OnRateLimitWait }
+  { system, user, maxTokens, signal, operation: baseOperation, onWait, route }: CallInput
 ): Promise<z.infer<S>> => {
-  const params = {
-    model: XAI_MODEL,
-    messages: [
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ],
-    temperature: 0.2,
-    max_tokens: maxTokens,
-    ...providerExtras(XAI_MODEL),
-  };
+  const operation = provider === "backup" ? `${baseOperation} (backup)` : baseOperation;
+  const params = requestParams(provider, route, { system, user, maxTokens }, "json");
   const send = (body: Record<string, unknown>) =>
-    callWithRetries(() => reviewLlm.complete(body, requestOptions(signal)), { signal, operation, onWait });
+    callWithRetries(() => completeOn(provider)(body, requestOptions(signal)), { signal, operation, onWait, switchOnRateLimit });
 
   let response: any;
   try {
@@ -301,23 +476,28 @@ export const completeJson = async <S extends z.ZodTypeAny>(
  * An idle watchdog (LLM_STREAM_IDLE_TIMEOUT_MS) aborts a stream that stalls.
  * Returns the whole text; empty text is a failure.
  */
-export const streamMarkdown = async ({
-  system,
-  user,
-  maxTokens,
-  signal,
-  operation,
-  onToken,
-  onWait,
-}: {
-  system: string;
-  user: string;
-  maxTokens: number;
-  signal: AbortSignal;
-  operation: string;
-  onToken: (text: string) => void;
-  onWait?: OnRateLimitWait;
-}): Promise<string> => {
+export const streamMarkdown = async (input: CallInput & { onToken: (text: string) => void }): Promise<string> => {
+  let streamed = false;
+  const onToken = (text: string) => {
+    streamed = true;
+    input.onToken(text);
+  };
+  return onProviders(
+    input.route,
+    input.signal,
+    input.operation,
+    (provider, switchOnRateLimit) => streamMarkdownOn(provider, switchOnRateLimit, { ...input, onToken }),
+    // Text the client already has cannot be taken back: only a section that streamed nothing moves.
+    () => !streamed
+  );
+};
+
+const streamMarkdownOn = async (
+  provider: ProviderId,
+  switchOnRateLimit: boolean,
+  { system, user, maxTokens, signal, operation: baseOperation, onToken, onWait, route }: CallInput & { onToken: (text: string) => void }
+): Promise<string> => {
+  const operation = provider === "backup" ? `${baseOperation} (backup)` : baseOperation;
   const idle = new AbortController();
   let idleTimer: NodeJS.Timeout | undefined;
   const armIdle = () => {
@@ -331,21 +511,11 @@ export const streamMarkdown = async ({
     // Starting the stream may wait on the rate limit; the idle watchdog starts after it.
     const stream = await callWithRetries(
       () =>
-        reviewLlm.complete(
-          {
-            model: XAI_MODEL,
-            messages: [
-              { role: "system", content: system },
-              { role: "user", content: user },
-            ],
-            temperature: 0.2,
-            max_tokens: maxTokens,
-            stream: true,
-            ...providerExtras(XAI_MODEL),
-          },
+        completeOn(provider)(
+          { ...requestParams(provider, route, { system, user, maxTokens }, "stream"), stream: true },
           requestOptions(combined)
         ),
-      { signal, operation, onWait }
+      { signal, operation, onWait, switchOnRateLimit }
     );
     armIdle();
     for await (const chunk of stream) {

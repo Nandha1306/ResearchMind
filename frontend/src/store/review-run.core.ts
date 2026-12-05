@@ -36,8 +36,11 @@ export interface ReviewRunState {
   unseenResult: boolean;
   /** The Literature Review page is open. */
   pageOpen: boolean;
-  /** Start a review (ignored while one runs: one review at a time). */
-  start: (workspaceId: string | undefined, selection: ReviewSelection[], focus: string) => Promise<void>;
+  /**
+   * Start a review (ignored while one runs: one review at a time).
+   * `allowBackupProvider`: the user ticked "these papers are public".
+   */
+  start: (workspaceId: string | undefined, selection: ReviewSelection[], focus: string, allowBackupProvider?: boolean) => Promise<void>;
   /** Stop the running review; the server stores nothing. */
   stop: () => void;
   /** Show a stored review (ignored while one runs). */
@@ -51,7 +54,7 @@ export interface ReviewRunState {
 
 export interface ReviewRunDeps {
   streamReview: (
-    request: { workspaceId: string; documentIds: string[]; focus?: string },
+    request: { workspaceId: string; documentIds: string[]; focus?: string; allowBackupProvider?: boolean },
     signal: AbortSignal
   ) => Promise<ReadableStreamDefaultReader<Uint8Array>>;
   /** The server finished the review (stored or failed): refresh the history list. */
@@ -89,7 +92,7 @@ export const createReviewRunStore = (deps: ReviewRunDeps) => {
       unseenResult: false,
       pageOpen: false,
 
-      start: async (workspaceId, selection, focus) => {
+      start: async (workspaceId, selection, focus, allowBackupProvider = false) => {
         if (get().isRunning) return;
         const documentIds = selection.map((paper) => paper.documentId);
         const invalid = reviewSelectionProblem(documentIds) ?? reviewFocusProblem(focus);
@@ -120,7 +123,12 @@ export const createReviewRunStore = (deps: ReviewRunDeps) => {
         let reachedServerEnd = false;
         try {
           const reader = await deps.streamReview(
-            { workspaceId, documentIds, ...(trimmedFocus ? { focus: trimmedFocus } : {}) },
+            {
+              workspaceId,
+              documentIds,
+              ...(trimmedFocus ? { focus: trimmedFocus } : {}),
+              ...(allowBackupProvider ? { allowBackupProvider: true } : {}),
+            },
             mine.signal
           );
           const outcome = await readReviewStream(reader, (event) => update((view) => applyReviewEvent(view, event)), isCurrent);

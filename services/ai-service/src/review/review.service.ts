@@ -4,10 +4,11 @@ import { LLM_UNAVAILABLE_MESSAGE, isLlmUnavailableError } from "../errors/llm.er
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
 import type { ICitationReport, IReviewPaper, IReviewTheme, ISkippedPaper } from "../models/ReviewRun";
 import { BRIEF_CARDS_CHARS, FRAME_SECTIONS_CHARS, SECTION_CARDS_CHARS, reviewLimits } from "./review.config";
-import { completeJson, streamMarkdown, ReviewAbortedError, ProviderQuotaError } from "./review.llm";
+import { completeJson, createProviderRoute, streamMarkdown, ReviewAbortedError, ProviderQuotaError } from "./review.llm";
+import { backupLlm } from "../config/backup-llm";
 import { frameSchema, themesSchema, type PaperCard } from "./review.schemas";
 import { buildFramePrompt, buildSectionPrompt, buildThemesPrompt, cardsForPrompt, dataBlock, sectionExcerpts } from "./review.prompts";
-import { buildPaperCard } from "./paper-card.service";
+import { buildPaperCard, type ReadBy } from "./paper-card.service";
 import { PaperSkippedError } from "./paper-reader";
 import {
   applyCitations,
@@ -50,6 +51,7 @@ export type ReviewEventType =
   | "token"
   | "section_done"
   | "rate_limited"
+  | "provider_switch"
   | "error"
   | "done";
 
@@ -75,6 +77,8 @@ export interface ReviewInput {
   userId: string;
   documentIds: string[];
   focus: string | null;
+  /** The user allows the backup AI provider for this review (its papers' text may go there). */
+  allowBackupProvider?: boolean;
   emit: (event: ReviewEventType, data: unknown) => void;
   /** Aborted when the client disconnects. */
   signal: AbortSignal;
@@ -91,6 +95,13 @@ export interface ReviewResult {
   citationReport: ICitationReport;
   llmCalls: number;
   aiModel: string;
+  /** The user allowed the backup provider for this review. */
+  allowBackupProvider: boolean;
+  /** The backup's model and name when it read or wrote any part of the review; else null. */
+  backupModel: string | null;
+  backupLabel: string | null;
+  /** Calls the backup answered. */
+  backupCalls: number;
 }
 
 export const OTHER_THEME_NAME = "Other related work";
@@ -141,6 +152,19 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
 
   const read: ReviewPaper[] = [];
   const cached = new Set<string>();
+  const readBy = new Map<string, ReadBy>();
+  // The backup provider only when the user allowed it for this review.
+  let currentPaperId: string | null = null;
+  const route = createProviderRoute({
+    allowBackup: input.allowBackupProvider === true,
+    onSwitch: (to, reason) =>
+      input.emit("provider_switch", {
+        provider: to,
+        label: to === "backup" ? (route.backup?.label ?? null) : null,
+        reason,
+        ...(currentPaperId ? { paperId: currentPaperId } : {}),
+      }),
+  });
   const skippedPapers: ISkippedPaper[] = [];
   let themes: IReviewTheme[] = [];
   let llmCalls = 0;
@@ -157,6 +181,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
       label: paper.label,
       coverage: paper.coverage,
       cached: cached.has(paper.paperId),
+      readBy: readBy.get(paper.paperId) ?? "primary",
       card: paper.card as unknown as Record<string, unknown>,
     })),
     skippedPapers,
@@ -165,7 +190,19 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
     citationReport: report ?? { removed: [], sectionsWithoutCitations: [], droppedQuotes },
     llmCalls,
     aiModel: XAI_MODEL,
+    allowBackupProvider: input.allowBackupProvider === true,
+    ...backupUse(),
   });
+  // A stored card made by the backup counts too (it was read by the backup earlier).
+  const backupUse = () => {
+    const used = route.answered.backup > 0 || read.some((paper) => (readBy.get(paper.paperId) ?? "primary") !== "primary");
+    const config = route.backup ?? backupLlm();
+    return {
+      backupModel: used ? (config?.model ?? null) : null,
+      backupLabel: used ? (config?.label ?? null) : null,
+      backupCalls: route.answered.backup,
+    };
+  };
   const fail = (code: ReviewErrorCode, extra: Record<string, unknown> = {}): ReviewResult => {
     if (input.signal.aborted) return result("aborted", null);
     input.emit("error", { code, message: REVIEW_ERROR_MESSAGES[code], ...extra });
@@ -179,6 +216,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
     // 1. Paper cards.
     for (const { paperId, documentId } of entries) {
       if (signal.aborted) throw new ReviewAbortedError();
+      currentPaperId = paperId;
       input.emit("paper_start", { paperId });
       try {
         const card = await buildPaperCard({
@@ -191,7 +229,9 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
           onPart: (part, parts) => input.emit("paper_progress", { paperId, part, parts, fallback: false }),
           onFallback: () => input.emit("paper_progress", { paperId, part: 1, parts: 1, fallback: true }),
           onWait: (seconds) => input.emit("rate_limited", { seconds, paperId }),
+          route,
         });
+        readBy.set(paperId, card.readBy);
         llmCalls += card.llmCalls;
         droppedQuotes += card.droppedQuotes;
         if (card.cached) cached.add(paperId);
@@ -204,6 +244,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
           year: yearOf(card.card),
           coverage: card.coverage,
           cached: card.cached,
+          readBy: card.readBy,
         });
       } catch (error) {
         if (!(error instanceof PaperSkippedError) || signal.aborted) throw error;
@@ -211,6 +252,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
         input.emit("paper_done", { paperId, ok: false, reason: error.reason, message: error.message });
       }
     }
+    currentPaperId = null;
     if (read.length < 2) return fail("REVIEW_NOT_ENOUGH_PAPERS");
 
     const labels = assignLabels(read);
@@ -233,6 +275,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
       signal,
       operation: "review themes",
       onWait,
+      route,
     });
     themes = normaliseThemes(proposed.themes, read.map((paper) => paper.paperId), reviewLimits.maxThemes());
     input.emit("themes", {
@@ -258,6 +301,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
         operation: "review section",
         onToken: (text) => input.emit("token", { key, text }),
         onWait,
+        route,
       });
       sections.push({ key, title: theme.name, body, paperIds: theme.paperIds });
       input.emit("section_done", { key });
@@ -277,6 +321,7 @@ export const runReview = async (input: ReviewInput): Promise<ReviewResult> => {
       signal,
       operation: "review frame",
       onWait,
+      route,
     });
 
     // 5. Server side: citations, table, references, Markdown.

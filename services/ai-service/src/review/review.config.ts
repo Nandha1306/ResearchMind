@@ -50,8 +50,11 @@ export const reviewLimits = {
 /**
  * Bump when a card prompt or the card schema changes: stored paper cards made
  * by an older version are then no longer reused (papercards cache key).
+ *   2: numbers keep their model/dataset/metric labels (unclear table numbers
+ *      are left out), training and evaluation data are kept apart, and the
+ *      year is not taken from an arXiv stamp (completeCard does that).
  */
-export const PAPER_CARD_PROMPT_VERSION = 1;
+export const PAPER_CARD_PROMPT_VERSION = 2;
 
 /** Page size used to read a paper from document-service (its maximum). */
 export const DOCUMENT_TEXT_PAGE_CHARS = 50_000;

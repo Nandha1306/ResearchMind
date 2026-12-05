@@ -5,9 +5,9 @@ import { useWorkspaceStore } from "../../store/workspace.store";
 import { CreateWorkspaceModal } from "../workspace/CreateWorkspaceModal";
 import { JoinWorkspaceModal } from "../workspace/JoinWorkspaceModal";
 import { useReviewRunStore } from "../../store/review-run.store";
+import { BrandLogo } from "../brand/BrandLogo";
 import {
   Bot,
-  Brain,
   LayoutDashboard,
   CheckSquare,
   FileText,
@@ -87,9 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
         {/* ResearchMind Logo Header */}
         <div className={`h-14 flex items-center border-b border-border-subtle ${isCollapsed ? "justify-center" : "px-4 justify-between"}`}>
           <Link to="/dashboard" className="flex items-center gap-2 select-none">
-            <div className="w-8 h-8 rounded-lg bg-accent-primary flex items-center justify-center text-white">
-              <Brain className="w-5 h-5" />
-            </div>
+            <BrandLogo size={32} alt={isCollapsed ? "ResearchMind" : ""} />
             {!isCollapsed && (
               <span className="font-extrabold text-[15px] tracking-wider text-text-primary uppercase">
                 ResearchMind
