@@ -258,6 +258,29 @@ describe("review stream: the view", () => {
     assert.strictEqual(unknown.error?.message, "Limit.");
   });
 
+  test("a move to the backup provider is shown in the status line and on each paper it read", () => {
+    const events = parse([
+      HAPPY[0],
+      HAPPY[1],
+      sse("provider_switch", { provider: "backup", label: "Google Gemini", reason: "busy", paperId: "P1" }),
+      sse("paper_done", { paperId: "P1", ok: true, title: "T", authors: [], year: "2023", coverage: "full", cached: false, readBy: "backup" }),
+      sse("paper_start", { paperId: "P2" }),
+      sse("paper_done", { paperId: "P2", ok: true, title: "U", authors: [], year: "2021", coverage: "full", cached: false, readBy: "both" }),
+      sse("paper_start", { paperId: "P3" }),
+    ]);
+    assert.deepStrictEqual(events[2], { type: "provider_switch", provider: "backup", label: "Google Gemini", reason: "busy", paperId: "P1" });
+    const view = fold(events);
+    assert.strictEqual(describeStage(view), "Reading paper P3 (3 of 3) · using Google Gemini");
+    assert.strictEqual(describePaper(view.papers[0], view.backupLabel), "Read in full · read by Google Gemini");
+    assert.strictEqual(describePaper(view.papers[1], view.backupLabel), "Read in full · partly read by Google Gemini");
+    const back = fold([...events, ...parse([sse("provider_switch", { provider: "primary", label: null, reason: "recovered" })])]);
+    assert.strictEqual(describeStage(back), "Reading paper P3 (3 of 3)");
+    assert.strictEqual(back.backupLabel, "Google Gemini", "the name stays for the papers it read");
+    assert.deepStrictEqual(parse([sse("provider_switch", { provider: "somewhere" })]), []);
+    const [plain] = parse([sse("paper_done", { paperId: "P1", ok: true, title: "T", authors: [], coverage: "full" })]);
+    assert.strictEqual((plain as any).readBy, "primary", "older servers: the main provider");
+  });
+
   test("the fallback read is shown as such", () => {
     const view = fold(parse([HAPPY[0], HAPPY[1], sse("paper_progress", { paperId: "P1", part: 1, parts: 1, fallback: true })]));
     assert.strictEqual(describePaper(view.papers[0]), "Reading the beginning (fallback)");
@@ -320,6 +343,13 @@ describe("review stream: stored reviews", () => {
     durationMs: 1000,
     createdAt: "2026-12-04T10:00:00.000Z",
     ...over,
+  });
+
+  test("a stored review shows which papers the backup read", () => {
+    const papers = record().papers.map((p, i) => ({ ...p, readBy: i === 0 ? ("backup" as const) : undefined }));
+    const view = viewFromReviewRecord(record({ papers, backupLabel: "Google Gemini", backupModel: "gemini-x" }));
+    assert.deepStrictEqual(view.papers.filter((p) => p.status === "done").map((p) => p.readBy), ["backup", "primary"]);
+    assert.strictEqual(describePaper(view.papers[0], view.backupLabel), "Read in full · read by Google Gemini");
   });
 
   test("papers keep the selection order; skipped papers are named from the workspace's documents", () => {

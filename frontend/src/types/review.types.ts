@@ -9,6 +9,9 @@ export type ReviewCoverage = "full" | "capped" | "partial";
 
 export type ReviewStatus = "completed" | "failed";
 
+/** Which AI provider read a paper: the main one, the backup (e.g. Google Gemini) or both. */
+export type ReviewReadBy = "primary" | "backup" | "both";
+
 export type PaperSkipReason =
   | "not_found"
   | "deleted"
@@ -63,6 +66,8 @@ export interface ReviewRecordPaper {
   label: string;
   coverage: ReviewCoverage;
   cached: boolean;
+  /** Missing on reviews stored before the backup provider existed: "primary". */
+  readBy?: ReviewReadBy;
   /** Only in GET /api/ai/reviews/:reviewId. */
   card?: ReviewPaperCard;
 }
@@ -83,6 +88,10 @@ export interface ReviewRecord {
   citationReport: CitationReport | null;
   llmCalls: number;
   aiModel: string;
+  allowBackupProvider?: boolean;
+  /** The backup's model and name when it read or wrote part of the review. */
+  backupModel?: string | null;
+  backupLabel?: string | null;
   durationMs: number;
   createdAt: string;
 }
@@ -106,11 +115,14 @@ export type ReviewStreamEvent =
       year: string | null;
       coverage: ReviewCoverage;
       cached: boolean;
+      readBy: ReviewReadBy;
     }
   | { type: "paper_done"; paperId: string; ok: false; reason: string; message: string }
   | { type: "stage"; stage: "themes" | "frame" }
   /** The AI provider's per-minute limit was reached; the review waits `seconds` and tries again. */
   | { type: "rate_limited"; seconds: number; paperId: string | null }
+  /** Calls moved to the backup provider (the main one is busy or failed), or back ("recovered"). */
+  | { type: "provider_switch"; provider: "primary" | "backup"; label: string | null; reason: "busy" | "error" | "recovered"; paperId: string | null }
   | { type: "themes"; themes: ReviewTheme[]; labels: Record<string, string> }
   | { type: "section_start"; key: string; title: string }
   | { type: "token"; key: string; text: string }

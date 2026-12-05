@@ -21,7 +21,7 @@ import {
 } from "../controllers/agent.controller";
 import { requireWorkspaceMembership } from "../middlewares/workspace.middleware";
 import { generateReviewSchema } from "../../../../packages/validation/schemas/ai.schema";
-import { generateReviewHandler, getReviewHandler, getReviewsHandler } from "../controllers/review.controller";
+import { generateReviewHandler, getReviewHandler, getReviewOptionsHandler, getReviewsHandler } from "../controllers/review.controller";
 
 const router = Router();
 
@@ -92,6 +92,13 @@ router.post(
   authenticate,
   validate(generateReviewSchema),
   generateReviewHandler
+);
+
+/** GET /api/ai/review-options - whether a backup AI provider can be offered on the review form (its name only). */
+router.get(
+  "/review-options",
+  authenticate,
+  getReviewOptionsHandler
 );
 
 /** GET /api/ai/reviews/workspace/:workspaceId - the caller's own reviews (paged, no review text). */

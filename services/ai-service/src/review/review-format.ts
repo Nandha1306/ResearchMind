@@ -34,6 +34,68 @@ export const surname = (name: string): string => {
 /** A four-digit year found in the card's year text, or null. */
 export const yearOf = (card: PaperCard): string | null => card.year.match(/\b(1[89]\d{2}|20\d{2})\b/)?.[1] ?? null;
 
+/**
+ * PDF text often has an accent as a separate spacing character BEFORE its
+ * letter ("O˘guz" for "Oğuz", "M¨uller" for "Müller"), as LaTeX typesets it.
+ * Each such pair is turned back into one accented letter.
+ */
+const SPACING_ACCENTS: Record<string, string> = {
+  "´": "́", // ´ acute
+  "˝": "̋", // ˝ double acute
+  "ˆ": "̂", // ˆ circumflex
+  "˜": "̃", // ˜ tilde
+  "¨": "̈", // ¨ diaeresis
+  "˘": "̆", // ˘ breve
+  "ˇ": "̌", // ˇ caron
+  "˚": "̊", // ˚ ring
+  "˙": "̇", // ˙ dot above
+  "¸": "̧", // ¸ cedilla
+};
+const SPACING_ACCENT_BEFORE_LETTER = /([´˝ˆ˜¨˘ˇ˚˙¸])\s?(\p{L})/gu;
+
+export const fixSpacingAccents = (text: string): string =>
+  text.replace(SPACING_ACCENT_BEFORE_LETTER, (_, accent: string, letter: string) => `${letter}${SPACING_ACCENTS[accent]}`).normalize("NFC");
+
+/**
+ * The paper's own arXiv identifier, from the stamp arXiv prints on the first
+ * page ("arXiv:2005.11401v4 [cs.CL] 12 Apr 2021"). References to other papers
+ * ("arXiv preprint arXiv:2005.14165") have no version and subject class, so
+ * they do not match. New-style identifiers only (2007 onwards).
+ */
+export const arxivIdOf = (text: string): { id: string; year: string } | null => {
+  const match = /\barXiv:((\d{2})(\d{2})\.\d{4,5})v\d+\s*\[[a-z-]+(?:\.[A-Za-z-]+)?\]/.exec(text);
+  if (!match) return null;
+  const [, id, yy, mm] = match;
+  const month = Number(mm);
+  if (Number(yy) < 7 || month < 1 || month > 12) return null;
+  return { id, year: `20${yy}` };
+};
+
+/** A venue that names no real venue: empty, or only "arXiv" / "preprint" words. */
+const NO_REAL_VENUE = /^[\s./,;:()-]*((arxiv|preprint)[\s./,;:()-]*)*$/i;
+
+/**
+ * Deterministic touches to a card the model wrote, using the paper's text:
+ *   - a paper with an arXiv stamp and no real venue (none, or just "arXiv" /
+ *     "preprint"): the year it first appeared on arXiv, from its identifier.
+ *     Models tend to copy the stamp's date instead, which is the date of the
+ *     version read (RAG's v4 is dated 2021; the paper is from 2020). A year
+ *     from a printed venue ("NeurIPS 2020") is kept;
+ *   - such a venue becomes "arXiv:<id>";
+ *   - accents of the title and author names put back on their letters.
+ */
+export const completeCard = (card: PaperCard, paperText: string): PaperCard => {
+  const arxiv = arxivIdOf(paperText);
+  const realVenue = !NO_REAL_VENUE.test(card.venue);
+  return {
+    ...card,
+    title: fixSpacingAccents(card.title),
+    authors: card.authors.map(fixSpacingAccents),
+    year: arxiv && (!realVenue || yearOf(card) === null) ? arxiv.year : card.year,
+    venue: arxiv && !realVenue ? `arXiv:${arxiv.id}` : card.venue,
+  };
+};
+
 /** The citation label of one paper, before duplicate labels are told apart. */
 export const baseLabel = (card: PaperCard, fileTitle: string): string => {
   const year = yearOf(card) ?? "n.d.";

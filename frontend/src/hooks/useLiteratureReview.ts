@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchReview, fetchReviews } from "../api/review.api";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { fetchReview, fetchReviewOptions, fetchReviews } from "../api/review.api";
 import { documentApi } from "../api/document.api";
 import type { ReviewPage, ReviewRecord } from "../types/review.types";
 import { reviewNoteProblem, reviewNoteTitle, viewFromReviewRecord } from "../utils/review-stream";
@@ -56,6 +56,10 @@ export const useLiteratureReview = ({
   });
   const reviews: ReviewRecord[] = history.data?.pages.flatMap((page) => page.data) ?? [];
 
+  // Whether a backup AI provider can be offered (server configuration; rarely changes).
+  const options = useQuery({ queryKey: ["review-options"], queryFn: fetchReviewOptions, staleTime: 1000 * 60 * 10 });
+  const backupProvider = options.data?.backupProvider ?? null;
+
   const cancelOpening = useCallback(() => {
     openRequestRef.current++;
     setOpeningId(null);
@@ -63,11 +67,11 @@ export const useLiteratureReview = ({
   }, []);
 
   const start = useCallback(
-    (selection: ReviewSelection[], focus: string) => {
+    (selection: ReviewSelection[], focus: string, allowBackupProvider = false) => {
       cancelOpening();
-      void reviewRunStore.getState().start(workspaceId, selection, focus);
+      void reviewRunStore.getState().start(workspaceId, selection, focus, allowBackupProvider && backupProvider !== null);
     },
-    [workspaceId, cancelOpening]
+    [workspaceId, cancelOpening, backupProvider]
   );
 
   const stop = useCallback(() => reviewRunStore.getState().stop(), []);
@@ -124,6 +128,7 @@ export const useLiteratureReview = ({
   return {
     view,
     isRunning,
+    backupProvider,
     run: start,
     stop,
     openReview,

@@ -11,6 +11,8 @@ export interface IReviewPaper {
   coverage: "full" | "capped" | "partial";
   /** The card came from the papercards store (no LLM call). */
   cached: boolean;
+  /** Which AI provider read the paper: the main one, the backup (e.g. Google Gemini) or both. */
+  readBy: "primary" | "backup" | "both";
   card: Record<string, unknown>;
 }
 
@@ -57,6 +59,12 @@ export interface IReviewRun extends Document {
   citationReport: ICitationReport;
   llmCalls: number;
   aiModel: string;
+  /** The user allowed the backup AI provider for this review (the papers' text may go there). */
+  allowBackupProvider: boolean;
+  /** The backup's model and name when it read or wrote any part of the review; else null. */
+  backupModel: string | null;
+  backupLabel: string | null;
+  backupCalls: number;
   durationMs: number;
   createdAt: Date;
   updatedAt: Date;
@@ -81,6 +89,7 @@ const reviewRunSchema = new Schema<IReviewRun>(
             label: { type: String, default: "" },
             coverage: { type: String, enum: ["full", "capped", "partial"], required: true },
             cached: { type: Boolean, default: false },
+            readBy: { type: String, enum: ["primary", "backup", "both"], default: "primary" },
             card: { type: Schema.Types.Mixed, default: {} },
           },
           { _id: false }
@@ -123,6 +132,10 @@ const reviewRunSchema = new Schema<IReviewRun>(
     },
     llmCalls: { type: Number, default: 0 },
     aiModel: { type: String, required: true },
+    allowBackupProvider: { type: Boolean, default: false },
+    backupModel: { type: String, default: null },
+    backupLabel: { type: String, default: null, maxlength: 60 },
+    backupCalls: { type: Number, default: 0 },
     durationMs: { type: Number, default: 0 },
   },
   { timestamps: true }

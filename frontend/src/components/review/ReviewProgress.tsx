@@ -65,7 +65,7 @@ export const ReviewProgress: React.FC<ReviewProgressProps> = ({ view, running })
               </div>
               {byline && <p className="text-[11px] text-text-secondary truncate">{byline}</p>}
               <p className={`text-[11px] ${paper.status === "skipped" ? "text-error" : "text-text-muted"}`}>
-                {describePaper(paper)}
+                {describePaper(paper, view.backupLabel)}
                 {paper.label && paper.status === "done" && <span> · cited as [{paper.label}]</span>}
               </p>
             </div>

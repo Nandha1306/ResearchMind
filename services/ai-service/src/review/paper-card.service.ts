@@ -4,11 +4,12 @@ import { isLlmUnavailableError } from "../errors/llm.error";
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
 import { PaperCard as PaperCardModel } from "../models/PaperCard";
 import { MERGE_NOTES_CHARS, PAPER_CARD_PROMPT_VERSION, reviewLimits } from "./review.config";
-import { completeJson, type OnRateLimitWait } from "./review.llm";
+import { backupLlm } from "../config/backup-llm";
+import { completeJson, type OnRateLimitWait, type ProviderRoute } from "./review.llm";
 import { paperCardSchema, type PaperCard } from "./review.schemas";
 import { buildCardPrompt, buildMergePrompt, buildPartNotesPrompt, dataBlock, notesForPrompt, paperBlock } from "./review.prompts";
 import { PaperSkippedError, readPaperText, splitIntoParts } from "./paper-reader";
-import { verifyQuotes, type Coverage } from "./review-format";
+import { completeCard, verifyQuotes, type Coverage } from "./review-format";
 
 /**
  * One paper card for the literature review (Phase 6).
@@ -26,9 +27,15 @@ import { verifyQuotes, type Coverage } from "./review-format";
  *   5. If the fallback fails too, the paper is skipped (PaperSkippedError).
  *
  * Quotes are kept only if they really appear in the text that was read.
+ * A missing year or venue is filled in from the paper's arXiv identifier, and
+ * accents split off their letters by the PDF text are put back (completeCard).
  */
 
+/** Which AI provider read a paper: the main one, the backup, or both (some calls each). */
+export type ReadBy = "primary" | "backup" | "both";
+
 export interface PaperCardResult {
+  readBy: ReadBy;
   documentId: string;
   fileTitle: string;
   card: PaperCard;
@@ -52,6 +59,8 @@ export interface BuildPaperCardInput {
   onFallback?: () => void;
   /** A call waits on the provider's rate limit for `seconds`. */
   onWait?: OnRateLimitWait;
+  /** The review's providers (the backup only when its user allowed it). */
+  route?: ProviderRoute;
 }
 
 /** The papercards store (a property so tests can replace it). */
@@ -69,7 +78,7 @@ const sha256 = (text: string) => crypto.createHash("sha256").update(text, "utf8"
 
 const withVerifiedQuotes = (card: PaperCard, text: string) => {
   const { kept, dropped } = verifyQuotes(card.quotes, text);
-  return { card: { ...card, quotes: kept }, dropped };
+  return { card: completeCard({ ...card, quotes: kept }, text), dropped };
 };
 
 /** Read the text in parts and merge the notes into one card. */
@@ -87,6 +96,7 @@ const fullRead = async (text: string, input: BuildPaperCardInput, counter: { cal
       signal: input.signal,
       operation: "review paper card",
       onWait,
+      route: input.route,
     });
     return card;
   }
@@ -103,6 +113,7 @@ const fullRead = async (text: string, input: BuildPaperCardInput, counter: { cal
         signal: input.signal,
         operation: "review part notes",
         onWait,
+        route: input.route,
       })
     );
   }
@@ -114,6 +125,7 @@ const fullRead = async (text: string, input: BuildPaperCardInput, counter: { cal
     signal: input.signal,
     operation: "review merge notes",
     onWait,
+    route: input.route,
   });
 };
 
@@ -127,6 +139,13 @@ export const buildPaperCard = async (input: BuildPaperCardInput): Promise<PaperC
   );
   const base = { documentId: paper.documentId, fileTitle: paper.title };
   const counter = { calls: 0 };
+  // Who answered this paper's calls (from the route's counters).
+  const answeredBefore = { ...(input.route?.answered ?? { primary: 0, backup: 0 }) };
+  const readBy = (): ReadBy => {
+    const now = input.route?.answered ?? answeredBefore;
+    const backup = now.backup > answeredBefore.backup;
+    return backup ? (now.primary > answeredBefore.primary ? "both" : "backup") : "primary";
+  };
 
   if (input.allowFullRead) {
     const key = {
@@ -135,28 +154,44 @@ export const buildPaperCard = async (input: BuildPaperCardInput): Promise<PaperC
       textHash: sha256(paper.text),
       readChars: paper.text.length,
       promptVersion: PAPER_CARD_PROMPT_VERSION,
-      aiModel: XAI_MODEL,
     };
     const coverage: Coverage = paper.totalChars > paper.text.length ? "capped" : "full";
 
-    const stored = await paperCardStore.find(key).catch((error) => {
-      console.warn("[ai-service] Paper card lookup failed; reading the paper:", describeErrorForLog(error));
-      return null;
-    });
-    if (stored) return { ...base, card: stored.card, coverage, cached: true, llmCalls: 0, droppedQuotes: 0 };
+    // A card is stored under the model that wrote it. One made by the backup
+    // is reused too (that sends nothing to any provider).
+    const backupModel = backupLlm()?.model ?? null;
+    const models = backupModel && backupModel !== XAI_MODEL ? [XAI_MODEL, backupModel] : [XAI_MODEL];
+    for (const aiModel of models) {
+      const stored = await paperCardStore.find({ ...key, aiModel }).catch((error) => {
+        console.warn("[ai-service] Paper card lookup failed; reading the paper:", describeErrorForLog(error));
+        return null;
+      });
+      if (stored) {
+        const storedBy: ReadBy = aiModel === XAI_MODEL ? "primary" : "backup";
+        return { ...base, card: completeCard(stored.card, paper.text), coverage, cached: true, llmCalls: 0, droppedQuotes: 0, readBy: storedBy };
+      }
+    }
 
     try {
       const merged = await fullRead(paper.text, input, counter);
       const { card, dropped } = withVerifiedQuotes(merged, paper.text);
       await paperCardStore
-        .save({ ...key, totalChars: paper.totalChars, coverage, card, llmCalls: counter.calls, lastUsedAt: new Date() })
+        .save({
+          ...key,
+          aiModel: input.route?.lastModel ?? XAI_MODEL,
+          totalChars: paper.totalChars,
+          coverage,
+          card,
+          llmCalls: counter.calls,
+          lastUsedAt: new Date(),
+        })
         .catch((error) => {
           // A duplicate key means another review stored the same card first: fine.
           if ((error as { code?: number })?.code !== 11000) {
             console.warn("[ai-service] Could not store a paper card:", describeErrorForLog(error));
           }
         });
-      return { ...base, card, coverage, cached: false, llmCalls: counter.calls, droppedQuotes: dropped };
+      return { ...base, card, coverage, cached: false, llmCalls: counter.calls, droppedQuotes: dropped, readBy: readBy() };
     } catch (error) {
       if (!isLlmUnavailableError(error)) throw error; // aborts and unexpected errors
       console.warn(`[ai-service] Full read of ${input.paperId} failed (${error.reason}); using the ${fallbackChars}-character fallback`);
@@ -174,9 +209,10 @@ export const buildPaperCard = async (input: BuildPaperCardInput): Promise<PaperC
       signal: input.signal,
       operation: "review fallback card",
       onWait: input.onWait,
+      route: input.route,
     });
     const { card, dropped } = withVerifiedQuotes(raw, beginning);
-    return { ...base, card, coverage: "partial", cached: false, llmCalls: counter.calls, droppedQuotes: dropped };
+    return { ...base, card, coverage: "partial", cached: false, llmCalls: counter.calls, droppedQuotes: dropped, readBy: readBy() };
   } catch (error) {
     if (isLlmUnavailableError(error)) throw new PaperSkippedError("llm_failed");
     throw error;

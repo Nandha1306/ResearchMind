@@ -79,6 +79,8 @@ export const generateReviewSchema = z.object({
     .max(MAX_REVIEW_FOCUS_LENGTH, `Focus cannot exceed ${MAX_REVIEW_FOCUS_LENGTH} characters`)
     .regex(/^[^\u0000-\u001f\u007f]*$/, "Focus cannot contain control characters")
     .optional(),
+  /** Allow the backup AI provider (e.g. Google Gemini) to read the papers if the main one is busy. Default false. */
+  allowBackupProvider: z.boolean().optional(),
 });
 
 export const summarizeMeetingSchema = z.object({

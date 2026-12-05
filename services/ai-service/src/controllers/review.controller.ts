@@ -5,6 +5,7 @@ import { parseListPage } from "../../../../packages/shared/http/list-page";
 import { checkWorkspaceMembership } from "../utils/workspace-checker";
 import { timeouts } from "../config/timeouts";
 import { reviewLimits } from "../review/review.config";
+import { backupLlm } from "../config/backup-llm";
 import { REVIEW_ERROR_MESSAGES, runReview, type ReviewEventType } from "../review/review.service";
 import {
   REVIEW_PAGE_DEFAULT,
@@ -31,18 +32,20 @@ const denyUnlessMember = async (req: Request, res: Response, workspaceId: string
 };
 
 /**
- * POST /api/ai/generate-review { workspaceId, documentIds, focus? } (Phase 6)
+ * POST /api/ai/generate-review { workspaceId, documentIds, focus?, allowBackupProvider? } (Phase 6)
  * -- Server-Sent Events (docs/reference/api.md §5c):
  *   start           { title, papers: [{ paperId, documentId }] }
  *   paper_start     { paperId }
  *   paper_progress  { paperId, part, parts, fallback }
- *   paper_done      { paperId, ok, title, authors, year, coverage, cached } | { paperId, ok: false, reason, message }
+ *   paper_done      { paperId, ok, title, authors, year, coverage, cached, readBy } | { paperId, ok: false, reason, message }
+ *   rate_limited    { seconds, paperId? }
+ *   provider_switch { provider: "backup" | "primary", label, reason, paperId? }
  *   stage           { stage: "themes" | "frame" }
  *   themes          { themes: [{ key, name, description, paperIds }], labels: { P1: "Kumar et al., 2023" } }
  *   section_start   { key, title }
  *   token           { key, text }
  *   section_done    { key }
- *   error           { code, message }
+ *   error           { code, message, retryAfterSeconds? }
  *   done            { reviewId, status, title, markdown, citationReport, skippedPapers }
  * Same stream handling as /api/ai/query and /api/ai/agent: heartbeat
  * comments, and a client disconnect stops the run without storing anything.
@@ -53,6 +56,8 @@ export const generateReviewHandler = asyncHandler(async (req: Request, res: Resp
   const workspaceId: string = req.body.workspaceId;
   const documentIds: string[] = req.body.documentIds.map((id: string) => id.toLowerCase());
   const focus: string | null = req.body.focus ? String(req.body.focus) : null;
+  // Only an explicit true allows the backup provider (the papers' text may go there).
+  const allowBackupProvider = req.body.allowBackupProvider === true;
 
   const maxPapers = reviewLimits.maxPapers();
   if (documentIds.length > maxPapers) {
@@ -88,6 +93,7 @@ export const generateReviewHandler = asyncHandler(async (req: Request, res: Resp
       userId: String(userId),
       documentIds,
       focus,
+      allowBackupProvider,
       emit,
       signal: disconnect.signal,
     });
@@ -159,3 +165,12 @@ export const getReviewHandler = asyncHandler(async (req: Request, res: Response)
   if (!(await denyUnlessMember(req, res, review.workspaceId, String(userId)))) return;
   return res.status(200).json({ success: true, data: review });
 });
+
+/**
+ * GET /api/ai/review-options -- what the review form may offer. Only the
+ * backup provider's display name ("Google Gemini"), never its model, key or URL.
+ */
+export const getReviewOptionsHandler = (_req: Request, res: Response) => {
+  const backup = backupLlm();
+  res.json({ success: true, data: { backupProvider: backup ? { label: backup.label } : null } });
+};
