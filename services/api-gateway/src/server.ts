@@ -9,7 +9,7 @@ dotenv.config();
  */
 import "./preflight";
 
-import app from "./app";
+import app, { chatSocketUpgrade } from "./app";
 import { rateLimitRedis } from "./middlewares/rate-limit.middleware";
 import { registerGracefulShutdown } from "../../../packages/shared/lifecycle/shutdown";
 import { startHttpServer } from "../../../packages/shared/lifecycle/listen";
@@ -20,9 +20,13 @@ const PORT = process.env.PORT || 5000;
 // The gateway is the public entry point: it listens on all interfaces unless
 // HOST is set. Exits 1 if the port cannot be bound (RT-002).
 const server = startHttpServer(app, { serviceName: "API Gateway", port: PORT, defaultHost: "0.0.0.0" });
+// Chat WebSockets (Phase 7): upgrades never reach Express.
+server.on("upgrade", chatSocketUpgrade);
 
 registerGracefulShutdown({
   serviceName: "api-gateway",
   server,
+  // Proxied WebSockets first: they would otherwise hold server.close() open.
+  beforeServerClose: chatSocketUpgrade.closeAll,
   steps: [{ name: "redis (rate limiter)", close: () => closeRedisClient(rateLimitRedis) }],
 });
