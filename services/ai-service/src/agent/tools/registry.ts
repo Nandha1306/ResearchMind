@@ -28,10 +28,39 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
 
 export const findTool = (name: string): AgentTool | undefined => AGENT_TOOLS.find((tool) => tool.name === name);
 
+/**
+ * Optional arguments also accept `null`. Models often send `"status": null`
+ * for "no filter"; providers that validate tool calls against the schema
+ * (Groq) rejected the whole call with 400 `tool_use_failed`, and the run
+ * failed. The agent then drops null arguments (dropNullArguments) before the
+ * tool's own zod schema checks them. Pure; exported for tests.
+ */
+export const allowNullForOptional = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const properties = schema.properties as Record<string, Record<string, unknown>> | undefined;
+  if (!properties) return schema;
+  const required = new Set((schema.required as string[] | undefined) ?? []);
+  const out: Record<string, unknown> = {};
+  for (const [key, property] of Object.entries(properties)) {
+    if (required.has(key)) {
+      out[key] = property;
+      continue;
+    }
+    const { description, ...rest } = property;
+    out[key] = { ...(description !== undefined ? { description } : {}), anyOf: [rest, { type: "null" }] };
+  }
+  return { ...schema, properties: out };
+};
+
+/** Top-level `null` arguments mean "not given". Pure; exported for tests. */
+export const dropNullArguments = (args: unknown): unknown => {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  return Object.fromEntries(Object.entries(args as Record<string, unknown>).filter(([, value]) => value !== null));
+};
+
 /** JSON schema of a tool's arguments, as the OpenAI-compatible API expects. */
 const parametersOf = (tool: AgentTool): Record<string, unknown> => {
   const { $schema: _ignored, ...schema } = z.toJSONSchema(tool.schema as z.ZodType) as Record<string, unknown>;
-  return schema;
+  return allowNullForOptional(schema);
 };
 
 /** The `tools` array sent with every LLM call. */

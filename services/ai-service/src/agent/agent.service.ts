@@ -6,7 +6,7 @@ import { describeErrorForLog } from "../../../../packages/shared/errors/safe-err
 import { agentLimits } from "./agent.config";
 import { buildAgentSystemPrompt, wrapToolResult } from "./agent.prompt";
 import { getAsUser } from "./service-clients";
-import { findTool, toolDefinitions } from "./tools/registry";
+import { dropNullArguments, findTool, toolDefinitions } from "./tools/registry";
 import { AgentToolError, type ActionType, type AgentContext } from "./tools/types";
 import type { IAgentStep } from "../models/AgentRun";
 
@@ -71,10 +71,18 @@ export interface AgentRunResult {
   proposals: ProposedAction[];
 }
 
+/**
+ * Provider retries for one agent LLM call. Each round resends the whole
+ * conversation, so on a small tokens-per-minute quota (Groq's free tier:
+ * 8,000) a run regularly meets 429; the SDK waits as the provider's
+ * retry-after says. Bounded by the run timeout (AGENT_RUN_TIMEOUT_MS).
+ */
+export const AGENT_LLM_MAX_RETRIES = 5;
+
 /** The LLM client (a property so tests can replace it with a scripted fake). */
 export const agentLlm = {
   complete: (params: any, options: { timeout: number; signal: AbortSignal }) =>
-    grokClient.chat.completions.create(params, options) as Promise<any>,
+    grokClient.chat.completions.create(params, { ...options, maxRetries: AGENT_LLM_MAX_RETRIES }) as Promise<any>,
 };
 
 type Message = Record<string, any>;
@@ -124,6 +132,70 @@ const llmErrorReason = (error: unknown) => {
     ? ("timeout" as const)
     : ("request_failed" as const);
 };
+
+/**
+ * The provider refused the model's own tool call (Groq validates arguments
+ * against the schema: 400 `tool_use_failed`). Not an outage: the same round
+ * is asked again once, a little less deterministically.
+ */
+const isRejectedToolCall = (error: unknown) => {
+  const e = error as { status?: number; code?: string; error?: { code?: string } } | null;
+  return e?.status === 400 && (e?.code === "tool_use_failed" || e?.error?.code === "tool_use_failed");
+};
+
+/**
+ * The request was larger than the provider accepts at once (Groq's free tier:
+ * 413 "Request too large ... tokens per minute"). The round is retried with a
+ * smaller context: the oldest tool results are dropped first (fitContext).
+ */
+const isRequestTooLarge = (error: unknown) => {
+  const e = error as { status?: number } | null;
+  return e?.status === 413;
+};
+/**
+ * Remove citations of the internal tool-result blocks from the answer: models
+ * sometimes cite them like sources (`【tool-result-<nonce>】`,
+ * `<tool-result-<nonce> ...>`). They mean nothing to the user. Hyphens may
+ * come back as other dash characters. Pure; exported for tests.
+ */
+export const stripToolResultMarkers = (text: string, nonce: string): string => {
+  const dash = String.raw`[-‐-―−]`;
+  const marker = String.raw`tool${dash}result${dash}${nonce}`;
+  return text
+    .replace(new RegExp(String.raw`\s?【[^】]*${marker}[^】]*】`, "g"), "")
+    .replace(new RegExp(String.raw`</?${marker}[^>]*>`, "g"), "")
+    .replace(new RegExp(String.raw`\s?\[?${marker}\]?`, "g"), "");
+};
+
+/** Lower-case words of a search query, for spotting repeats. */
+const queryWords = (query: string) => new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+
+/**
+ * True when `query` is nearly the same as one already searched in this run:
+ * all its words were already in an earlier query (a narrower rewording), or
+ * the two share most of their words (Jaccard >= 0.75). Models tend to re-run
+ * the same search when something is not in the workspace, which costs
+ * rounds, tokens and time. A query that adds a new aspect still runs.
+ * Pure; exported for tests.
+ */
+export const isRepeatedSearch = (query: string, previous: readonly string[]): boolean => {
+  const words = queryWords(query);
+  if (words.size === 0) return false;
+  return previous.some((earlier) => {
+    const other = queryWords(earlier);
+    let shared = 0;
+    for (const word of words) if (other.has(word)) shared++;
+    if (shared === words.size) return true;
+    const union = words.size + other.size - shared;
+    return union > 0 && shared / union >= 0.75;
+  });
+};
+
+export const REPEATED_SEARCH_MESSAGE =
+  "Not searched again: an almost identical search already ran in this run, and its results above are all the workspace has on this. If it was not found, it is not in this workspace: say so in the answer.";
+
+/** Smallest context budget a shrinking retry goes down to (chars). */
+const MIN_CONTEXT_CHARS = 8_000;
 
 const fetchWorkspaceName = async (ctx: AgentContext): Promise<string | null> => {
   try {
@@ -181,6 +253,9 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
 
   const maxRounds = agentLimits.maxRounds();
   const maxToolCalls = agentLimits.maxToolCalls();
+  let retryingRejectedToolCall = false;
+  let contextBudget = agentLimits.maxContextChars();
+  const searchedQueries: string[] = [];
 
   while (true) {
     if (input.signal.aborted) return result("aborted", "", null);
@@ -198,10 +273,10 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
           model: XAI_MODEL,
           messages: fitContext(
             finalCall ? [...messages, { role: "user", content: FINAL_ANSWER_REQUEST }] : messages,
-            agentLimits.maxContextChars()
+            contextBudget
           ),
           ...(finalCall ? {} : { tools: toolDefinitions(), tool_choice: "auto" }),
-          temperature: 0.1,
+          temperature: retryingRejectedToolCall ? 0.5 : 0.1,
           max_tokens: agentLimits.maxOutputTokens(),
         },
         { timeout: timeouts.llmRequestMs(), signal }
@@ -210,8 +285,19 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
       if (input.signal.aborted) return result("aborted", "", null);
       if (timeoutSignal.aborted) return fail("AGENT_TIMEOUT");
       logLlmFailure("agent", llmErrorReason(error), error);
+      if (isRequestTooLarge(error) && contextBudget > MIN_CONTEXT_CHARS) {
+        contextBudget = Math.max(MIN_CONTEXT_CHARS, Math.floor(Math.min(contextBudget, contentLength(messages)) / 2));
+        rounds--;
+        continue;
+      }
+      if (isRejectedToolCall(error) && !retryingRejectedToolCall) {
+        retryingRejectedToolCall = true;
+        rounds--;
+        continue;
+      }
       return fail("LLM_UNAVAILABLE");
     }
+    retryingRejectedToolCall = false;
 
     const message = response?.choices?.[0]?.message;
     if (!message) {
@@ -224,7 +310,7 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
       : (Array.isArray(message.tool_calls) ? message.tool_calls : []).filter((c: any) => c?.type === "function" && c.function);
 
     if (calls.length === 0) {
-      const answer = typeof message.content === "string" ? message.content.trim() : "";
+      const answer = typeof message.content === "string" ? stripToolResultMarkers(message.content, nonce).trim() : "";
       if (!answer) {
         logLlmFailure("agent", "empty_content");
         return fail("AGENT_EMPTY_ANSWER");
@@ -267,7 +353,7 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
         argError = `Unknown tool "${name.slice(0, 64)}". Available tools are listed in the tool definitions.`;
       } else {
         try {
-          parsedArgs = JSON.parse(String(call.function.arguments || "{}"));
+          parsedArgs = dropNullArguments(JSON.parse(String(call.function.arguments || "{}")));
         } catch {
           argError = "The tool arguments were not valid JSON.";
         }
@@ -289,10 +375,16 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
       let ok = false;
       let summary: string;
       let payload: unknown;
+      const searchQuery =
+        tool?.name === "search_knowledge_base" && !argError ? String((parsedArgs as { query?: unknown }).query ?? "") : null;
       if (argError || !tool) {
         summary = argError ?? "Unknown tool";
         payload = { error: summary };
+      } else if (searchQuery !== null && isRepeatedSearch(searchQuery, searchedQueries)) {
+        summary = "Repeated search; not run again";
+        payload = { error: REPEATED_SEARCH_MESSAGE };
       } else {
+        if (searchQuery !== null) searchedQueries.push(searchQuery);
         try {
           if (tool.kind === "read") {
             const output = await tool.execute(parsedArgs, ctx);

@@ -352,6 +352,111 @@ describe("agent loop: limits", () => {
   });
 });
 
+describe("agent loop: provider quirks (Groq free tier)", () => {
+  test("optional tool arguments accept null in the schema sent to the provider; required ones do not", async () => {
+    script = [answer("ok")];
+    await runWith();
+    const listTasks = llmCalls[0].tools.find((t: any) => t.function.name === "list_tasks").function.parameters;
+    assert.deepStrictEqual(listTasks.properties.status.anyOf[1], { type: "null" });
+    assert.deepStrictEqual(listTasks.properties.status.anyOf[0].enum, ["todo", "in_progress", "done"]);
+    assert.strictEqual(listTasks.properties.status.description, "Only tasks with this status");
+    const search = llmCalls[0].tools.find((t: any) => t.function.name === "search_knowledge_base").function.parameters;
+    assert.ok(search.required.includes("query"));
+    assert.strictEqual(search.properties.query.anyOf, undefined, "a required argument stays non-null");
+  });
+
+  test("a null argument means 'not given': list_tasks with status null lists every task", async () => {
+    script = [calls(toolCall("c1", "list_tasks", { status: null, overdue_only: null })), answer("ok")];
+    const { events } = await runWith();
+    const result = events.find((e) => e.event === "step_result")!.data;
+    assert.strictEqual(result.ok, true, result.summary);
+    assert.deepStrictEqual(events.find((e) => e.event === "step")!.data.input, {});
+  });
+
+  test("a tool call the provider rejects (400 tool_use_failed) is retried once, less deterministically", async () => {
+    const rejected = () => {
+      throw Object.assign(new Error("400 Tool call validation failed"), { status: 400, code: "tool_use_failed" });
+    };
+    script = [rejected, answer("Recovered.")];
+    const { result } = await runWith();
+    assert.strictEqual(result.status, "completed");
+    assert.strictEqual(result.answer, "Recovered.");
+    assert.deepStrictEqual(llmCalls.map((c) => c.temperature), [0.1, 0.5]);
+
+    script = [rejected, rejected];
+    const twice = await runWith();
+    assert.strictEqual(twice.result.errorCode, "LLM_UNAVAILABLE", "a second rejection fails the run");
+  });
+
+  test("a request too large for the provider (413) is retried with a smaller context", async () => {
+    process.env.AGENT_MAX_CONTEXT_CHARS = "60000";
+    documentText = "x".repeat(7_000);
+    script = [
+      calls(toolCall("c1", "read_document", { document_id: DOC })),
+      calls(toolCall("c2", "read_document", { document_id: DOC })),
+      () => {
+        throw Object.assign(new Error("413 Request too large for model on tokens per minute (TPM)"), { status: 413 });
+      },
+      answer("Answered from less context."),
+    ];
+    const { result } = await runWith();
+    assert.strictEqual(result.status, "completed");
+    const size = (call: any) => JSON.stringify(call.messages).length;
+    assert.ok(size(llmCalls[3]) < size(llmCalls[2]) - 5_000, "the retry dropped the oldest tool result");
+    assert.match(JSON.stringify(llmCalls[3].messages), /omitted/);
+  });
+
+  test("a nearly identical search is not run again; the model is told it is not in the workspace", async () => {
+    script = [
+      calls(toolCall("c1", "search_knowledge_base", { query: "CRAG retrieval augmented generation paper" })),
+      calls(toolCall("c2", "search_knowledge_base", { query: "CRAG paper, retrieval augmented generation CRAG" })),
+      calls(toolCall("c3", "search_knowledge_base", { query: "Self-RAG reflection tokens" })),
+      answer("CRAG is not in this workspace."),
+    ];
+    const { events } = await runWith();
+    const results = events.filter((e) => e.event === "step_result").map((e) => e.data);
+    assert.deepStrictEqual(results.map((r) => r.ok), [true, false, true]);
+    assert.strictEqual(results[1].summary, "Repeated search; not run again");
+    assert.match(llmCalls[2].messages.at(-1).content, /not in this workspace/);
+  });
+
+  test("citations of the internal tool-result blocks are removed from the answer", () => {
+    const nonce = "b8a63f53219ab473";
+    assert.strictEqual(
+      agent.stripToolResultMarkers(`It outperforms RAG on six tasks【tool‑result‑${nonce}】. Done.`, nonce),
+      "It outperforms RAG on six tasks. Done."
+    );
+    assert.strictEqual(agent.stripToolResultMarkers(`See <tool-result-${nonce} tool="x"> above [tool-result-${nonce}].`, nonce), "See  above.");
+    const other = "【see Table 2】 and tool-result-0000000000000000 stay";
+    assert.strictEqual(agent.stripToolResultMarkers(other, nonce), other, "only this run's markers are removed");
+  });
+
+  test("the final answer reaches the client without tool-result citations", async () => {
+    script = [
+      calls(toolCall("c1", "list_tasks", {})),
+      (params: any) => {
+        const nonce = /<tool-result-([a-f0-9]{16})/.exec(JSON.stringify(params.messages))![1];
+        return answer(`Two tasks are pending【tool-result-${nonce}】.`)();
+      },
+    ];
+    const { result, events } = await runWith();
+    assert.strictEqual(result.answer, "Two tasks are pending.");
+    assert.strictEqual(events.find((e) => e.event === "answer")!.data.text, "Two tasks are pending.");
+  });
+
+  test("isRepeatedSearch compares the words of the queries", () => {
+    assert.strictEqual(agent.isRepeatedSearch("CRAG retrieval augmented generation", ["CRAG retrieval augmented generation paper"]), true);
+    assert.strictEqual(agent.isRepeatedSearch("Self-RAG method", ["Self-RAG paper method"]), true);
+    assert.strictEqual(agent.isRepeatedSearch("DPR training data", ["Self-RAG paper method"]), false);
+    assert.strictEqual(agent.isRepeatedSearch("Self-RAG critique tokens", ["Self-RAG reflection tokens"]), false, "a different aspect is a new search");
+    assert.strictEqual(agent.isRepeatedSearch("CRAG", ["CRAG retrieval paper"]), true, "narrower rewording");
+    assert.strictEqual(agent.isRepeatedSearch("CRAG retrieval paper", ["CRAG paper retrieval augmented generation"]), true);
+    assert.strictEqual(agent.isRepeatedSearch("Self-RAG training details", ["Self-RAG"]), false, "a new aspect still runs");
+    assert.strictEqual(agent.isRepeatedSearch("anything", []), false);
+    assert.strictEqual(agent.isRepeatedSearch("!!!", ["!!!"]), false);
+  });
+});
+
 describe("agent loop: failures and disconnect", () => {
   test("an LLM failure gives LLM_UNAVAILABLE with a fixed message (no provider text)", async () => {
     script = [
