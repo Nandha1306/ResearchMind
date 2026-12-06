@@ -1,0 +1,187 @@
+import { AppError } from "../../../../packages/shared/errors/AppError";
+import {
+  afterCursor,
+  decodeCursor,
+  pageSort,
+  parseListPage,
+  toPage,
+} from "../../../../packages/shared/http/list-page";
+import {
+  MAX_REACTIONS_PER_MESSAGE,
+  MESSAGE_PAGE_DEFAULT,
+  MESSAGE_PAGE_MAX,
+  type SendMessageInput,
+} from "../../../../packages/validation/schemas/chat.schema";
+import { Message } from "../models/Message";
+import type { ChatCaller } from "../middlewares/workspace.middleware";
+import { getChannelOr404 } from "./channel.service";
+
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
+const isDuplicateKey = (error: unknown) => (error as { code?: number })?.code === 11000;
+
+const ARCHIVED_MESSAGE = "This channel is archived";
+
+/**
+ * A channel's messages.
+ *
+ * - Default: newest first, `limit` (50, max 100) per page; `cursor` pages
+ *   further back (meta.nextCursor), like every other list endpoint.
+ * - `after=<cursor>`: messages NEWER than that point, oldest first, used to
+ *   catch up after a reconnect; meta.nextCursor continues the catch-up.
+ *   The cursor of any message is `encodeCursor(createdAt, _id)`; a client
+ *   builds it from the newest message it has, or uses a previous nextCursor.
+ */
+export const listMessages = async (caller: ChatCaller, channelId: string, query: Record<string, unknown>) => {
+  const channel = await getChannelOr404(caller.workspaceId, channelId);
+  const page = parseListPage(query, { defaultLimit: MESSAGE_PAGE_DEFAULT, maxLimit: MESSAGE_PAGE_MAX });
+
+  const rawAfter = query.after;
+  if (rawAfter !== undefined && rawAfter !== "") {
+    if (page.cursor) throw new AppError("Use either cursor or after, not both", 400);
+    const after = decodeCursor(String(rawAfter));
+    const rows = await Message.find({ $and: [{ channelId: channel._id }, afterCursor(after, 1)] })
+      .sort(pageSort(1))
+      .limit(page.limit + 1)
+      .lean();
+    return toPage(rows, page.limit);
+  }
+
+  const rows = await Message.find({ $and: [{ channelId: channel._id }, afterCursor(page.cursor, -1)] })
+    .sort(pageSort(-1))
+    .limit(page.limit + 1)
+    .lean();
+  return toPage(rows, page.limit);
+};
+
+/**
+ * Post a message. Retrying with the same clientMessageId returns the message
+ * that was already stored (`replayed: true`) instead of posting it twice.
+ */
+export const sendMessage = async (caller: ChatCaller, channelId: string, input: SendMessageInput) => {
+  const channel = await getChannelOr404(caller.workspaceId, channelId);
+  if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
+
+  try {
+    const message = await Message.create({
+      workspaceId: caller.workspaceId,
+      channelId: channel._id,
+      authorId: caller.userId,
+      body: input.body,
+      clientMessageId: input.clientMessageId,
+    });
+    return { message: message.toObject(), replayed: false };
+  } catch (error) {
+    if (!isDuplicateKey(error)) throw error;
+    const existing = await Message.findOne({
+      authorId: caller.userId,
+      clientMessageId: input.clientMessageId,
+    }).lean();
+    if (!existing || String(existing.channelId) !== String(channel._id) || existing.workspaceId !== caller.workspaceId) {
+      throw new AppError("clientMessageId was already used for another message", 409);
+    }
+    return { message: existing, replayed: true };
+  }
+};
+
+const getMessageOr404 = async (workspaceId: string, messageId: string) => {
+  if (!OBJECT_ID.test(messageId)) throw new AppError("Message not found", 404);
+  const message = await Message.findOne({ _id: messageId, workspaceId }).lean();
+  if (!message) throw new AppError("Message not found", 404);
+  return message;
+};
+
+/** Edit: the author only, while the message exists and the channel is open. */
+export const editMessage = async (caller: ChatCaller, messageId: string, body: string) => {
+  const message = await getMessageOr404(caller.workspaceId, messageId);
+  if (message.authorId !== caller.userId) throw new AppError("You can only edit your own messages", 403);
+  if (message.deletedAt) throw new AppError("This message was deleted", 409);
+  const channel = await getChannelOr404(caller.workspaceId, String(message.channelId));
+  if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
+
+  const updated = await Message.findOneAndUpdate(
+    { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null },
+    { $set: { body, editedAt: new Date() } },
+    { returnDocument: "after", runValidators: true, lean: true }
+  );
+  if (!updated) throw new AppError("This message was deleted", 409);
+  return updated;
+};
+
+/**
+ * Delete: the author, or the workspace owner (moderation). The text, and the
+ * reactions, are really removed; repeating the call is harmless.
+ */
+export const deleteMessage = async (caller: ChatCaller, messageId: string) => {
+  const message = await getMessageOr404(caller.workspaceId, messageId);
+  if (message.authorId !== caller.userId && !caller.isOwner) {
+    throw new AppError("You can only delete your own messages", 403);
+  }
+  if (message.deletedAt) return message;
+  const deleted = await Message.findOneAndUpdate(
+    { _id: message._id, workspaceId: caller.workspaceId },
+    { $set: { body: "", reactions: [], deletedAt: new Date() } },
+    { returnDocument: "after", lean: true }
+  );
+  return deleted ?? message;
+};
+
+/**
+ * Toggle the caller's reaction: add it, or remove it if it is already there.
+ * Each step is one atomic update guarded by a condition, so concurrent
+ * reactions never lose each other; a step whose condition no longer holds
+ * (someone else changed the message) is retried a few times.
+ */
+export const toggleReaction = async (caller: ChatCaller, messageId: string, emoji: string) => {
+  const message = await getMessageOr404(caller.workspaceId, messageId);
+  if (message.deletedAt) throw new AppError("This message was deleted", 409);
+  const channel = await getChannelOr404(caller.workspaceId, String(message.channelId));
+  if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
+
+  const base = { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null };
+  const user = caller.userId;
+
+  let done = false;
+  for (let attempt = 0; attempt < 4 && !done; attempt += 1) {
+    // 1. Already reacted with this emoji: remove it (and drop the emptied entry).
+    const removed = await Message.updateOne(
+      { ...base, reactions: { $elemMatch: { emoji, userIds: user } } },
+      { $pull: { "reactions.$.userIds": user } }
+    );
+    if (removed.modifiedCount) {
+      await Message.updateOne({ _id: message._id }, { $pull: { reactions: { userIds: { $size: 0 } } } });
+      done = true;
+      continue;
+    }
+    // 2. Others reacted with this emoji: join them.
+    const joined = await Message.updateOne(
+      { ...base, reactions: { $elemMatch: { emoji, userIds: { $ne: user } } } },
+      { $addToSet: { "reactions.$.userIds": user } }
+    );
+    if (joined.modifiedCount) {
+      done = true;
+      continue;
+    }
+    // 3. New emoji on this message, while there is room.
+    const added = await Message.updateOne(
+      { ...base, "reactions.emoji": { $ne: emoji }, [`reactions.${MAX_REACTIONS_PER_MESSAGE - 1}`]: { $exists: false } },
+      { $push: { reactions: { emoji, userIds: [user] } } }
+    );
+    if (added.modifiedCount) {
+      done = true;
+      continue;
+    }
+
+    const current = await Message.findOne(base, { reactions: 1 }).lean();
+    if (!current) throw new AppError("This message was deleted", 409);
+    const hasEmoji = current.reactions.some((reaction) => reaction.emoji === emoji);
+    if (!hasEmoji && current.reactions.length >= MAX_REACTIONS_PER_MESSAGE) {
+      throw new AppError(`A message can have at most ${MAX_REACTIONS_PER_MESSAGE} different reactions`, 409);
+    }
+    // Otherwise the message changed between our steps: try again.
+  }
+  if (!done) throw new AppError("The message changed while reacting. Please try again.", 409);
+
+  const after = await Message.findOne({ _id: message._id, workspaceId: caller.workspaceId }).lean();
+  if (!after) throw new AppError("Message not found", 404);
+  return after;
+};
