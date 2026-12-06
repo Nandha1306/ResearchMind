@@ -27,6 +27,7 @@ Contents:
 | `/api/documents` | `DOCUMENT_SERVICE_URL`, `http://localhost:5003` | `authenticate` | general |
 | `/api/tasks` | `TASK_SERVICE_URL`, `http://localhost:5004` | `authenticate` | general |
 | `/api/ai` | `AI_SERVICE_URL`, `http://localhost:5006` | `authenticate` | AI-specific, then general |
+| `/api/chat` (Phase 7) | `CHAT_SERVICE_URL`, `http://localhost:5007` | `authenticate` | `chat-message` on sending, then general |
 
 - **Paths are forwarded unchanged.** The proxy is mounted at the root, and each service mounts its router under the same `/api/...` prefix.
 - **The gateway parses no bodies.** It streams them through.
@@ -124,7 +125,8 @@ Defined in `services/api-gateway/src/middlewares/rate-limit.middleware.ts`.
 | `ai-summarize` | `POST /api/ai/summarize-meeting` | 20 per hour | `user:<userId>` | `You've reached the hourly limit for meeting summaries. Please try again later.` |
 | `ai-agent` (Phase 5) | `POST /api/ai/agent` | 15 per hour | `user:<userId>` | Own budget: one run makes several LLM calls and searches. `You've reached the hourly limit for AI agent runs. Please try again later.` |
 | `ai-review` (Phase 6) | `POST /api/ai/generate-review` | 5 per hour | `user:<userId>` | Own budget: one review reads every selected paper in full and makes about 10–30 LLM calls. `You've reached the hourly limit for literature reviews. Please try again later.` |
-| `api` (general) | everything under `/api/workspaces`, `/api/documents`, `/api/tasks`, `/api/ai` | 100 per minute | `user:<userId>` | Applied after the AI limiters, so AI calls count against both. `Too many requests. Please slow down and try again shortly.` |
+| `chat-message` (Phase 7) | `POST /api/chat/workspaces/:workspaceId/channels/:channelId/messages` | 30 per minute | `user:<userId>` | Enough for a fast conversation, too few to flood a channel. `You're sending messages too quickly. Please wait a moment.` |
+| `api` (general) | everything under `/api/workspaces`, `/api/documents`, `/api/tasks`, `/api/ai`, `/api/chat` | 100 per minute | `user:<userId>` | Applied after the AI limiters, so AI calls count against both. `Too many requests. Please slow down and try again shortly.` |
 | `auth-api` (`authApiRateLimiter`, Wave 5) | every `/api/auth/*` route: refresh, `/me`, logout, and login/register after their own limiters | 60 requests per minute | client IP | SEC-021: refresh, `/me` and logout used to have no limit. `Too many requests. Please slow down and try again shortly.` A `429` on refresh does **not** sign the SPA out; it keeps the session and retries later. |
 
 - **No unlimited auth routes since Wave 5.** `/api/auth/refresh`, `/api/auth/me` and `/api/auth/logout` share the `auth-api` limit (60 requests per minute per IP).
@@ -185,6 +187,14 @@ Key:
 | GET | `/api/ai/reviews/workspace/:workspaceId` (Phase 6) | Bearer | yes | not yet (PR 2) | 4.6 |
 | GET | `/api/ai/reviews/:reviewId` (Phase 6) | Bearer | own review, member | not yet (PR 2) | 4.6 |
 | GET | `/api/ai/review-options` (Phase 6) | Bearer | — | yes | 4.6 |
+| GET | `/api/chat/workspaces/:workspaceId/channels` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/channels` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
+| PATCH | `/api/chat/workspaces/:workspaceId/channels/:channelId` (Phase 7) | Bearer | creator or owner | not yet (PR 3) | 4.7 |
+| GET | `/api/chat/workspaces/:workspaceId/channels/:channelId/messages` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/channels/:channelId/messages` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
+| PATCH | `/api/chat/workspaces/:workspaceId/messages/:messageId` (Phase 7) | Bearer | author | not yet (PR 3) | 4.7 |
+| DELETE | `/api/chat/workspaces/:workspaceId/messages/:messageId` (Phase 7) | Bearer | author or owner | not yet (PR 3) | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/messages/:messageId/reactions` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
 
 "Bearer" means the token is checked by both the gateway and the service, except where the table says "(auth-service)".
 
@@ -414,6 +424,24 @@ All routes go through gateway `authenticate` and the shared `authenticate`. The 
 
 ---
 
+### 4.7 Chat (Phase 7: `services/chat-service/src/routes/chat.routes.ts`, mounted at `/api/chat`)
+
+Every route is workspace-scoped. The chain is `authenticate` → `requireWorkspaceMember` (live check with workspace-service, §1.3: 400 malformed workspace id, 403 not a member, 503 check failed) → `validate(<schema>)` (`packages/validation/schemas/chat.schema.ts`). A channel or message id that does not exist **in this workspace** is **404** (`Channel not found`, `Message not found`), so ids of other workspaces reveal nothing. Live updates (Socket.IO) come in PR 2; until then clients reload.
+
+**Channel** object: `{ _id, workspaceId, name, description, createdBy, isDefault, archivedAt, createdAt, updatedAt }`.
+**Message** object: `{ _id, workspaceId, channelId, authorId, body, clientMessageId, reactions: [{ emoji, userIds[] }], editedAt, deletedAt, createdAt, updatedAt }`. A deleted message keeps its place with `body: ""`, `reactions: []` and `deletedAt` set; the text is removed from the database.
+
+| Route | Body / query | Success | Errors (besides the common ones) |
+|---|---|---|---|
+| `GET …/workspaces/:workspaceId/channels` | — | `{ success, data: Channel[] }`: `#general` first, then by name; archived channels included. Creates `#general` on first use (once, also under concurrent first calls) | — |
+| `POST …/workspaces/:workspaceId/channels` | `name`: trimmed, lowercased, 1..80, lowercase words joined by single hyphens; `description`?: ≤ 500 | **201** `{ success, data: Channel }` | 400 validation; **409** name taken in this workspace (`general` always is), or 50 channels already (archived ones count) |
+| `PATCH …/workspaces/:workspaceId/channels/:channelId` | at least one of `name`, `description`, `archived` (boolean) | `{ success, data: Channel }` | **403** not the channel's creator or the workspace owner; **409** name taken, or renaming/archiving `#general`; 400 `Nothing to update` |
+| `GET …/workspaces/:workspaceId/channels/:channelId/messages` | `limit`? (default 50, cap 100); `cursor`? (§1.4: older pages, newest first) **or** `after`? (a cursor: messages newer than it, oldest first, for catching up after a reconnect; `meta.nextCursor` continues) | `{ success, data: Message[], meta }` | 400 invalid `limit`/`cursor`/`after`, or both `cursor` and `after` |
+| `POST …/workspaces/:workspaceId/channels/:channelId/messages` | `body`: trimmed, 1..4000 (Markdown, rendered hardened, ARC-002); `clientMessageId`: 8..64 of `A-Z a-z 0-9 _ : -`, new per send | **201** `{ success, data: Message, replayed: false }`; **200** `{ …, replayed: true }` when the same author already sent this `clientMessageId` to this channel (a retry: nothing is posted twice) | **409** archived channel; **409** `clientMessageId was already used for another message` (same id, other channel) |
+| `PATCH …/workspaces/:workspaceId/messages/:messageId` | `body` as above | `{ success, data: Message }` with `editedAt` set | **403** not the author; **409** deleted message or archived channel |
+| `DELETE …/workspaces/:workspaceId/messages/:messageId` | — | **204**. Repeating it is harmless | **403** neither the author nor the workspace owner |
+| `POST …/workspaces/:workspaceId/messages/:messageId/reactions` | `emoji`: one emoji (pictographs with their joiners, skin tones, keycaps, flags; ≤ 32 code units) | `{ success, data: { _id, reactions } }`. Toggles: adds the caller's reaction, or removes it if present; an emoji nobody uses any more disappears | 400 not an emoji; **409** 20 different emojis already, deleted message, archived channel |
+
 ## 5. SSE protocol: `POST /api/ai/query`
 
 Sources: `services/ai-service/src/controllers/query.controller.ts`, `services/ai-service/src/services/rag.service.ts`, `services/ai-service/src/services/grok.service.ts`.
@@ -635,6 +663,7 @@ Health endpoints are not under `/api`. The gateway's `/health` reports only on t
 | ai-service :5006 | `GET /health` | MongoDB, Redis | ARC-008 (Wave 5): 503 only when MongoDB is down. Redis down alone: **200** with `status: "degraded"` and `dependencies.redis: "down"` (the HTTP API works; only indexing waits) |
 | ai-service :5006 | `GET /health/ready` | MongoDB, Redis | Strict readiness: 503 unless both are up. Use it for monitors that must notice a stalled embedding queue |
 | ai-service worker | — | — | The standalone worker has no HTTP endpoint |
+| chat-service :5007 (Phase 7) | `GET /health` | MongoDB | as auth-service |
 
 Swagger UI (`swagger-ui-express`) can be served at `GET /api-docs` on the **gateway**, **document-service** and **task-service**, but since Wave 5 **only when `API_DOCS_ENABLED=true`** (SEC-016); otherwise `/api-docs` is the JSON 404. ai-service ships `src/swagger.json` but does **not** mount `/api-docs`. auth-service and workspace-service have no Swagger file.
 
