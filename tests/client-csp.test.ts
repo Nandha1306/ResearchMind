@@ -25,9 +25,9 @@ const directives = (policy: string) =>
   ) as Record<string, string[]>;
 
 describe("SEC-008: client CSP", () => {
-  test("an absolute API URL puts that origin (only) in connect-src, plus 'self' and blob:", () => {
+  test("an absolute API URL puts that origin (only) in connect-src, plus 'self', blob: and its wss: twin for chat", () => {
     const d = directives(buildClientCsp("https://api.example.com/api"));
-    assert.deepStrictEqual(d["connect-src"], ["'self'", "blob:", "https://api.example.com"]);
+    assert.deepStrictEqual(d["connect-src"], ["'self'", "blob:", "https://api.example.com", "wss://api.example.com"]);
   });
 
   test("a relative API URL is same-origin: connect-src is 'self' and blob: only", () => {
@@ -39,7 +39,12 @@ describe("SEC-008: client CSP", () => {
     assert.strictEqual(apiOriginFor(undefined), "http://localhost:5000");
     assert.strictEqual(apiOriginFor(""), "http://localhost:5000");
     assert.match(fs.readFileSync(path.join(__dirname, "..", "frontend", "src", "api", "axios.ts"), "utf8"), /"http:\/\/localhost:5000\/api"/);
-    assert.deepStrictEqual(directives(buildClientCsp(undefined))["connect-src"], ["'self'", "blob:", "http://localhost:5000"]);
+    assert.deepStrictEqual(directives(buildClientCsp(undefined))["connect-src"], [
+      "'self'",
+      "blob:",
+      "http://localhost:5000",
+      "ws://localhost:5000",
+    ]);
   });
 
   // ISS-050 (Wave 5): REWRITTEN. The pdf.js worker is self-hosted now, so the
