@@ -214,7 +214,7 @@ describe("CI workflow: static and build jobs (W6-CI-02/03/10/13, A-21)", () => {
     assert.match(all, /^npm ci$/m);
     assert.match(all, /git diff --exit-code -- package-lock\.json/);
     assert.match(all, /npm ls --depth=0/);
-    assert.match(all, /for s in api-gateway auth-service workspace-service document-service task-service ai-service; do/);
+    assert.match(all, /for s in api-gateway auth-service workspace-service document-service task-service ai-service chat-service; do/);
     assert.match(all, /npx tsc --noEmit -p "services\/\$s"/);
     assert.match(all, /npx tsc -b frontend/);
     assert.match(all, /npm run typecheck:tests/);
@@ -255,7 +255,7 @@ describe("CI workflow: static and build jobs (W6-CI-02/03/10/13, A-21)", () => {
     assert.ok(run.indexOf("npm install --package-lock-only") < run.indexOf("git diff --exit-code"));
   });
 
-  test("build: all six services with a dist entry-point check, then the frontend", () => {
+  test("build: all seven services with a dist entry-point check, then the frontend", () => {
     const run = runOf("build", "Build services and check the dist entry points");
     assert.match(run, /npm run build -w "\$s"/);
     assert.match(run, /test -f "services\/\$s\/dist\/services\/\$s\/src\/server\.js"/);

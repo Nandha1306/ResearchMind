@@ -237,6 +237,7 @@ describe("example env files", () => {
     ["document-service", "document"],
     ["task-service", "task"],
     ["ai-service", "ai"],
+    ["chat-service", "chat"],
   ];
   for (const [service, short] of mongoServices) {
     test(`${service}/.env.example connects with its own MongoDB user on 127.0.0.1`, () => {

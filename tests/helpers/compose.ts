@@ -22,7 +22,7 @@ export const COMPOSE_FILE = path.join(REPO_ROOT, "docker-compose.yml");
 export const COMPOSE_TOOLS_FILE = path.join(REPO_ROOT, "docker-compose.tools.yml");
 
 /** Service keys used in the per-service MongoDB user variables. */
-export const SERVICE_KEYS = ["AUTH", "WORKSPACE", "DOCUMENT", "TASK", "AI"] as const;
+export const SERVICE_KEYS = ["AUTH", "WORKSPACE", "DOCUMENT", "TASK", "AI", "CHAT"] as const;
 export type ServiceKey = (typeof SERVICE_KEYS)[number];
 
 /** Variables docker-compose.yml must refuse to run without. */
