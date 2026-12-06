@@ -61,10 +61,10 @@ describe("W5-L2 / A-9: the lint baseline may only shrink", () => {
     assert.deepStrictEqual(problems, []);
   });
 
-  test("the lint script caps warnings at 3 and does not tolerate stale or new suppressions", () => {
+  test("the lint script allows no warnings and does not tolerate stale or new suppressions", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "frontend", "package.json"), "utf8"));
     const lint: string = pkg.scripts.lint;
-    assert.match(lint, /--max-warnings 3(\s|$)/);
+    assert.match(lint, /--max-warnings 0(\s|$)/);
     assert.doesNotMatch(lint, /--pass-on-unpruned-suppressions|--suppress-all|--suppress-rule|--prune-suppressions/);
   });
 });
