@@ -251,6 +251,7 @@ describe("ISS-041: unknown routes return the JSON error envelope (404)", () => {
     ["document-service", "../services/document-service/src/app", "/api/documents"],
     ["task-service", "../services/task-service/src/app", "/api/tasks"],
     ["ai-service", "../services/ai-service/src/app", "/api/ai"],
+    ["chat-service", "../services/chat-service/src/app", "/api/chat"],
   ] as const) {
     test(`${name}: an unknown route is a JSON 404`, async () => {
       const { default: app } = await import(modulePath);

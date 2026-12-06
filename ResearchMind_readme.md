@@ -31,7 +31,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Task Service | `services/task-service` | 5004 | Implemented |
 | AI Service (+ embedding worker) | `services/ai-service` | 5006 | Implemented |
 | Notification Service | `services/notification-service` | — | Not implemented (empty placeholder) |
-| Chat Service | — | — | Not implemented (does not exist) |
+| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, messages, edit/delete and reactions; live updates not yet |
 | Frontend | `frontend` | 5173 | Implemented |
 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
@@ -452,6 +452,7 @@ Request-ID tracing and injected user/role headers are not implemented.
 /api/documents/*   → Document Service    :5003
 /api/tasks/*       → Task Service        :5004
 /api/ai/*          → AI Service          :5006
+/api/chat/*        → Chat Service        :5007   (Phase 7)
 ```
 
 **Rate Limits (as implemented):**
@@ -554,9 +555,9 @@ Roadmap / not yet implemented: separate `/content`, `/file` and `/status` endpoi
 
 ---
 
-### 8.4 Chat Service — Roadmap / not yet implemented
+### 8.4 Chat Service — Port 5007 (Phase 7, in progress)
 
-> No chat service, WebSocket server or channel UI exists. Everything in this subsection is design.
+> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.io will only push events (PR 2). No WebSocket server, channel UI, @mentions or agent posting exists yet. The rest of this subsection is the original design.
 
 Real-time team messaging with WebSocket.
 
@@ -1852,15 +1853,15 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: not started]
+### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 1 of 4]
 **Goal:** Team can communicate in real time inside workspace.
 
-- [ ] Chat Service with channel CRUD
+- [x] Chat Service with channel CRUD (PR 1; `#general` per workspace, archive instead of delete)
 - [ ] Socket.io rooms per channel
 - [ ] Real-time message send/receive
-- [ ] Cursor-based message pagination
+- [x] Cursor-based message pagination (PR 1; plus `after=` catch-up)
 - [ ] Typing indicators
-- [ ] Emoji reactions
+- [x] Emoji reactions (PR 1; REST toggle, live updates come with Socket.io)
 - [ ] @mention detection → Redis pub/sub → notification
 - [ ] Online presence per workspace
 - [ ] AI agent tool `post_channel_message` (moved here from Phase 5; needs channels)
@@ -1929,6 +1930,7 @@ ReserchMind/
 │   ├── task-service/                       ← Port 5004 (boards, tasks, activity, bulk import)
 │   ├── ai-service/                         ← Port 5006 (embedding worker, RAG SSE, meeting summarizer)
 │   │   └── src/{config,controllers,errors,middlewares,models,prompts,routes,scripts,services,types,utils,workers}
+│   ├── chat-service/                       ← Port 5007 (Phase 7: channels, messages, reactions)
 │   └── notification-service/               ← Empty placeholder (not implemented)
 │   (each service: src/{config,controllers,middlewares,models,routes,services,...}, app.ts, server.ts)
 │

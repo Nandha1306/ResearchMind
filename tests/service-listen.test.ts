@@ -127,7 +127,7 @@ describe("SEC-004 / RT-002: startHttpServer (packages/shared/lifecycle/listen.ts
   });
 
   test("every service starts through the helper (no bare app.listen)", () => {
-    for (const service of ["api-gateway", "auth-service", "workspace-service", "document-service", "task-service", "ai-service"]) {
+    for (const service of ["api-gateway", "auth-service", "workspace-service", "document-service", "task-service", "ai-service", "chat-service"]) {
       const source = fs.readFileSync(path.join(ROOT, "services", service, "src", "server.ts"), "utf8");
       assert.match(source, /startHttpServer\(/, service);
       assert.doesNotMatch(source, /app\.listen\(/, service);

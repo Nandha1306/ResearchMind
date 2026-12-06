@@ -296,6 +296,20 @@ export const aiSummarizeRateLimiter = rateLimit({
 });
 
 /**
+ * POST a chat message (Phase 7) -- 30 per minute per user. Enough for a fast
+ * conversation, too few to flood a channel. Every other chat route shares the
+ * general limit.
+ */
+export const chatMessageRateLimiter = rateLimit({
+  ...baseOptions,
+  windowMs: 60 * 1000,
+  limit: 30,
+  keyGenerator: userOrIpKey,
+  store: store("chat-message"),
+  handler: tooManyRequests("You're sending messages too quickly. Please wait a moment."),
+});
+
+/**
  * Every /api/auth route — 60 per minute per IP (SEC-021). Covers refresh,
  * /me and /logout, which had no limit; login and register also count here
  * but their own limits are stricter. A 429 on refresh does not sign the

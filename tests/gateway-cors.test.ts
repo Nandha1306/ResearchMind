@@ -140,6 +140,7 @@ describe("SEC-015: internal services send no CORS headers", () => {
     ["document-service", "../services/document-service/src/app"],
     ["task-service", "../services/task-service/src/app"],
     ["ai-service", "../services/ai-service/src/app"],
+    ["chat-service", "../services/chat-service/src/app"],
   ] as const) {
     test(`${name}: no Access-Control-Allow-Origin for a foreign origin`, async () => {
       const { default: app } = await import(modulePath);

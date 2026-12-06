@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+/*
+ * Phase 7 chat. The limits are shared with the Channel and Message models
+ * (services/chat-service/src/models) and the frontend, so they live here.
+ */
+export const MAX_MESSAGE_LENGTH = 4000;
+export const MAX_CHANNEL_NAME_LENGTH = 80;
+export const MAX_CHANNEL_DESCRIPTION_LENGTH = 500;
+/** Every channel counts, archived ones too (their names stay reserved). */
+export const MAX_CHANNELS_PER_WORKSPACE = 50;
+/** Distinct emojis on one message. */
+export const MAX_REACTIONS_PER_MESSAGE = 20;
+export const MAX_REACTION_LENGTH = 32;
+export const MESSAGE_PAGE_DEFAULT = 50;
+export const MESSAGE_PAGE_MAX = 100;
+export const DEFAULT_CHANNEL_NAME = "general";
+
+/** Lowercase words joined by single hyphens: "research-papers", "week-3". */
+export const CHANNEL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** A browser-generated id that makes a retried send safe (no double post). */
+export const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_:-]{8,64}$/;
+
+/**
+ * One emoji: pictographs plus their joiners, variation selectors, skin tones,
+ * keycaps and flags. Letters, digits on their own, text and markup are refused.
+ */
+export const EMOJI_PATTERN = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|⃣)+$/u;
+const HAS_PICTOGRAPH = /\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣/u;
+
+export const isValidEmoji = (value: string): boolean =>
+  value.length > 0 && value.length <= MAX_REACTION_LENGTH && EMOJI_PATTERN.test(value) && HAS_PICTOGRAPH.test(value);
+
+const channelNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1, "Channel name is required")
+  .max(MAX_CHANNEL_NAME_LENGTH, `Channel name cannot exceed ${MAX_CHANNEL_NAME_LENGTH} characters`)
+  .regex(CHANNEL_NAME_PATTERN, "Channel name may only contain lowercase letters, digits and single hyphens");
+
+const channelDescriptionSchema = z
+  .string()
+  .trim()
+  .max(
+    MAX_CHANNEL_DESCRIPTION_LENGTH,
+    `Channel description cannot exceed ${MAX_CHANNEL_DESCRIPTION_LENGTH} characters`
+  );
+
+const messageBodySchema = z
+  .string()
+  .trim()
+  .min(1, "Message cannot be empty")
+  .max(MAX_MESSAGE_LENGTH, `Message cannot exceed ${MAX_MESSAGE_LENGTH} characters`);
+
+export const createChannelSchema = z.object({
+  name: channelNameSchema,
+  description: channelDescriptionSchema.optional(),
+});
+
+export const updateChannelSchema = z
+  .object({
+    name: channelNameSchema.optional(),
+    description: channelDescriptionSchema.optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    message: "Nothing to update",
+  });
+
+export const sendMessageSchema = z.object({
+  body: messageBodySchema,
+  clientMessageId: z
+    .string()
+    .regex(CLIENT_MESSAGE_ID_PATTERN, "clientMessageId must be 8-64 letters, digits, '_', ':' or '-'"),
+});
+
+export const editMessageSchema = z.object({
+  body: messageBodySchema,
+});
+
+export const reactionSchema = z.object({
+  emoji: z.string().refine(isValidEmoji, "emoji must be a single emoji"),
+});
+
+export type CreateChannelInput = z.infer<typeof createChannelSchema>;
+export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
+export type SendMessageInput = z.infer<typeof sendMessageSchema>;

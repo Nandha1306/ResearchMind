@@ -15,6 +15,7 @@ import {
   aiAgentRateLimiter,
   aiReviewRateLimiter,
   authApiRateLimiter,
+  chatMessageRateLimiter,
   rateLimitRedis,
 } from "./middlewares/rate-limit.middleware";
 import { corsOriginAllowed } from "../../../packages/shared/http/cors-origins";
@@ -225,6 +226,12 @@ app.use(proxyTo("/api/documents", process.env.DOCUMENT_SERVICE_URL || "http://lo
 
 app.use("/api/tasks", authenticate, apiRateLimiter);
 app.use(proxyTo("/api/tasks", process.env.TASK_SERVICE_URL || "http://localhost:5004"));
+
+// Phase 7 chat: sending a message has its own per-user limit, ahead of the general one.
+app.use("/api/chat", authenticate);
+app.post("/api/chat/workspaces/:workspaceId/channels/:channelId/messages", chatMessageRateLimiter);
+app.use("/api/chat", apiRateLimiter);
+app.use(proxyTo("/api/chat", process.env.CHAT_SERVICE_URL || "http://localhost:5007"));
 
 /*
  * AI routes carry a real cost per call (Voyage embeddings + Groq/xAI tokens),

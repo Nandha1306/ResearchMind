@@ -18,7 +18,7 @@ import { test, describe } from "node:test";
 
 const ROOT = path.join(__dirname, "..");
 const readJson = (file: string) => JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8"));
-const SERVICES = ["api-gateway", "auth-service", "workspace-service", "document-service", "task-service", "ai-service"];
+const SERVICES = ["api-gateway", "auth-service", "workspace-service", "document-service", "task-service", "ai-service", "chat-service"];
 const BUILTIN = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
 const listTs = (dir: string): string[] =>

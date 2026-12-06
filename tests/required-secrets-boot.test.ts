@@ -111,3 +111,19 @@ describe("Wave 6 startup requirement: task-service INTERNAL_SERVICE_TOKEN (W6-SE
     assert.match(output, /INTERNAL_SERVICE_TOKEN is still set to a placeholder/);
   });
 });
+
+/*
+ * Phase 7: chat-service verifies access tokens and (from PR 2) serves an
+ * internal route for workspace-service, so it needs both secrets at startup.
+ */
+describe("Phase 7 startup requirement: chat-service secrets", () => {
+  for (const name of ["JWT_ACCESS_SECRET", "INTERNAL_SERVICE_TOKEN"]) {
+    test(`chat-service exits 1 without ${name}, naming the variable only`, async () => {
+      const { code, output, env } = await boot("chat-service", { [name]: undefined });
+      assert.strictEqual(code, 1, output);
+      assert.match(output, new RegExp(name));
+      const other = name === "JWT_ACCESS_SECRET" ? env.INTERNAL_SERVICE_TOKEN! : env.JWT_ACCESS_SECRET!;
+      assert.ok(!output.includes(other), "a secret value was printed");
+    });
+  }
+});
