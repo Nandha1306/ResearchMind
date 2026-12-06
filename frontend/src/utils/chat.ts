@@ -199,6 +199,9 @@ export const applyPresence = (online: readonly string[], userId: string, isOnlin
   return isOnline ? [...without, userId] : without;
 };
 
+/** The gateway could not reach chat-service (502/503/504). */
+export const CHAT_UNAVAILABLE_MESSAGE = "Team chat is not reachable right now. Please try again in a moment.";
+
 /**
  * What to tell the user about a failed chat request. Server messages are
  * shown for the statuses whose message is meant for the user (validation,
@@ -210,6 +213,7 @@ export const chatErrorMessage = (error: unknown, fallback = "Something went wron
   const message = typeof response?.data?.message === "string" ? response.data.message : null;
   if (!response) return "Could not reach the server. Check your connection and try again.";
   if (status === 429) return "You're sending too fast. Please wait a moment and try again.";
+  if (status === 502 || status === 503 || status === 504) return CHAT_UNAVAILABLE_MESSAGE;
   if (message && status !== undefined && [400, 403, 404, 409, 413].includes(status)) return message;
   return fallback;
 };

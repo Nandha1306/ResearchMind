@@ -204,7 +204,11 @@ export const ChatPage: React.FC = () => {
           </>
         ) : (
           <div className="flex-1 flex items-center justify-center text-[13px] text-text-muted">
-            {state.channelsStatus === "loading" ? "Loading channels…" : "No channel selected."}
+            {state.channelsStatus === "loading"
+              ? "Loading channels…"
+              : state.channelsStatus === "error"
+                ? (state.channelsError ?? "Could not load the channels.")
+                : "No channel selected."}
           </div>
         )}
       </section>

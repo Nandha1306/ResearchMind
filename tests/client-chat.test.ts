@@ -144,6 +144,9 @@ describe("chat helpers", () => {
     assert.strictEqual(chat.chatErrorMessage(err(409, "Channel name already taken")), "Channel name already taken");
     assert.strictEqual(chat.chatErrorMessage(err(500, "MongoServerError: E11000 at ...")), "Something went wrong. Please try again.");
     assert.match(chat.chatErrorMessage(err(429, "x")), /too fast/);
+    for (const status of [502, 503, 504]) {
+      assert.strictEqual(chat.chatErrorMessage(err(status, "Bad gateway")), chat.CHAT_UNAVAILABLE_MESSAGE, "chat-service down");
+    }
     assert.match(chat.chatErrorMessage(new Error("Network Error")), /Could not reach the server/);
   });
 
