@@ -110,19 +110,21 @@ export const editMessage = async (caller: ChatCaller, messageId: string, body: s
 /**
  * Delete: the author, or the workspace owner (moderation). The text, and the
  * reactions, are really removed; repeating the call is harmless.
+ * `changed` is false when it was already deleted (nothing to push).
  */
 export const deleteMessage = async (caller: ChatCaller, messageId: string) => {
   const message = await getMessageOr404(caller.workspaceId, messageId);
   if (message.authorId !== caller.userId && !caller.isOwner) {
     throw new AppError("You can only delete your own messages", 403);
   }
-  if (message.deletedAt) return message;
+  if (message.deletedAt) return { message, changed: false };
   const deleted = await Message.findOneAndUpdate(
-    { _id: message._id, workspaceId: caller.workspaceId },
+    { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null },
     { $set: { body: "", reactions: [], deletedAt: new Date() } },
     { returnDocument: "after", lean: true }
   );
-  return deleted ?? message;
+  // null: a concurrent delete got there first.
+  return deleted ? { message: deleted, changed: true } : { message, changed: false };
 };
 
 /**

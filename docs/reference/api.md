@@ -28,6 +28,7 @@ Contents:
 | `/api/tasks` | `TASK_SERVICE_URL`, `http://localhost:5004` | `authenticate` | general |
 | `/api/ai` | `AI_SERVICE_URL`, `http://localhost:5006` | `authenticate` | AI-specific, then general |
 | `/api/chat` (Phase 7) | `CHAT_SERVICE_URL`, `http://localhost:5007` | `authenticate` | `chat-message` on sending, then general |
+| `/socket.io/` WebSocket upgrades only (Phase 7, PR 2) | `CHAT_SERVICE_URL`, `http://localhost:5007` | none at the gateway: `Origin` check, then chat-service checks the access token in the Socket.IO handshake (§5d) | none (chat-service limits sockets per user and events per socket) |
 
 - **Paths are forwarded unchanged.** The proxy is mounted at the root, and each service mounts its router under the same `/api/...` prefix.
 - **The gateway parses no bodies.** It streams them through.
@@ -37,6 +38,7 @@ Contents:
 - **Upstream timeout (RT-003).** If an upstream service sends nothing (no response and no data) for `GATEWAY_UPSTREAM_IDLE_TIMEOUT_MS` (default 120 s), the gateway answers **504** `The service took too long to respond. Please try again.` The timer restarts on every chunk of data, so answer streams are not cut. The upstream may still complete the work after the 504.
 - **Security headers (SEC-008, SEC-017).** Gateway responses carry helmet's default headers including a `Content-Security-Policy` (`default-src 'self'` …). Swagger UI at `/api-docs` (only when `API_DOCS_ENABLED=true`, SEC-016) works under it. Upstream `X-Powered-By` headers are removed.
 - **CORS (SEC-015).** Only the gateway answers CORS. `CORS_ORIGIN` unset: any `http://localhost:<port>` or `http://127.0.0.1:<port>` origin (local development); set: exactly the listed origins. A disallowed origin gets no `Access-Control-Allow-Origin`. `*` or a malformed entry stops the gateway at startup.
+- **WebSockets (Phase 7, PR 2).** Upgrades bypass Express (no CORS middleware, path guard or limiters), so `services/api-gateway/src/realtime/chat-socket-proxy.ts` handles the server's `upgrade` event itself: only the exact path `/socket.io/` is proxied (anything else **404**); a present `Origin` must pass the `CORS_ORIGIN` allow-list (otherwise **403**; a request without `Origin` is not a browser and still needs a token); the client headers listed under W6-SEC-03 are removed; when either half of a proxied connection closes the other is closed too, and shutdown closes them all before the server. Plain HTTP requests to `/socket.io/` get the JSON 404.
 - **Unknown routes (ISS-041).** Any path that no proxy, `/health` or `/api-docs` handles, and any unknown route inside a service, answers **404** `{ "success": false, "message": "Route not found" }` (JSON; the path is not echoed). It used to be Express's HTML `Cannot GET …` page.
 
 ### 1.2 Authentication
@@ -263,7 +265,7 @@ All routes go through gateway `authenticate`, the general limiter, and workspace
 | `GET /api/workspaces/:workspaceId` | `workspaceId` | `{ success, data: Workspace }` | 404 `Workspace not found or access denied` (missing or not a member); 400 malformed id |
 | `GET /api/workspaces/:workspaceId/members` | `workspaceId` | `{ success, data: [{ userId, name, email, avatar? }] }`. Profiles come from auth-service `/internal/users/bulk`. **E-mail visibility (SEC-018, Wave 5):** the workspace owner sees every member's e-mail; any other member sees only their own, and `""` for everyone else. If the profile call fails, `name` is `"Researcher"` and `email` is `""` | 404 / 400 as above |
 
-| `DELETE /api/workspaces/:workspaceId/members/:userId` | — | `{ success, message: "Member removed", data: { removedUserId, tasksUnassigned } }`. **Owner only.** The removed user loses access on their next request to any service (membership is checked live). Their tasks in this workspace are unassigned through task-service (`tasksUnassigned` is `null` if that cleanup could not run; the removal stands) | 403 `Only the workspace owner can remove members`; **400** `The workspace owner cannot be removed` (including the owner removing themself); 404 `That user is not a member of this workspace`; 404 `Workspace not found or access denied` (caller not a member) |
+| `DELETE /api/workspaces/:workspaceId/members/:userId` | — | `{ success, message: "Member removed", data: { removedUserId, tasksUnassigned } }`. **Owner only.** The removed user loses access on their next request to any service (membership is checked live). Their tasks in this workspace are unassigned through task-service (`tasksUnassigned` is `null` if that cleanup could not run; the removal stands), and chat-service drops their live chat connections from the workspace (Phase 7; best effort, not reported) | 403 `Only the workspace owner can remove members`; **400** `The workspace owner cannot be removed` (including the owner removing themself); 404 `That user is not a member of this workspace`; 404 `Workspace not found or access denied` (caller not a member) |
 | `POST /api/workspaces/:workspaceId/members/:userId/readmit` | — | `{ success, message, data: { readmittedUserId } }`. **Owner only.** Lifts a removal: the user may join again with the **current** invite code | 403 `Only the workspace owner can re-admit members`; 404 `That user was not removed from this workspace`; 404 (caller not a member) |
 
 **Removal also rotates the invite code and blocks rejoining (SEC-010).** The removal, a new `inviteCode` and the record of the removed user are one atomic update. `POST /api/workspaces/join` then answers **404** `Invalid invite code` for the old code and **403** `You were removed from this workspace. Ask the workspace owner to re-admit you.` for the removed user with the new code, until the owner re-admits them.
@@ -426,7 +428,7 @@ All routes go through gateway `authenticate` and the shared `authenticate`. The 
 
 ### 4.7 Chat (Phase 7: `services/chat-service/src/routes/chat.routes.ts`, mounted at `/api/chat`)
 
-Every route is workspace-scoped. The chain is `authenticate` → `requireWorkspaceMember` (live check with workspace-service, §1.3: 400 malformed workspace id, 403 not a member, 503 check failed) → `validate(<schema>)` (`packages/validation/schemas/chat.schema.ts`). A channel or message id that does not exist **in this workspace** is **404** (`Channel not found`, `Message not found`), so ids of other workspaces reveal nothing. Live updates (Socket.IO) come in PR 2; until then clients reload.
+Every route is workspace-scoped. The chain is `authenticate` → `requireWorkspaceMember` (live check with workspace-service, §1.3: 400 malformed workspace id, 403 not a member, 503 check failed) → `validate(<schema>)` (`packages/validation/schemas/chat.schema.ts`). A channel or message id that does not exist **in this workspace** is **404** (`Channel not found`, `Message not found`), so ids of other workspaces reveal nothing. After each successful write the change is pushed live over Socket.IO (§5d); a replayed send and a repeated delete push nothing.
 
 **Channel** object: `{ _id, workspaceId, name, description, createdBy, isDefault, archivedAt, createdAt, updatedAt }`.
 **Message** object: `{ _id, workspaceId, channelId, authorId, body, clientMessageId, reactions: [{ emoji, userIds[] }], editedAt, deletedAt, createdAt, updatedAt }`. A deleted message keeps its place with `body: ""`, `reactions: []` and `deletedAt` set; the text is removed from the database.
@@ -607,6 +609,41 @@ The literature review generator (`services/ai-service/src/review/`) writes a rev
 
 ---
 
+## 5d. Socket.IO protocol: chat live updates (Phase 7, PR 2)
+
+`services/chat-service/src/realtime/` (`events.ts` names every event). Clients connect to the **gateway** with path `/socket.io` and **`transports: ["websocket"]`** (long-polling is disabled on the server). The socket only **receives** changes: every write goes through the REST routes of §4.7, which save and then push.
+
+**Handshake.** `auth: { token: <access token> }`. Refused with a `connect_error` whose message is `Authentication required` (no token), `Invalid or expired access token` (bad signature, expired, no `exp`, or no valid `userId`), or `Too many open connections. Close a tab and try again.` (10 sockets per user). When the token expires the server emits `session:expired` and disconnects (`io server disconnect`); the client reconnects with a fresh token and catches up with `GET …/messages?after=<cursor>` (§4.7).
+
+**Client → server.** Each takes a payload and an acknowledgement callback; the ack is `{ ok: true, data? }` or `{ ok: false, status, error }`.
+
+| Event | Payload | Success `data` | Refusals |
+|---|---|---|---|
+| `workspace:join` | `{ workspaceId }` | `{ workspaceId, online: userId[] }`. Membership is checked live (§1.3). A socket is in one workspace at a time: joining another leaves the previous one and its channel | 400 malformed payload (unknown keys too); 403 not a member; 503 check failed; 409 superseded by a later join |
+| `channel:join` | `{ channelId }` | `{ channelId }`. Membership is checked again; the channel is looked up in the joined workspace. One channel at a time per socket; archived channels can be joined (read-only) | 400; 409 `Join a workspace first`; 403; **404** `Channel not found` (also another workspace's channel); 503 |
+| `channel:leave` | — | — | — |
+| `typing` | `{ channelId }` (no ack) | Passed on to the others in that channel at most once per 2 s per socket; ignored unless the socket is in that channel | — |
+
+Every socket may send **30 client events per 10 s**; beyond that the ack is `{ ok: false, status: 429, error: "Too many requests. Please slow down." }` and `typing` is dropped. A payload over **16 KB** closes the connection. A socket that has not completed the handshake within 10 s is closed.
+
+**Server → client.**
+
+| Event | Room | Payload | Sent when |
+|---|---|---|---|
+| `message:new` | channel | `{ message }` | a message was posted (not for a replayed `clientMessageId`) |
+| `message:updated` | channel | `{ message }` | edited |
+| `message:deleted` | channel | `{ message }` (`body: ""`, `deletedAt` set) | deleted for the first time |
+| `reaction:updated` | channel | `{ _id, channelId, reactions }` | a reaction was toggled |
+| `channel:created` / `channel:updated` | workspace | `{ channel }` | created; renamed, described, archived or restored |
+| `typing` | channel, not the sender | `{ channelId, userId }` | see above |
+| `presence` | workspace | `{ workspaceId, userId, online }` | a user's first socket joins the workspace, or their last one leaves or disconnects (several tabs count once) |
+| `workspace:removed` | that user's sockets | `{ workspaceId }` | the owner removed them; the sockets have already left the workspace and channel rooms |
+| `session:expired` | that socket | — | the access token expired; the server disconnects next |
+
+**Removed members.** workspace-service calls `POST /internal/workspaces/:workspaceId/members/:userId/disconnect` on chat-service (§7) after a removal. If that call fails, the member still cannot rejoin (every join re-checks membership) but an already joined socket keeps receiving until it reconnects or its token expires.
+
+**One process.** Rooms and presence live in memory, so chat-service runs as a single instance (as in the free-tier plan). Several instances would need the Socket.IO Redis adapter.
+
 ## 6. Response object shapes
 
 These are raw Mongoose documents serialised to JSON, so they include `_id`, `createdAt`, `updatedAt` and `__v`.
@@ -643,6 +680,7 @@ These routes are mounted at `/internal` on each service. They are **not proxied 
 | POST | `/internal/documents/live` (document-service :5003) | shared `requireInternalServiceToken` | ai-service retrieval (query and search), once per request | `{ workspaceId, documentIds: string[] (≤ 200) }` | `{ success, data: { liveDocumentIds, liveDocuments } }`: `liveDocumentIds` are the ids that exist, are not deleted and belong to `workspaceId` (one batched query; unchanged). `liveDocuments: [{ id, name }]` was **added** in Wave 4 (ISS-029) with each document's original file name, used to label sources in the prompt. ai-service accepts responses with or without `liveDocuments`, so the two services can be deployed in either order. `Cache-Control: no-store`. Retrieval drops every other match; the session history uses the same route to redact sources of deleted documents | 400 malformed body |
 | GET | `/internal/documents/:id/text?workspaceId=&maxChars=&offset=` (document-service :5003, Phase 5; `offset` Phase 6) | shared `requireInternalServiceToken` | ai-service agent (`read_document`) and literature review (§5c), after the membership check | — | `{ success, data: { documentId, title, fileType, embeddingStatus, totalChars, offset, truncated, text } }`: at most `maxChars` characters (default 12,000, capped at 50,000) starting at `offset` (default 0), so long text is read page by page; `truncated` means text remains after this page. `Cache-Control: no-store` | 400 invalid `workspaceId` or `offset` (not a non-negative integer, or repeated); **404** missing or malformed id; **410** deleted; **403** other workspace (no text in any refusal). The public `/api/documents` routes never return `extractedText` |
 | POST | `/internal/workspaces/:workspaceId/members/:userId/unassign` (task-service :5004) | shared `requireInternalServiceToken` | workspace-service, after a member removal | — | `{ success, data: { unassigned: number } }`: that user's tasks in the workspace get `assigneeId: null` | 400 malformed ids |
+| POST | `/internal/workspaces/:workspaceId/members/:userId/disconnect` (chat-service :5007, Phase 7) | shared `requireInternalServiceToken` | workspace-service, after a member removal (3 s timeout; a failure is logged and the removal stands) | — | `{ success, data: { sockets: number } }`: that user's sockets leave the workspace's rooms and receive `workspace:removed` (§5d) | 400 malformed ids |
 | DELETE | `/internal/vectors/workspaces/:workspaceId/documents/:documentId` (ai-service :5006) | shared `requireInternalServiceToken` | document-service (delete, recovery sweep) | — | `{ success, data: { workspaceId, documentId, vectorsDeleted: true } }`. Idempotent | 400 `Invalid workspace or document id`; 500 on a Pinecone failure |
 
 The document-service middleware is `services/document-service/src/middlewares/internal-auth.middleware.ts`. The shared one is `packages/shared/auth/internal-auth.middleware.ts`.

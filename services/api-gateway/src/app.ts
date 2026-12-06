@@ -26,6 +26,7 @@ import { ACCESS_LOG_FORMAT } from "../../../packages/shared/http/access-log";
 import { readGatewayConfig } from "./config/gateway-config";
 import { readBoundedIntEnv } from "../../../packages/shared/config/bounded-env";
 import { notFoundHandler } from "../../../packages/shared/errors/error.middleware";
+import { createChatSocketUpgrade } from "./realtime/chat-socket-proxy";
 
 const app = express();
 
@@ -158,7 +159,7 @@ const stripUpstreamFingerprint = (proxyRes: any) => {
  * xfwd is off, and req.ip / TRUST_PROXY are evaluated on the incoming request
  * before this runs). The validated x-request-id is kept.
  */
-const CLIENT_HEADERS_NEVER_FORWARDED = [
+export const CLIENT_HEADERS_NEVER_FORWARDED = [
   "x-internal-token",
   "x-forwarded-for",
   "x-forwarded-host",
@@ -232,6 +233,17 @@ app.use("/api/chat", authenticate);
 app.post("/api/chat/workspaces/:workspaceId/channels/:channelId/messages", chatMessageRateLimiter);
 app.use("/api/chat", apiRateLimiter);
 app.use(proxyTo("/api/chat", process.env.CHAT_SERVICE_URL || "http://localhost:5007"));
+
+/**
+ * Chat live updates (Phase 7, PR 2): WebSocket upgrades on /socket.io/ go to
+ * chat-service. Upgrades bypass Express, so server.ts attaches this to the
+ * HTTP server's "upgrade" event; it checks the path and the Origin itself.
+ */
+export const chatSocketUpgrade = createChatSocketUpgrade({
+  target: process.env.CHAT_SERVICE_URL || "http://localhost:5007",
+  isAllowedOrigin,
+  strippedHeaders: CLIENT_HEADERS_NEVER_FORWARDED,
+});
 
 /*
  * AI routes carry a real cost per call (Voyage embeddings + Groq/xAI tokens),

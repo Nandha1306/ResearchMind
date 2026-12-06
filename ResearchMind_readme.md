@@ -31,7 +31,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Task Service | `services/task-service` | 5004 | Implemented |
 | AI Service (+ embedding worker) | `services/ai-service` | 5006 | Implemented |
 | Notification Service | `services/notification-service` | — | Not implemented (empty placeholder) |
-| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, messages, edit/delete and reactions; live updates not yet |
+| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, messages, edit/delete and reactions, live updates over Socket.IO (typing, presence); chat page not yet |
 | Frontend | `frontend` | 5173 | Implemented |
 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
@@ -291,7 +291,7 @@ This is **system-level prompt engineering**, not ad-hoc prompting.
 
 ## 6. System Architecture
 
-> **Target design.** The diagram below is the planned architecture. The ports `3000–3006`, the Chat and Notification services, Socket.io, Redis pub/sub, request-ID tracing and the notification mailer are **not implemented**. The real services and ports are API Gateway `5000`, Auth `5001`, Workspace `5002`, Document `5003`, Task `5004` and AI `5006`; see [Current Implementation Status](#current-implementation-status) and `docs/architecture/system-architecture.md`.
+> **Target design.** The diagram below is the planned architecture. The ports `3000–3006`, the Notification service, Redis pub/sub, request-ID tracing and the notification mailer are **not implemented**. The real services and ports are API Gateway `5000`, Auth `5001`, Workspace `5002`, Document `5003`, Task `5004`, AI `5006` and (Phase 7, in progress) Chat `5007` with Socket.IO; see [Current Implementation Status](#current-implementation-status) and `docs/architecture/system-architecture.md`.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -393,7 +393,7 @@ User: "Summarize today's meeting and create tasks"
 |---------|-----------|-----|
 | Runtime | Node.js 22 (TypeScript, `ts-node` in development) | V8 performance, huge ecosystem |
 | Framework | Express 5 | Minimal, flexible |
-| Real-time | Socket.io *(planned)* | WebSocket + fallbacks |
+| Real-time | Socket.IO 4 (chat-service, Phase 7) | WebSocket only (no long-polling fallback) |
 | Auth | jsonwebtoken + bcryptjs | Industry standard |
 | Validation | zod (`packages/validation`) | Declarative schema validation |
 | File handling | Multer + Cloudinary | Upload + CDN storage |
@@ -557,7 +557,7 @@ Roadmap / not yet implemented: separate `/content`, `/file` and `/status` endpoi
 
 ### 8.4 Chat Service — Port 5007 (Phase 7, in progress)
 
-> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.io will only push events (PR 2). No WebSocket server, channel UI, @mentions or agent posting exists yet. The rest of this subsection is the original design.
+> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). No channel UI, @mentions or agent posting exists yet. The rest of this subsection is the original design.
 
 Real-time team messaging with WebSocket.
 
@@ -1545,7 +1545,9 @@ Notif Service   → subscribes → "workspace:events" channel
 Embed Worker    → consumes   → "embed:queue" list
 ```
 
-### 14.5 WebSocket Rooms (Socket.io) — Roadmap / not yet implemented
+### 14.5 WebSocket Rooms (Socket.io) — Phase 7 (partly implemented)
+
+> **As implemented (PR 2).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket). There is no personal `user:<id>` room yet (planned for @mentions) and no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
 
 ```javascript
 // User joins their personal room on connect
@@ -1853,17 +1855,17 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 1 of 4]
+### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 2 of 4]
 **Goal:** Team can communicate in real time inside workspace.
 
 - [x] Chat Service with channel CRUD (PR 1; `#general` per workspace, archive instead of delete)
-- [ ] Socket.io rooms per channel
-- [ ] Real-time message send/receive
+- [x] Socket.io rooms per channel (PR 2; one workspace room and one channel room per socket)
+- [x] Real-time message send/receive (PR 2; sent over REST, pushed over Socket.IO)
 - [x] Cursor-based message pagination (PR 1; plus `after=` catch-up)
-- [ ] Typing indicators
-- [x] Emoji reactions (PR 1; REST toggle, live updates come with Socket.io)
+- [x] Typing indicators (PR 2)
+- [x] Emoji reactions (PR 1; pushed live since PR 2)
 - [ ] @mention detection → Redis pub/sub → notification
-- [ ] Online presence per workspace
+- [x] Online presence per workspace (PR 2; in memory, one chat process)
 - [ ] AI agent tool `post_channel_message` (moved here from Phase 5; needs channels)
 
 ✅ **Checkpoint:** Real-time messaging, @mentions trigger notifications.
