@@ -644,6 +644,8 @@ Every socket may send **30 client events per 10 s**; beyond that the ack is `{ o
 
 **Removed members.** workspace-service calls `POST /internal/workspaces/:workspaceId/members/:userId/disconnect` on chat-service (§7) after a removal. If that call fails, the member still cannot rejoin (every join re-checks membership) but an already joined socket keeps receiving until it reconnects or its token expires.
 
+**The client.** The Team Chat page (`frontend/src/lib/chat-socket.ts`, PR 3) follows this protocol: after every (re)connection it joins `workspace:join` and `channel:join` again (rooms do not survive a reconnect), then fetches the newest page and `after=<cursor of its newest message>` to catch up. A refused token or `session:expired` renews the token through the shared refresh coordinator and connects again, at most twice in a row without success.
+
 **One process.** Rooms and presence live in memory, so chat-service runs as a single instance (as in the free-tier plan). Several instances would need the Socket.IO Redis adapter.
 
 ## 6. Response object shapes

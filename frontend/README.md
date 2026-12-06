@@ -20,6 +20,7 @@ The frontend client provides the user interface for researchers to log in, regis
 - Notes (Phase 5): "New note" on the Documents page (Markdown, four note types) and a read-only note viewer.
 - Meeting Notes page (`/dashboard/meeting-notes`): structured summary and "create tasks from action items" (bulk task creation).
 - Kanban board (`/dashboard/tasks`) with drag and drop (`@dnd-kit`), task detail modal with subtasks and activity.
+- Team Chat page (`/dashboard/chat`, Phase 7): the workspace's channels (`#general` first, archived ones folded away), messages with hardened Markdown that keeps line breaks, edit and delete (the author; the owner deletes too), emoji reactions, create, rename, describe, archive and restore channels (the creator or the owner; never `#general`), who is typing and who is online. Writes go through `api/chat.api.ts`; live changes come over Socket.IO (`lib/chat-socket.ts`: WebSocket only, through the gateway). A send shows at once as "Sending…" and carries a `clientMessageId`, so Retry never posts it twice. When the access token expires the server ends the socket; the client renews the token, reconnects, joins its rooms again and fetches what it missed (`after=`). Page state is a pure reducer in `utils/chat-state.ts`; helpers in `utils/chat.ts`; the name and length rules mirror the server (`lib/validations/chat.schema.ts`).
 - Placeholder pages only (not yet implemented): Sources, Analytics, Report Drafter, Settings. "Forgot password" and "Continue with Google" are shown as "coming soon" and do nothing.
 - Global state management using Zustand and server-state caching with React Query (`@tanstack/react-query`).
 - API requests dispatched to the API Gateway via `axios`.
@@ -35,7 +36,7 @@ frontend/
 │   ├── hooks/                # React Query hooks (documents, AI query, ...)
 │   ├── layouts/              # Layout components
 │   ├── lib/                  # Query client, session and token-refresh helpers
-│   ├── pages/                # Login, Register, Overview, Documents, Kanban, Semantic Search, Meeting Summarizer, Create Workspace
+│   ├── pages/                # Login, Register, Overview, Documents, Kanban, Semantic Search, Meeting Summarizer, Agent, Literature Review, Team Chat, Create Workspace
 │   ├── routes/               # AppRouter.tsx (routes), ProtectedRoute.tsx
 │   ├── store/                # Zustand stores (auth.store.ts, workspace.store.ts)
 │   ├── types/                # TypeScript types
