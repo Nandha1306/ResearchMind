@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from "react";
+import React, { useState, useEffect, useEffectEvent, useId } from "react";
 import { getTaskById, getTaskActivities, getWorkspaceTasks, updateTask, createTask, deleteTask } from "../../api/task.api";
 import { useWorkspaceMembers } from "../../hooks/useWorkspaceMembers";
 import { useIsWorkspaceOwner } from "../../hooks/useWorkspaceRole";
@@ -87,6 +87,11 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const [showConfirmClose, setShowConfirmClose] = useState<boolean>(false);
   const [deletingTask, setDeletingTask] = useState<boolean>(false);
 
+  // Effect Events: the effects below call the parent's latest callbacks
+  // without re-running (and re-fetching) when the parent passes new ones.
+  const reportTaskGone = useEffectEvent((id: string) => onTaskDeleted(id));
+  const closeFromEscape = useEffectEvent(() => handleModalCloseAttempt());
+
   // Fetch Task Details, Subtasks, and Activity History
   useEffect(() => {
     if (!isOpen || !taskId || !workspaceId) {
@@ -141,7 +146,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
       } catch (err: any) {
         if (err.response?.status === 404) {
           setError("This task no longer exists.");
-          if (taskId) onTaskDeleted(taskId);
+          if (taskId) reportTaskGone(taskId);
         } else if (err.response?.status === 403) {
           setError("You do not have access to this workspace.");
         } else {
@@ -159,12 +164,12 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isOpen) {
-        handleModalCloseAttempt();
+        closeFromEscape();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, hasUnsavedChanges]);
+  }, [isOpen]);
 
   // Track Field Changes for Unsaved Protection
   const handleTitleChange = (val: string) => {

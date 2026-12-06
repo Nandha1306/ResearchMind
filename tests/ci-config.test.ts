@@ -30,9 +30,9 @@ const REPORT_OR_CLEANUP = new Set([
 /** Actions whose SHA could not be verified would be listed here (A-16 fallback); none are. */
 const UNPINNED_RESIDUAL: string[] = [];
 const PINNED: Record<string, { sha: string; tag: string }> = {
-  "actions/checkout": { sha: "11d5960a326750d5838078e36cf38b85af677262", tag: "v4.4.0" },
-  "actions/setup-node": { sha: "49933ea5288caeca8642d1e84afbd3f7d6820020", tag: "v4.4.0" },
-  "actions/upload-artifact": { sha: "ea165f8d65b6e75b540449e92b4886f43607fa02", tag: "v4.6.2" },
+  "actions/checkout": { sha: "3d3c42e5aac5ba805825da76410c181273ba90b1", tag: "v7.0.1" },
+  "actions/setup-node": { sha: "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", tag: "v7.2.0" },
+  "actions/upload-artifact": { sha: "cf430e030ddbb5b0abf93d22962f4752f3646cd9", tag: "v7.0.2" },
 };
 
 /** Every npm install spelling (install, i, in, …, isntall, add) and audit fix. */

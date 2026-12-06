@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { postLoginDestination } from "../../utils/navigation";
@@ -23,7 +23,8 @@ export const RegisterForm: React.FC = () => {
   const {
     register,
     handleSubmit,
-    watch,
+    getValues,
+    control,
     formState: { errors },
   } = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -35,7 +36,8 @@ export const RegisterForm: React.FC = () => {
     },
   });
 
-  const passwordVal = watch("password");
+  // useWatch, not watch(): it subscribes like a hook, so React Compiler can memoize the form.
+  const passwordVal = useWatch({ control, name: "password" });
 
   const onSubmit = async (data: RegisterInput) => {
     setIsLoading(true);
@@ -107,7 +109,7 @@ export const RegisterForm: React.FC = () => {
                 required
                 className="w-full h-10 pl-10 pr-4 bg-card border border-border rounded-md text-[14px] text-foreground placeholder-muted-foreground/60 focus:border-primary focus:ring-[3px] focus:ring-primary/15 outline-none transition-all"
                 onChange={(e) => {
-                  const currentName = watch("name") || "";
+                  const currentName = getValues("name") || "";
                   const lastName = currentName.split(" ").slice(1).join(" ");
                   register("name").onChange({
                     target: {
@@ -134,7 +136,7 @@ export const RegisterForm: React.FC = () => {
                 placeholder="Kumar"
                 className="w-full h-10 pl-10 pr-4 bg-card border border-border rounded-md text-[14px] text-foreground placeholder-muted-foreground/60 focus:border-primary focus:ring-[3px] focus:ring-primary/15 outline-none transition-all"
                 onChange={(e) => {
-                  const currentName = watch("name") || "";
+                  const currentName = getValues("name") || "";
                   const firstName = currentName.split(" ")[0] || "";
                   register("name").onChange({
                     target: {
