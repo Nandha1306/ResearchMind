@@ -89,7 +89,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {showHeader ? (
           <Avatar name={authorName} />
         ) : (
-          <span className="hidden group-hover:block text-[10px] text-text-muted pt-1 text-right">{timeOf(message.createdAt)}</span>
+          <span className="hidden group-hover:flex justify-end whitespace-nowrap text-[10px] text-text-muted pt-1">
+            {timeOf(message.createdAt)}
+          </span>
         )}
       </div>
 
