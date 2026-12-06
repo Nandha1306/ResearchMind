@@ -140,6 +140,43 @@ describe("Graceful shutdown", () => {
     await streamClosed; // the open stream was actually cut
   });
 
+  test("Phase 7: beforeServerClose runs first (e.g. closing WebSockets), then the server closes, then the steps", async () => {
+    const server = http.createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const order: string[] = [];
+    const { exited, exit } = exitPromise();
+    const shutdown = createShutdownHandler({
+      serviceName: "test",
+      server,
+      beforeServerClose: () => void order.push(`before (listening: ${server.listening})`),
+      steps: [{ name: "mongodb", close: () => void order.push(`mongodb (listening: ${server.listening})`) }],
+      exit,
+    });
+    await shutdown("SIGTERM");
+    assert.strictEqual(await exited, 0);
+    assert.deepStrictEqual(order, ["before (listening: true)", "mongodb (listening: false)"]);
+  });
+
+  test("Phase 7: a failing beforeServerClose still closes the server and runs the steps, exit 1", async () => {
+    const server = http.createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const order: string[] = [];
+    const { exited, exit } = exitPromise();
+    const shutdown = createShutdownHandler({
+      serviceName: "test",
+      server,
+      beforeServerClose: () => {
+        throw new Error("boom");
+      },
+      steps: [{ name: "mongodb", close: () => void order.push("mongodb") }],
+      exit,
+    });
+    await shutdown("SIGTERM");
+    assert.strictEqual(await exited, 1);
+    assert.deepStrictEqual(order, ["mongodb"]);
+    assert.strictEqual(server.listening, false);
+  });
+
   test("a failing step does not skip later steps, and the exit code is 1", async () => {
     const order: string[] = [];
     const { exited, exit } = exitPromise();

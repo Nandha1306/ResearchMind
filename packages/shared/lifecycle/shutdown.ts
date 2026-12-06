@@ -9,6 +9,13 @@ export interface ShutdownOptions {
   serviceName: string;
   /** HTTP server to stop accepting connections first (omit for workers). */
   server?: Server;
+  /**
+   * Runs before the server is closed, e.g. to close WebSockets: upgraded
+   * connections are not closed by the server's grace period and would hold
+   * server.close() open until the hard timeout. A failure is reported like a
+   * failed step.
+   */
+  beforeServerClose?: () => unknown | Promise<unknown>;
   /** Run in order after the server stops (e.g. stop worker, then DB, then Redis). */
   steps?: ShutdownStep[];
   /** Hard limit before forcing exit(1). */
@@ -42,7 +49,7 @@ const closeServer = (server: Server, graceMs: number): Promise<void> =>
  * Build the shutdown routine. Returned separately from signal wiring so it can
  * be unit-tested without sending real signals.
  *
- * Order: stop accepting HTTP traffic (in-flight requests get `serverGraceMs`)
+ * Order: beforeServerClose (if any) -> stop accepting HTTP traffic (in-flight requests get `serverGraceMs`)
  * -> run steps in order -> exit(0). Every step runs even if an earlier one
  * fails; any failure, or exceeding `timeoutMs`, exits with code 1 so the
  * failure is visible to the supervisor. A second call while shutting down
@@ -81,6 +88,15 @@ export const createShutdownHandler = (options: ShutdownOptions) => {
     }, timeoutMs);
 
     let failed = false;
+
+    if (options.beforeServerClose) {
+      try {
+        await options.beforeServerClose();
+      } catch (error) {
+        failed = true;
+        console.error(`[${serviceName}] shutdown step "before server close" failed: ${(error as Error)?.message}`);
+      }
+    }
 
     if (server) {
       await closeServer(server, serverGraceMs);
