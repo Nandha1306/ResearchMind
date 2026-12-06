@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useId } from "react";
 import { useNavigate } from "react-router-dom";
-import { Brain, Sun, Moon, LogOut, Building2, UserPlus, KeyRound, Plus, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Sun, Moon, LogOut, Building2, UserPlus, KeyRound, Plus, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { BrandLogo } from "../components/brand/BrandLogo";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useAuthStore } from "../store/auth.store";
 import { useSignOut } from "../hooks/useSignOut";
@@ -120,9 +121,7 @@ export const CreateWorkspacePage: React.FC = () => {
       {/* Top Header Bar */}
       <header className="h-16 border-b border-border-default flex items-center justify-between px-6 bg-bg-surface shrink-0">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-accent-primary flex items-center justify-center text-white">
-            <Brain className="w-5 h-5" />
-          </div>
+          <BrandLogo size={32} />
           <span className="font-extrabold text-[15px] tracking-wider text-text-primary uppercase">
             ResearchMind
           </span>

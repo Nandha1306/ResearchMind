@@ -3,11 +3,14 @@ import { test, describe, before } from "node:test";
 import "./helpers/test-env";
 import {
   applyCitations,
+  arxivIdOf,
   assembleReview,
   assignLabels,
   baseLabel,
   buildComparisonTable,
   buildReferences,
+  completeCard,
+  fixSpacingAccents,
   surname,
   tableCell,
   verifyQuotes,
@@ -17,6 +20,14 @@ import {
 import { splitIntoParts } from "../services/ai-service/src/review/paper-reader";
 import { paperCardSchema, themesSchema, type PaperCard } from "../services/ai-service/src/review/review.schemas";
 import { generateReviewSchema } from "../packages/validation/schemas/ai.schema";
+import {
+  buildCardPrompt,
+  buildFramePrompt,
+  buildMergePrompt,
+  buildPartNotesPrompt,
+  buildSectionPrompt,
+} from "../services/ai-service/src/review/review.prompts";
+import { PAPER_CARD_PROMPT_VERSION } from "../services/ai-service/src/review/review.config";
 
 /*
  * Phase 6, PR 1: the deterministic parts of the literature review -- what
@@ -65,6 +76,86 @@ describe("citation labels", () => {
       { card: card({ authors: ["R. Kumar", "D", "E"], year: "2023" }), fileTitle: "3" },
     ]);
     assert.deepStrictEqual(labels, ["Kumar et al., 2023a", "Lee, 2021", "Kumar et al., 2023b"]);
+  });
+});
+
+describe("completing a card from the paper's text", () => {
+  // As pdf-parse extracts the first page of real arXiv papers.
+  const RAG_PAGE = "Retrieval-Augmented Generation for\nKnowledge-Intensive NLP Tasks\nPatrick Lewis\nAbstract\n...\narXiv:2005.11401v4 [cs.CL] 12 Apr 2021\n";
+  const DPR_PAGE = "Dense Passage Retrieval\nVladimir Karpukhin, Barlas O˘guz\narXiv:2004.04906v3  [cs.CL]  30 Sep 2020";
+
+  test("the paper's own arXiv stamp gives its id and first-submission year; references to other papers do not", () => {
+    assert.deepStrictEqual(arxivIdOf(RAG_PAGE), { id: "2005.11401", year: "2020" }, "2005 = May 2020, not the v4 date (2021)");
+    assert.deepStrictEqual(arxivIdOf(DPR_PAGE), { id: "2004.04906", year: "2020" });
+    assert.deepStrictEqual(arxivIdOf("arXiv:2310.11511v1 [cs.CL] 17 Oct 2023"), { id: "2310.11511", year: "2023" });
+    assert.deepStrictEqual(arxivIdOf("x arXiv:1706.03762v7 [cs.LG] y"), { id: "1706.03762", year: "2017" });
+    assert.deepStrictEqual(arxivIdOf("arXiv:2403.01234v2 [stat.ML] 4 Mar 2024"), { id: "2403.01234", year: "2024" }, "subject classes with a dot");
+    for (const text of [
+      "Language models are few-shot learners. arXiv preprint arXiv:2005.14165.", // a reference: no version, no class
+      "arXiv:1611.09268 [cs], November 2016.",
+      "arXiv:2013.01234v1 [cs.CL]", // month 13
+      "arXiv:hep-th/9901001v1 [hep-th]", // old-style id
+      "no stamp at all",
+    ]) {
+      assert.strictEqual(arxivIdOf(text), null, text);
+    }
+  });
+
+  test("a missing year and venue come from the arXiv id; a printed year or venue is kept", () => {
+    const filled = completeCard(card({ authors: ["Patrick Lewis", "Ethan Perez", "Aleksandra Piktus"] }), RAG_PAGE);
+    assert.strictEqual(filled.year, "2020");
+    assert.strictEqual(filled.venue, "arXiv:2005.11401");
+    assert.strictEqual(baseLabel(filled, "rag.pdf"), "Lewis et al., 2020", "no more n.d.");
+    const stampDate = completeCard(card({ year: "2021", venue: "" }), RAG_PAGE);
+    assert.deepStrictEqual([stampDate.year, stampDate.venue], ["2020", "arXiv:2005.11401"], "the stamp's version date (2021) is replaced");
+    for (const venue of ["arXiv", "Preprint / arXiv", "arXiv preprint.", "(preprint)"]) {
+      const onlyArxiv = completeCard(card({ year: "2021", venue }), RAG_PAGE);
+      assert.deepStrictEqual([onlyArxiv.year, onlyArxiv.venue], ["2020", "arXiv:2005.11401"], venue);
+    }
+    const printed = completeCard(card({ year: "NeurIPS 2020", venue: "NeurIPS" }), "arXiv:2105.11401v1 [cs.CL] 1 May 2021");
+    assert.deepStrictEqual([printed.year, printed.venue], ["NeurIPS 2020", "NeurIPS"], "a real venue keeps its year");
+    const venueNoYear = completeCard(card({ year: "", venue: "Findings of ACL" }), RAG_PAGE);
+    assert.deepStrictEqual([venueNoYear.year, venueNoYear.venue], ["2020", "Findings of ACL"]);
+    const none = completeCard(card({ year: "forthcoming" }), "no stamp");
+    assert.deepStrictEqual([none.year, none.venue], ["forthcoming", ""], "nothing is invented without a stamp");
+  });
+
+  test("accents split off their letters by the PDF text are put back in names and titles", () => {
+    assert.strictEqual(fixSpacingAccents("Barlas O˘guz"), "Barlas Oğuz");
+    assert.strictEqual(fixSpacingAccents("Heinrich K¨uttler"), "Heinrich Küttler");
+    assert.strictEqual(fixSpacingAccents("Ren´e Fran¸cois"), "René François");
+    assert.strictEqual(fixSpacingAccents("Tim Rocktäschel"), "Tim Rocktäschel", "already composed: unchanged");
+    assert.strictEqual(fixSpacingAccents("2 ´ 3"), "2 ´ 3", "an accent not before a letter is left alone");
+    const fixed = completeCard(card({ title: "Caf´e study", authors: ["Barlas O˘guz"] }), DPR_PAGE);
+    assert.deepStrictEqual([fixed.title, fixed.authors[0]], ["Café study", "Barlas Oğuz"]);
+  });
+});
+
+describe("prompt rules against misread numbers and widened claims (card version 2)", () => {
+  const NONCE = "n0nce";
+  test("reading: numbers keep their labels, unclear table numbers are left out, training and evaluation data apart, no year from arXiv", () => {
+    for (const prompt of [buildCardPrompt(NONCE, "whole"), buildCardPrompt(NONCE, "beginning"), buildPartNotesPrompt(NONCE)]) {
+      assert.match(prompt, /Tables lost their layout/);
+      assert.match(prompt, /otherwise leave that number out/);
+      assert.match(prompt, /Trained on: \.\.\.; evaluated on: \.\.\./);
+      assert.match(prompt, /Do NOT take it from an arXiv stamp/);
+      assert.match(prompt, /trained, fine-tuned or kept fixed/);
+    }
+    const merge = buildMergePrompt(NONCE);
+    assert.match(merge, /Never move a number to another model, dataset or metric/);
+    assert.match(merge, /Data a paper only trains on is not an evaluation result/);
+  });
+
+  test("writing: results only on datasets the card reports, claims no wider than the card", () => {
+    for (const prompt of [buildSectionPrompt(NONCE, null), buildFramePrompt(NONCE, "rag")]) {
+      assert.match(prompt, /Report a result on a dataset only if that paper's card gives a result on that dataset/);
+      assert.match(prompt, /Keep every claim exactly as narrow as the card states it/);
+      assert.match(prompt, /never pair a number with another label/);
+    }
+  });
+
+  test("stored cards of the old prompt are not reused", () => {
+    assert.strictEqual(PAPER_CARD_PROMPT_VERSION, 2);
   });
 });
 

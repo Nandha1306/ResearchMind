@@ -50,7 +50,7 @@ let aiApp: { url: string; close: () => Promise<void> };
 let stub: { url: string; close: () => Promise<void> };
 let isMember = true;
 let docReads: Array<{ id: string; offset: number; maxChars: number }> = [];
-let llmCalls: Array<{ kind: string; params: any; opts: any }> = [];
+let llmCalls: Array<{ kind: string; params: any; opts: any; provider: "primary" | "backup" }> = [];
 let behaviour: {
   failPart?: boolean;
   failFallback?: boolean;
@@ -58,11 +58,19 @@ let behaviour: {
   rejectJsonMode?: boolean;
   holdSection?: () => void;
   /** Answer calls of `kind` with a provider rate limit, `times` times. */
-  rateLimit?: { kind: string; times: number; status: 413 | 429; headers: Record<string, string>; message?: string };
+  rateLimit?: { kind: string; times: number; status: 413 | 429; headers: Record<string, string>; message?: string; provider?: "primary" | "backup" };
+  /** Every backup call fails with a 500. */
+  failBackup?: boolean;
+  /** A section on the main provider streams one piece, then the connection breaks. */
+  breakSectionMidway?: boolean;
   /** A part call answered with a 413 that is NOT a rate limit (really too large). */
   tooLargePart?: boolean;
   /** Worst case for the prompt budgets: every card field at its maximum, one theme of all papers, long sections. */
   worstCase?: boolean;
+  /** The next N whole-paper card replies are unusable (prose instead of JSON, or a cut-off reply). */
+  badReplies?: { left: number; kind: "prose" | "cut_off" };
+  /** Fields the model's card has instead of cardFor's, per paper id. */
+  cardOverride?: Record<string, Record<string, unknown>>;
 } = {};
 let reviewLlmRef: { sleep: (ms: number, signal: AbortSignal) => Promise<void> };
 /** Waits the review asked for (reviewLlm.sleep is replaced; no real waiting). */
@@ -125,12 +133,30 @@ const maxCard = (paperId: string) => ({
   quotes: Array.from({ length: 6 }, () => "q ".repeat(200)),
 });
 
-const fakeLlm = async (params: any, opts: any) => {
+const fakeFor = (provider: "primary" | "backup") => async (params: any, opts: any) => {
   const kind = kindOf(params);
-  llmCalls.push({ kind, params, opts });
-  if (behaviour.rateLimit && behaviour.rateLimit.kind === kind && behaviour.rateLimit.times > 0) {
+  llmCalls.push({ kind, params, opts, provider });
+  if (provider === "backup" && behaviour.failBackup) throw Object.assign(new Error("backup down"), { status: 500 });
+  if (kind === "whole" && behaviour.badReplies && behaviour.badReplies.left > 0) {
+    behaviour.badReplies.left--;
+    return behaviour.badReplies.kind === "prose"
+      ? { choices: [{ message: { role: "assistant", content: "Sure! Here is the card you asked for." }, finish_reason: "stop" }] }
+      : { choices: [{ message: { role: "assistant", content: '{"title": "Paper' }, finish_reason: "length" }] };
+  }
+  if (
+    behaviour.rateLimit &&
+    behaviour.rateLimit.kind === kind &&
+    (behaviour.rateLimit.provider ?? "primary") === provider &&
+    behaviour.rateLimit.times > 0
+  ) {
     behaviour.rateLimit.times--;
     throw groqRateLimit(behaviour.rateLimit.status, behaviour.rateLimit.headers, behaviour.rateLimit.message);
+  }
+  if (kind === "section" && provider === "primary" && behaviour.breakSectionMidway) {
+    return (async function* () {
+      yield { choices: [{ delta: { content: "Half a sentence " } }] };
+      throw Object.assign(new Error("connection reset"), { name: "APIConnectionError" });
+    })();
   }
   if (kind === "part" && behaviour.tooLargePart) {
     throw Object.assign(new Error("413 Request Entity Too Large"), { status: 413, error: { message: "payload too large" } });
@@ -153,11 +179,11 @@ const fakeLlm = async (params: any, opts: any) => {
   }
   switch (kind) {
     case "part":
-      if (behaviour.failPart) throw Object.assign(new Error("upstream 500 with secret sk-live-abcdefghijklmnop"), { status: 500 });
+      if (behaviour.failPart && provider === "primary") throw Object.assign(new Error("upstream 500 with secret sk-live-abcdefghijklmnop"), { status: 500 });
       return json({ ...cardFor(paperIdIn(params)), quotes: [] });
     case "merge":
     case "whole":
-      return json(cardFor(paperIdIn(params)));
+      return json({ ...cardFor(paperIdIn(params)), ...behaviour.cardOverride?.[paperIdIn(params)] });
     case "fallback":
       if (behaviour.failFallback) throw Object.assign(new Error("still down"), { status: 503 });
       return json(cardFor(paperIdIn(params)));
@@ -183,6 +209,9 @@ const fakeLlm = async (params: any, opts: any) => {
   }
 };
 
+const fakeLlm = fakeFor("primary");
+const fakeBackup = fakeFor("backup");
+
 const parseSse = (raw: string) =>
   raw
     .split("\n\n")
@@ -200,8 +229,8 @@ const review = (body: unknown, auth: string | null = `Bearer ${token}`, signal?:
     signal,
   });
 
-const runReview = async (documentIds: string[], focus?: string) => {
-  const res = await review({ workspaceId: WS, documentIds, ...(focus ? { focus } : {}) });
+const runReview = async (documentIds: string[], focus?: string, extra: Record<string, unknown> = {}) => {
+  const res = await review({ workspaceId: WS, documentIds, ...(focus ? { focus } : {}), ...extra });
   assert.strictEqual(res.status, 200);
   return parseSse(await res.text());
 };
@@ -290,6 +319,7 @@ before(async () => {
 
   const llm = await import("../services/ai-service/src/review/review.llm");
   llm.reviewLlm.complete = fakeLlm;
+  llm.reviewLlm.completeBackup = fakeBackup;
   realSleep = llm.reviewLlm.sleep;
   reviewLlmRef = llm.reviewLlm;
 
@@ -320,6 +350,7 @@ beforeEach(() => {
   findOneFilters = [];
   delete process.env.REVIEW_MAX_PAPERS;
   delete process.env.REVIEW_RATE_LIMIT_WAITS;
+  for (const name of ["BACKUP_LLM_API_KEY", "BACKUP_LLM_MODEL", "BACKUP_LLM_BASE_URL", "BACKUP_LLM_LABEL", "BACKUP_LLM_REASONING_EFFORT"]) delete process.env[name];
   sleeps = [];
   reviewLlmRef.sleep = async (ms: number) => {
     sleeps.push(ms);
@@ -404,6 +435,44 @@ describe("POST /api/ai/generate-review: a full review", () => {
     assert.strictEqual(run.llmCalls, 6);
     assert.deepStrictEqual(run.papers.map((p: any) => [p.paperId, p.coverage, p.cached]), [["P1", "full", false], ["P2", "full", false]]);
     assert.deepStrictEqual(run.papers[0].card.quotes, [QUOTE], "the invented quote was dropped");
+  });
+
+  test("one unusable reply (prose, or cut off) is asked for once more; the paper is still read in full", async () => {
+    for (const kind of ["prose", "cut_off"] as const) {
+      llmCalls = [];
+      saved = [];
+      cardStore = new Map();
+      behaviour.badReplies = { left: 1, kind };
+      const done = doneOf(await runReview([D1, D2]));
+      assert.strictEqual(done.status, "completed", kind);
+      assert.deepStrictEqual(llmCalls.filter((c) => c.kind === "whole").length, 3, `${kind}: one extra card call`);
+      assert.deepStrictEqual(saved[0].papers.map((p: any) => p.coverage), ["full", "full"], `${kind}: no fallback`);
+    }
+  });
+
+  test("two unusable replies in a row: the full read fails and the paper falls back", async () => {
+    behaviour.badReplies = { left: 2, kind: "prose" };
+    const done = doneOf(await runReview([D1, D2]));
+    assert.strictEqual(done.status, "completed");
+    assert.deepStrictEqual(llmCalls.map((c) => c.kind).slice(0, 4), ["whole", "whole", "fallback", "whole"]);
+    assert.deepStrictEqual(saved[0].papers.map((p: any) => p.coverage), ["partial", "full"]);
+  });
+
+  test("no year printed: the label, references and stored card get the arXiv year; split accents are put back", async () => {
+    const original = docs[D2];
+    docs[D2] = { title: "lee.pdf", fileType: "pdf", text: `A second paper. ${QUOTE} It uses SVMs.\narXiv:2004.04906v3 [cs.CL] 30 Sep 2020` };
+    behaviour.cardOverride = { P2: { year: "", venue: "", authors: ["Barlas O˘guz", "Ann Lee"] } };
+    try {
+      const events = await runReview([D1, D2]);
+      assert.deepStrictEqual(events.find((e) => e.event === "themes")!.data.labels, { P1: "Author1, 2023", P2: "Oğuz and Lee, 2020" });
+      const md: string = doneOf(events).markdown;
+      assert.match(md, /- \*\*\[Oğuz and Lee, 2020\]\*\* Barlas Oğuz, Ann Lee \(2020\)\. \*Paper P2\*\. arXiv:2004\.04906/);
+      assert.doesNotMatch(md, /n\.d\.|˘/);
+      const stored = [...cardStore.values()].map((entry) => entry.card).find((c) => c.title === "Paper P2");
+      assert.deepStrictEqual([stored.year, stored.venue, stored.authors[0]], ["2020", "arXiv:2004.04906", "Barlas Oğuz"], "stored completed");
+    } finally {
+      docs[D2] = original;
+    }
   });
 
   test("the review retries itself (SDK retries off); JSON calls ask for JSON mode; gpt-oss thinks briefly; each call type has its output budget", async () => {
@@ -822,6 +891,176 @@ describe("prompt budgets and retry helpers (pure)", () => {
     assert.ok(excerpts.every((e) => e.text.length <= 1_000));
     assert.ok(sectionExcerpts(sections, 100).every((e) => e.text.length <= 200 && e.text.length > 150));
     assert.deepStrictEqual(sectionExcerpts([{ title: "Short", body: "Tiny." }], 4_000), [{ theme: "Short", text: "Tiny." }]);
+  });
+});
+
+describe("backup AI provider (allowBackupProvider)", () => {
+  const configureBackup = (extra: Record<string, string> = {}) => {
+    process.env.BACKUP_LLM_API_KEY = "test-backup-key";
+    process.env.BACKUP_LLM_MODEL = "gemini-test-lite";
+    Object.assign(process.env, extra);
+  };
+  const backupCalls = () => llmCalls.filter((call) => call.provider === "backup");
+
+  test("without the user's consent the backup is never called, even when configured (privacy)", async () => {
+    configureBackup();
+    behaviour.rateLimit = { kind: "part", times: 99, status: 429, headers: { "retry-after": "575" }, message: TPD_USED_UP };
+    const events = await runReview([DLONG, D1]);
+    assert.strictEqual(backupCalls().length, 0, "paper text went to the backup without consent");
+    assert.strictEqual(events.find((e) => e.event === "error")!.data.code, "LLM_QUOTA_EXCEEDED");
+    assert.strictEqual(saved[0].allowBackupProvider, false);
+    assert.strictEqual(saved[0].backupModel, null);
+  });
+
+  test("allowed but not configured: the main provider only (waits as before)", async () => {
+    behaviour.rateLimit = { kind: "part", times: 1, status: 429, headers: { "retry-after": "7" } };
+    const events = await runReview([DLONG, D1], undefined, { allowBackupProvider: true });
+    assert.strictEqual(backupCalls().length, 0);
+    assert.deepStrictEqual(sleeps, [7_000]);
+    assert.strictEqual(events.filter((e) => e.event === "provider_switch").length, 0);
+    assert.strictEqual(doneOf(events).status, "completed");
+  });
+
+  test("the main provider is rate limited: no wait, the call moves to the backup, which takes the next calls while the main one rests", async () => {
+    configureBackup();
+    behaviour.rateLimit = { kind: "part", times: 1, status: 429, headers: { "retry-after": "30" } };
+    const events = await runReview([DLONG, D1], undefined, { allowBackupProvider: true });
+    assert.deepStrictEqual(sleeps, [], "no waiting when a backup is available");
+    const switches = events.filter((e) => e.event === "provider_switch").map((e) => e.data);
+    assert.deepStrictEqual(switches, [{ provider: "backup", label: "Google Gemini", reason: "busy", paperId: "P1" }]);
+    assert.strictEqual(events.filter((e) => e.event === "rate_limited").length, 0);
+    const primary = llmCalls.filter((call) => call.provider === "primary");
+    assert.deepStrictEqual(primary.map((call) => call.kind), ["part"], "only the refused call went to the main provider");
+    const kinds = new Set(backupCalls().map((call) => call.kind));
+    for (const kind of ["part", "merge", "whole", "themes", "section", "frame"]) assert.ok(kinds.has(kind), `backup did not get ${kind}`);
+    for (const call of backupCalls()) {
+      assert.strictEqual(call.params.model, "gemini-test-lite");
+      assert.strictEqual(call.params.reasoning_effort, undefined, "gpt-oss settings are not sent to the backup");
+      assert.ok(call.params.max_tokens >= (call.kind === "section" ? 1_200 : 8_192), `${call.kind} output budget`);
+    }
+    assert.strictEqual(backupCalls().find((call) => call.kind === "section")!.params.max_tokens, 1_200, "sections keep their length");
+    const readBy = events.filter((e) => e.event === "paper_done").map((e) => [e.data.paperId, e.data.readBy]);
+    assert.deepStrictEqual(readBy, [["P1", "backup"], ["P2", "backup"]]);
+    assert.strictEqual(doneOf(events).status, "completed");
+    assert.strictEqual(saved[0].allowBackupProvider, true);
+    assert.strictEqual(saved[0].backupModel, "gemini-test-lite");
+    assert.strictEqual(saved[0].backupLabel, "Google Gemini");
+    assert.strictEqual(saved[0].backupCalls, backupCalls().length);
+    assert.deepStrictEqual(saved[0].papers.map((p: any) => p.readBy), ["backup", "backup"]);
+    assert.ok(
+      [...cardStore.keys()].every((key) => JSON.parse(key).aiModel === "gemini-test-lite"),
+      "cards are stored under the model that wrote them"
+    );
+  });
+
+  test("cards written by the backup are reused by a later review, even one that does not allow the backup (nothing is sent)", async () => {
+    configureBackup();
+    behaviour.rateLimit = { kind: "part", times: 1, status: 429, headers: { "retry-after": "30" } };
+    await runReview([DLONG, D1], undefined, { allowBackupProvider: true });
+    llmCalls = [];
+    const events = await runReview([DLONG, D1]);
+    assert.strictEqual(backupCalls().length, 0);
+    const done = events.filter((e) => e.event === "paper_done").map((e) => [e.data.cached, e.data.readBy]);
+    assert.deepStrictEqual(done, [[true, "backup"], [true, "backup"]]);
+    assert.strictEqual(saved[1].backupModel, "gemini-test-lite", "the review records that the backup read its papers");
+  });
+
+  test("a main-provider error (after its retries) also moves the call; reason 'error'", async () => {
+    configureBackup();
+    behaviour.failPart = true;
+    const events = await runReview([DLONG, D1], undefined, { allowBackupProvider: true });
+    assert.deepStrictEqual(sleeps, [500, 1_000, 2_000], "the main provider's own short retries first");
+    assert.strictEqual(events.find((e) => e.event === "provider_switch")!.data.reason, "error");
+    assert.strictEqual(count("fallback"), 0, "the backup read the paper in full instead");
+    assert.strictEqual(events.find((e) => e.event === "paper_done" && e.data.paperId === "P1")!.data.coverage, "full");
+  });
+
+  test("a section that already streamed text is not repeated on the backup (the client has the text)", async () => {
+    configureBackup();
+    behaviour.breakSectionMidway = true;
+    const events = await runReview([D1, D2], undefined, { allowBackupProvider: true });
+    assert.strictEqual(backupCalls().filter((call) => call.kind === "section").length, 0);
+    assert.strictEqual(events.find((e) => e.event === "error")!.data.code, "LLM_UNAVAILABLE");
+  });
+
+  test("the backup's quota is used up too: the review stops with LLM_QUOTA_EXCEEDED", async () => {
+    configureBackup();
+    behaviour.rateLimit = { kind: "part", times: 99, status: 429, headers: { "retry-after": "30" } };
+    // The backup's first call is refused with a long wait.
+    const original = reviewLlmRef as any;
+    const backupBefore = original.completeBackup;
+    original.completeBackup = async (params: any, opts: any) => {
+      llmCalls.push({ kind: kindOf(params), params, opts, provider: "backup" });
+      throw groqRateLimit(429, { "retry-after": "900" }, "Quota exceeded for requests per day. Please try again in 15m.");
+    };
+    try {
+      const events = await runReview([DLONG, D1], undefined, { allowBackupProvider: true });
+      assert.strictEqual(events.find((e) => e.event === "error")!.data.code, "LLM_QUOTA_EXCEEDED");
+      assert.strictEqual(backupCalls().length, 1);
+    } finally {
+      original.completeBackup = backupBefore;
+    }
+  });
+
+  test("the main provider is tried again once its rest is over ('recovered')", async () => {
+    configureBackup();
+    const { completeJson, createProviderRoute } = await import("../services/ai-service/src/review/review.llm");
+    const { themesSchema } = await import("../services/ai-service/src/review/review.schemas");
+    const switches: Array<[string, string]> = [];
+    const route = createProviderRoute({ allowBackup: true, onSwitch: (to, reason) => switches.push([to, reason]) });
+    route.current = "backup";
+    route.primaryRestUntil = Date.now() - 1;
+    await completeJson(themesSchema, {
+      system: "You are ResearchMind's literature review planner.",
+      user: "cards",
+      maxTokens: 3000,
+      signal: new AbortController().signal,
+      operation: "test",
+      route,
+    });
+    assert.deepStrictEqual(switches, [["primary", "recovered"]]);
+    assert.deepStrictEqual(llmCalls.map((call) => call.provider), ["primary"]);
+    assert.deepStrictEqual(route.answered, { primary: 1, backup: 0 });
+  });
+
+  test("BACKUP_LLM_REASONING_EFFORT is sent to the backup; an invalid value is ignored", async () => {
+    configureBackup({ BACKUP_LLM_REASONING_EFFORT: "none" });
+    behaviour.rateLimit = { kind: "whole", times: 1, status: 429, headers: {} };
+    await runReview([D1, D2], undefined, { allowBackupProvider: true });
+    assert.ok(backupCalls().every((call) => call.params.reasoning_effort === "none"));
+    const { backupLlm } = await import("../services/ai-service/src/config/backup-llm");
+    process.env.BACKUP_LLM_REASONING_EFFORT = "turbo";
+    assert.strictEqual(backupLlm()!.reasoningEffort, null);
+  });
+
+  test("backupLlm: needs a key and a model; Gemini by default; a label for other endpoints", async () => {
+    const { backupLlm, GEMINI_OPENAI_BASE_URL } = await import("../services/ai-service/src/config/backup-llm");
+    assert.strictEqual(backupLlm(), null);
+    process.env.BACKUP_LLM_API_KEY = "k";
+    assert.strictEqual(backupLlm(), null, "a key without a model is off");
+    process.env.BACKUP_LLM_MODEL = "m";
+    assert.deepStrictEqual([backupLlm()!.baseURL, backupLlm()!.label], [GEMINI_OPENAI_BASE_URL, "Google Gemini"]);
+    process.env.BACKUP_LLM_BASE_URL = "https://llm.example.com/v1";
+    assert.strictEqual(backupLlm()!.label, "the backup AI provider");
+    process.env.BACKUP_LLM_LABEL = "Example AI";
+    assert.strictEqual(backupLlm()!.label, "Example AI");
+  });
+
+  test("allowBackupProvider must be a boolean", async () => {
+    const res = await review({ workspaceId: WS, documentIds: [D1, D2], allowBackupProvider: "yes" });
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(llmCalls.length, 0);
+  });
+
+  test("GET /api/ai/review-options: the backup's name only (no model, key or URL); null without one; 401 without a token", async () => {
+    const get = (auth: string | null = `Bearer ${token}`) =>
+      fetch(`${aiApp.url}/api/ai/review-options`, { headers: auth ? { Authorization: auth } : {} });
+    assert.strictEqual((await get(null)).status, 401);
+    assert.deepStrictEqual((await (await get()).json()).data, { backupProvider: null });
+    configureBackup();
+    const raw = await (await get()).text();
+    assert.deepStrictEqual(JSON.parse(raw).data, { backupProvider: { label: "Google Gemini" } });
+    assert.doesNotMatch(raw, /gemini-test-lite|test-backup-key|googleapis/);
   });
 });
 

@@ -29,11 +29,12 @@ const CARD_FIELDS = `{
 }`;
 
 const CARD_RULES = `Field meanings:
-- title, authors, year, venue: the paper's own bibliographic details, as printed in it.
+- title, authors, venue: the paper's own bibliographic details, as printed in it.
+- year: the publication year printed with the venue, conference or journal name, or in a copyright line. Do NOT take it from an arXiv stamp or identifier (that is handled separately); leave it empty if no such year is printed.
 - problem: the question or problem the paper addresses.
-- method: the technique, model, algorithm or study design it uses.
-- dataset: the data, participants or experimental setup it uses.
-- results: its main findings, with the numbers it reports.
+- method: the technique, model, algorithm or study design it uses. Say precisely which components are trained, fine-tuned or kept fixed, and at which stage (pre-training, fine-tuning, inference).
+- dataset: the data, participants or experimental setup it uses. Keep training data and evaluation data apart, e.g. "Trained on: ...; evaluated on: ...".
+- results: its main findings, with the numbers it reports. Give every number together with the model or variant, the dataset (and split) and the metric it belongs to, as the paper labels them.
 - advantages: strengths of the approach that the paper shows or claims.
 - limitations: weaknesses, threats to validity or future work the paper states.
 - quotes: up to 3 short sentences (at most 300 characters each) that support the fields above, copied EXACTLY, character for character, from the text.
@@ -41,8 +42,9 @@ const CARD_RULES = `Field meanings:
 Rules:
 1. Use ONLY the text provided. Do not use outside knowledge about the paper or its authors.
 2. If a field is not covered by the text, return an empty string (or an empty list). Never guess.
-3. Be specific and concise: at most about 120 words per field.
-4. Return valid JSON only, without Markdown code fences or explanations.`;
+3. Tables lost their layout in this text: a row of numbers and its column headings may be far apart. Report a number from a table only when the text makes certain which model, dataset, split and metric it belongs to; otherwise leave that number out. The same goes for a number whose meaning in running text is unclear.
+4. Be specific and concise: at most about 120 words per field.
+5. Return valid JSON only, without Markdown code fences or explanations.`;
 
 /** Notes from one part of a paper (full read, map step). */
 export const buildPartNotesPrompt = (nonce: string) => `
@@ -51,7 +53,7 @@ You are ResearchMind's research paper reader. You are given ONE PART of a resear
 ${CARD_FIELDS}
 
 ${CARD_RULES}
-5. Other parts are read separately: report only what appears in this part.
+6. Other parts are read separately: report only what appears in this part.
 
 ${UNTRUSTED_RULE(nonce)}
 `;
@@ -65,11 +67,14 @@ ${CARD_FIELDS}
 Rules:
 1. Use ONLY the notes provided. Do not add outside knowledge.
 2. Combine the parts: keep the specific details (methods, datasets, numbers) and remove repetition.
-3. Prefer the bibliographic details from the first part when parts disagree.
-4. quotes: choose up to 3 of the quotes in the notes, copied unchanged. Do not write new quotes.
-5. If no part covers a field, return an empty string (or an empty list).
-6. At most about 120 words per field.
-7. Return valid JSON only, without Markdown code fences or explanations.
+3. Keep every number with the model or variant, dataset (and split) and metric the notes give it. Never move a number to another model, dataset or metric. If parts give different numbers for the same thing, or a number has no clear label, leave it out.
+4. dataset: keep training data and evaluation data apart ("Trained on: ...; evaluated on: ..."). Data a paper only trains on is not an evaluation result.
+5. method: keep exactly which components are trained, fine-tuned or kept fixed, and at which stage.
+6. Prefer the bibliographic details from the first part when parts disagree.
+7. quotes: choose up to 3 of the quotes in the notes, copied unchanged. Do not write new quotes.
+8. If no part covers a field, return an empty string (or an empty list).
+9. At most about 120 words per field.
+10. Return valid JSON only, without Markdown code fences or explanations.
 
 ${UNTRUSTED_RULE(nonce)}
 `;
@@ -206,6 +211,14 @@ export const sectionExcerpts = (sections: Array<{ title: string; body: string }>
   return sections.map(({ title, body }) => ({ theme: title, text: cut(body, each) }));
 };
 
+/**
+ * Writing rules shared by the section and frame passes: a claim keeps the
+ * exact scope the card gives it.
+ */
+const FAITHFUL_RULES = (first: number) => `${first}. Report a result on a dataset only if that paper's card gives a result on that dataset. Data a paper is only trained on is not a result ("Trained on: ..." in the card).
+${first + 1}. Keep every claim exactly as narrow as the card states it. Do not turn a statement about one component, stage or setting into one about the whole method: a component kept fixed does not mean the whole model is fixed, and a fine-tuning cost is not a training cost.
+${first + 2}. Copy numbers with the model, dataset and metric the card gives them; never pair a number with another label.`;
+
 const focusLine = (focus: string | null) =>
   focus ? `The review's focus, set by the user: "${focus.replace(/["\r\n]/g, " ")}".` : "The user set no particular focus.";
 
@@ -243,6 +256,7 @@ Rules:
 3. Cite a paper with its id in square brackets right after the claim it supports, e.g. "... reached 94% accuracy [P1]" or "[P1, P3]". Cite only ids from the cards. Every factual sentence needs a citation.
 4. Write 2 to 4 paragraphs of GitHub Flavored Markdown. Do not write a heading, a list of references or a conclusion for the whole review.
 5. Academic, neutral tone.
+${FAITHFUL_RULES(6)}
 
 ${UNTRUSTED_RULE(nonce)}
 `;
@@ -266,6 +280,7 @@ Rules:
 4. Use ONLY the cards and sections. Cite papers with their ids in square brackets, e.g. [P2] or [P1, P4]. Cite only ids from the cards.
 5. Values are GitHub Flavored Markdown without headings.
 6. Return valid JSON only, without Markdown code fences or explanations.
+${FAITHFUL_RULES(7)}
 
 ${UNTRUSTED_RULE(nonce)}
 `;

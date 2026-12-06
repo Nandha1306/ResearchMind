@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Sun, Moon } from "lucide-react";
+import { BrandLogo } from "../brand/BrandLogo";
 
 interface AuthLayoutProps {
   children: React.ReactNode;
@@ -85,9 +86,7 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({ children }) => {
       >
         {/* Top Section: Logo */}
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center font-bold text-white text-[18px]">
-            R
-          </div>
+          <BrandLogo size={32} />
           <span className="text-[17px] font-semibold text-foreground">ResearchMind</span>
         </div>
 

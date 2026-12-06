@@ -1,6 +1,7 @@
 import type {
   CitationReport,
   ReviewCoverage,
+  ReviewReadBy,
   ReviewRecord,
   ReviewStatus,
   ReviewStreamEvent,
@@ -96,6 +97,7 @@ export const toReviewEvent = (name: string, data: unknown): ReviewStreamEvent | 
             year: typeof d.year === "string" && d.year ? d.year : null,
             coverage: asCoverage(d.coverage),
             cached: d.cached === true,
+            readBy: d.readBy === "backup" || d.readBy === "both" ? d.readBy : "primary",
           }
         : {
             type: "paper_done",
@@ -106,6 +108,17 @@ export const toReviewEvent = (name: string, data: unknown): ReviewStreamEvent | 
           };
     case "stage":
       return d.stage === "themes" || d.stage === "frame" ? { type: "stage", stage: d.stage } : null;
+    case "provider_switch": {
+      if (d.provider !== "primary" && d.provider !== "backup") return null;
+      const reason = d.reason === "busy" || d.reason === "error" ? d.reason : "recovered";
+      return {
+        type: "provider_switch",
+        provider: d.provider,
+        label: asString(d.label).slice(0, 60) || null,
+        reason,
+        paperId: asString(d.paperId) || null,
+      };
+    }
     case "rate_limited": {
       const seconds = typeof d.seconds === "number" && Number.isFinite(d.seconds) && d.seconds > 0 ? Math.ceil(d.seconds) : null;
       return seconds ? { type: "rate_limited", seconds, paperId: asString(d.paperId) || null } : null;
@@ -225,6 +238,8 @@ export interface ReviewPaperView {
   year: string | null;
   coverage: ReviewCoverage | null;
   cached: boolean;
+  /** Which provider read it (null until it is read). */
+  readBy: ReviewReadBy | null;
   label: string | null;
   skipMessage: string | null;
 }
@@ -244,6 +259,10 @@ export interface ReviewView {
   focus: string;
   papers: ReviewPaperView[];
   stage: ReviewStage | null;
+  /** The provider writing now; "backup" while the main one is busy. */
+  provider: "primary" | "backup";
+  /** The backup's name ("Google Gemini") once it was used. */
+  backupLabel: string | null;
   /** Waiting for the AI provider's per-minute limit (cleared by the next event). */
   waiting: { seconds: number; paperId: string | null } | null;
   themes: ReviewTheme[];
@@ -275,6 +294,7 @@ const waitingPaper = (paperId: string, documentId: string, name: string): Review
   year: null,
   coverage: null,
   cached: false,
+  readBy: null,
   label: null,
   skipMessage: null,
 });
@@ -288,6 +308,8 @@ export const emptyReviewView = (
   focus: focus.trim(),
   papers: selection.map((paper, index) => waitingPaper(`P${index + 1}`, paper.documentId, paper.name)),
   stage: null,
+  provider: "primary",
+  backupLabel: null,
   waiting: null,
   themes: [],
   labels: {},
@@ -354,11 +376,14 @@ const applyProgressEvent = (view: ReviewView, event: Exclude<ReviewStreamEvent, 
               year: event.year,
               coverage: event.coverage,
               cached: event.cached,
+              readBy: event.readBy,
             }
           : { ...paper, status: "skipped", skipMessage: event.message }
       );
     case "stage":
       return { ...view, stage: event.stage };
+    case "provider_switch":
+      return { ...view, provider: event.provider, backupLabel: event.label ?? view.backupLabel };
     case "themes":
       return {
         ...view,
@@ -425,6 +450,7 @@ export const viewFromReviewRecord = (record: ReviewRecord, names: Record<string,
         year: paper.card?.year || null,
         coverage: paper.coverage,
         cached: paper.cached,
+        readBy: paper.readBy ?? "primary",
         label: paper.label || null,
       };
     }
@@ -439,6 +465,7 @@ export const viewFromReviewRecord = (record: ReviewRecord, names: Record<string,
     ...emptyReviewView([], record.focus ?? ""),
     title: record.title,
     papers: views,
+    backupLabel: record.backupLabel ?? null,
     themes: (record.themes ?? []).map((theme, index) => ({ key: `t${index + 1}`, ...theme })),
     labels: Object.fromEntries(papers.filter((p) => p.label).map((p) => [p.paperId, p.label])),
     markdown: record.markdown ?? "",
@@ -482,7 +509,14 @@ export const COVERAGE_LABELS: Record<ReviewCoverage, string> = {
 };
 
 /** One line about a paper's state in the progress list. */
-export const describePaper = (paper: ReviewPaperView): string => {
+export const describePaper = (paper: ReviewPaperView, backupLabel: string | null = null): string => {
+  const state = paperState(paper);
+  if (paper.status !== "done" || !paper.readBy || paper.readBy === "primary") return state;
+  const name = backupLabel || "the backup AI provider";
+  return `${state} · ${paper.readBy === "both" ? "partly read" : "read"} by ${name}`;
+};
+
+const paperState = (paper: ReviewPaperView): string => {
   switch (paper.status) {
     case "waiting":
       return "Waiting";
@@ -501,6 +535,11 @@ export const describePaper = (paper: ReviewPaperView): string => {
 /** What the review is doing now, for the status line. */
 export const describeStage = (view: ReviewView): string => {
   if (view.finished) return view.status === "completed" ? "Finished" : "Stopped";
+  const stage = currentStage(view);
+  return view.provider === "backup" ? `${stage} · using ${view.backupLabel || "the backup AI provider"}` : stage;
+};
+
+const currentStage = (view: ReviewView): string => {
   if (view.waiting) {
     const where = view.waiting.paperId ? ` (paper ${view.waiting.paperId})` : "";
     return `Waiting about ${view.waiting.seconds} s for the AI provider's per-minute limit${where}`;

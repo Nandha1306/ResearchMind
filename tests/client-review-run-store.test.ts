@@ -180,6 +180,19 @@ describe("review run store: a review keeps running away from its page", () => {
     assert.strictEqual(store.getState().run!.view.title, "Stored");
   });
 
+  test("the backup provider is allowed only when the user ticked it", async () => {
+    const first = store.getState().start(WS, SELECTION, "");
+    await tick();
+    assert.strictEqual("allowBackupProvider" in streams[0].request, false, "unticked: not even false is sent");
+    store.getState().stop();
+    await first;
+    const second = store.getState().start(WS, SELECTION, "", true);
+    await tick();
+    assert.strictEqual(streams[1].request.allowBackupProvider, true);
+    store.getState().stop();
+    await second;
+  });
+
   test("an invalid selection or no workspace: an error view, no request", async () => {
     await store.getState().start(WS, SELECTION.slice(0, 1), "");
     assert.match(store.getState().run!.view.error!.message, /at least 2/i);
@@ -226,6 +239,15 @@ describe("review run store: wiring", () => {
     const sidebar = read("components", "layout", "Sidebar.tsx");
     assert.match(sidebar, /useReviewRunStore/);
     assert.match(sidebar, /review in progress/);
+  });
+
+  test("the 'papers are public' checkbox: off by default, shown only when a backup is configured", () => {
+    const page = read("pages", "LiteratureReviewPage.tsx");
+    assert.match(page, /const \[allowBackup, setAllowBackup\] = useState\(false\)/);
+    assert.match(page, /\{review\.backupProvider && \(/);
+    assert.match(page, /may use this text to improve its/);
+    const hook = read("hooks", "useLiteratureReview.ts");
+    assert.match(hook, /allowBackupProvider && backupProvider !== null/, "never sent when the server offers no backup");
   });
 
   test("stored reviews cannot be opened while a review is written", () => {
