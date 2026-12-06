@@ -1601,7 +1601,7 @@ Each workspace has its own Pinecone namespace. Vectors from one team are complet
 
 ### Page Routes
 
-> **As implemented** (`frontend/src/routes/AppRouter.tsx`): `/login`, `/register`, `/create-workspace`, `/dashboard` (overview), `/dashboard/documents`, `/dashboard/ai-researcher` (AI Q&A, also `/app/workspace/:id/search`), `/dashboard/agent` (AI agent, Phase 5), `/dashboard/meeting-notes`, `/dashboard/tasks` (Kanban). `/dashboard/sources`, `/dashboard/analytics`, `/dashboard/literature-review`, `/dashboard/report-drafter` and `/dashboard/settings` are placeholder pages. Chat, progress dashboard and account settings pages do not exist. The list below is the original design.
+> **As implemented** (`frontend/src/routes/AppRouter.tsx`): `/login`, `/register`, `/create-workspace`, `/dashboard` (overview), `/dashboard/documents`, `/dashboard/ai-researcher` (AI Q&A, also `/app/workspace/:id/search`), `/dashboard/agent` (AI agent, Phase 5), `/dashboard/meeting-notes`, `/dashboard/tasks` (Kanban), `/dashboard/literature-review` (literature review, Phase 6). `/dashboard/sources`, `/dashboard/analytics`, `/dashboard/report-drafter` and `/dashboard/settings` are placeholder pages. Chat, progress dashboard and account settings pages do not exist. The list below is the original design.
 
 ```
 /                               Landing + login

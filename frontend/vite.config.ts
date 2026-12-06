@@ -19,5 +19,13 @@ export default defineConfig(({ mode }) => {
         "pdfjs-dist": reactPdfPdfjsDir(),
       },
     },
+    optimizeDeps: {
+      // The dev server's dependency optimizer bundles the worker's CODE for
+      // `pdfjs-dist/build/pdf.worker.min.mjs?url` instead of its URL, so the
+      // module has no default export and opening a PDF crashed the page in
+      // `npm run dev` (builds were fine). pdfjs-dist is ESM, so it is served
+      // as it is; react-pdf still is pre-bundled and imports it from there.
+      exclude: ["pdfjs-dist"],
+    },
   };
 });

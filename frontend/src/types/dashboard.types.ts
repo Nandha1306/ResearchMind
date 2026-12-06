@@ -9,9 +9,13 @@ export interface StatCardProps {
 
 export interface InsightCardProps {
   title: string;
+  /** Plain text (no Markdown); shown in at most four lines. */
   description: string;
   timestamp: string;
-  impactMetric: string;
+  /** The figure in the side box, e.g. "5". */
+  metricValue: string;
+  /** What the figure counts, e.g. "sources used". */
+  metricLabel: string;
   ctaText?: string;
   onCtaClick?: () => void;
 }

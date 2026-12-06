@@ -14,6 +14,7 @@ import type { DocumentItem } from "../types/document.types";
 import { Plus, FileText, Sparkles, AlertCircle, X, NotebookPen } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { ListTruncatedNotice } from "../components/ui/ListTruncatedNotice";
+import { ViewerErrorBoundary } from "../components/documents/ViewerErrorBoundary";
 
 // ARC-011: react-pdf and pdf.js load only when a PDF is opened.
 const PdfViewerModal = lazy(() =>
@@ -229,13 +230,19 @@ export const DocumentsPage: React.FC = () => {
 
       {/* 5. In-App Viewers: PDF, or a note */}
       {selectedDocument && (
-        <Suspense fallback={null}>
-          {selectedDocument.fileType === "note" ? (
-            <NoteViewerModal document={selectedDocument} onClose={() => setSelectedDocument(null)} />
-          ) : (
-            <PdfViewerModal document={selectedDocument} onClose={() => setSelectedDocument(null)} />
-          )}
-        </Suspense>
+        <ViewerErrorBoundary
+          key={selectedDocument._id}
+          name={selectedDocument.originalName}
+          onClose={() => setSelectedDocument(null)}
+        >
+          <Suspense fallback={null}>
+            {selectedDocument.fileType === "note" ? (
+              <NoteViewerModal document={selectedDocument} onClose={() => setSelectedDocument(null)} />
+            ) : (
+              <PdfViewerModal document={selectedDocument} onClose={() => setSelectedDocument(null)} />
+            )}
+          </Suspense>
+        </ViewerErrorBoundary>
       )}
     </div>
   );

@@ -8,6 +8,7 @@ import { fetchWorkspaceSessions } from "../api/ai.api";
 import type { AISessionHistoryItem } from "../utils/sse";
 import { StatCard } from "../components/dashboard/StatCard";
 import { InsightCard } from "../components/dashboard/InsightCard";
+import { answerPreview } from "../utils/citations";
 import { UploadDocumentModal } from "../components/documents/UploadDocumentModal";
 import { useUploadDocument } from "../hooks/useDocuments";
 import {
@@ -60,10 +61,12 @@ export const OverviewPage: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto w-full">
+    // A container: the layout follows this page's own width, which depends on
+    // the sidebar and the context panel being open, not on the window's width.
+    <div className="@container p-4 sm:p-6 space-y-6 max-w-7xl mx-auto w-full">
       {/* 1. Header greeting & quick action buttons */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="space-y-1.5">
+      <div className="flex flex-col @3xl:flex-row @3xl:items-center @3xl:justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-bg text-accent-primary text-[10px] font-bold border border-accent-primary/20">
             <Sparkles className="w-3.5 h-3.5 text-accent-primary" />
             <span>AI Research Workspace Active</span>
@@ -76,7 +79,7 @@ export const OverviewPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Button
             onClick={() => setIsUploadModalOpen(true)}
             className="bg-bg-surface border border-border-default hover:bg-bg-elevated text-text-primary text-[12px] font-semibold h-9 px-4 rounded-lg flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
@@ -96,7 +99,7 @@ export const OverviewPage: React.FC = () => {
       </div>
 
       {/* 2. Real Key Metric Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-5">
         <StatCard
           icon={<Database className="w-4 h-4 text-accent-primary" />}
           label="Sources Indexed"
@@ -122,13 +125,14 @@ export const OverviewPage: React.FC = () => {
         <div className="w-full">
           <InsightCard
             title={latestSession.query}
-            description={latestSession.answer}
+            description={answerPreview(latestSession.answer, 360)}
             timestamp={new Date(latestSession.createdAt).toLocaleDateString(undefined, {
               month: 'short',
               day: 'numeric',
               year: 'numeric'
             })}
-            impactMetric={`${latestSession.sources?.length || 0} Citations`}
+            metricValue={String(latestSession.sources?.length || 0)}
+            metricLabel={latestSession.sources?.length === 1 ? "source used" : "sources used"}
             ctaText="Ask AI Researcher"
             onCtaClick={() => navigate("/dashboard/ai-researcher")}
           />
@@ -155,9 +159,9 @@ export const OverviewPage: React.FC = () => {
       )}
 
       {/* 4. Real Workspace Profile & Quick Access */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 @3xl:grid-cols-3 gap-6 items-start">
         {/* Workspace Metadata Details */}
-        <div className="lg:col-span-2 bg-bg-surface border border-border-default rounded-xl p-5 space-y-4">
+        <div className="@3xl:col-span-2 bg-bg-surface border border-border-default rounded-xl p-5 space-y-4">
           <div>
             <h3 className="text-base font-semibold text-text-primary">
               Workspace Information — {currentWorkspace?.name || "Active Workspace"}
@@ -167,7 +171,7 @@ export const OverviewPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[12px]">
+          <div className="grid grid-cols-1 @sm:grid-cols-2 gap-4 text-[12px]">
             <div className="p-3 bg-bg-elevated border border-border-subtle rounded-lg space-y-1">
               <span className="block font-semibold text-text-muted text-[10px] uppercase tracking-wider">
                 WORKSPACE ID
@@ -215,7 +219,7 @@ export const OverviewPage: React.FC = () => {
         </div>
 
         {/* Workspace Quick Actions */}
-        <div className="lg:col-span-1 bg-bg-surface border border-border-default rounded-xl p-5 flex flex-col justify-between space-y-4">
+        <div className="bg-bg-surface border border-border-default rounded-xl p-5 flex flex-col space-y-4">
           <div>
             <h3 className="text-base font-semibold text-text-primary">Quick Navigation</h3>
             <p className="text-[12px] text-text-muted mt-0.5">Jump directly to active workspace modules</p>
@@ -251,11 +255,6 @@ export const OverviewPage: React.FC = () => {
             </button>
           </div>
 
-          <div className="pt-3 border-t border-border-subtle">
-            <span className="text-[11px] text-text-muted uppercase tracking-wider font-semibold">
-              ResearchMind Monorepo Active
-            </span>
-          </div>
         </div>
       </div>
 

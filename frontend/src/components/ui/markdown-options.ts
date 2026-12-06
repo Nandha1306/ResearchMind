@@ -41,8 +41,32 @@ export const KATEX_OPTIONS = {
   maxExpand: 1000,
 } as const;
 
+interface MdNode {
+  type: string;
+  value?: string;
+  children?: MdNode[];
+}
+
+const BR_TAG = /^<br\s*\/?>$/i;
+
+/**
+ * `<br>` written by the model (common inside table cells, where Markdown has
+ * no line break) becomes a Markdown line break. It is the only HTML turned
+ * into anything: every other tag is still dropped by `skipHtml`.
+ */
+export const remarkHtmlBreaks = () => (tree: MdNode) => {
+  const walk = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.map((child) =>
+      child.type === "html" && BR_TAG.test((child.value ?? "").trim()) ? { type: "break" } : child
+    );
+    node.children.forEach(walk);
+  };
+  walk(tree);
+};
+
 export const markdownOptions: Omit<Options, "children"> = {
-  remarkPlugins: [remarkMath, remarkGfm],
+  remarkPlugins: [remarkMath, remarkGfm, remarkHtmlBreaks],
   rehypePlugins: [[rehypeKatex, KATEX_OPTIONS]],
   skipHtml: true,
   disallowedElements: ["img"],
@@ -59,6 +83,6 @@ export const markdownOptions: Omit<Options, "children"> = {
  */
 export const plainMarkdownOptions: Omit<Options, "children"> = {
   ...markdownOptions,
-  remarkPlugins: [remarkGfm],
+  remarkPlugins: [remarkGfm, remarkHtmlBreaks],
   rehypePlugins: [],
 };

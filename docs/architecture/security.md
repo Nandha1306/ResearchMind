@@ -37,7 +37,7 @@ See also: [system-architecture.md](system-architecture.md), [documents-and-ai.md
 | Content Security Policy | Implemented (Wave 4, SEC-008): helmet's default CSP on gateway responses; a build-time `<meta>` CSP in the production SPA and the same policy as a header in `vite preview` | `services/api-gateway/src/app.ts`, `frontend/csp.ts`, `frontend/vite.config.ts` |
 | Tokens kept out of JavaScript-readable storage | **Not implemented** (tokens are in `localStorage`; accepted exception S10). Mitigated by the CSP and the 5-minute access-token lifetime | — |
 | Internal services not exposed on the network | Implemented (Wave 4, SEC-004): auth, workspace, document, task and ai listen on `127.0.0.1` unless `HOST` is set | `packages/shared/lifecycle/listen.ts` |
-| AI answers rendered without raw HTML, images or script links | Implemented (Wave 4, ARC-002) | `frontend/src/components/ui/markdown-options.ts` |
+| AI answers rendered without raw HTML, images or script links | Implemented (Wave 4, ARC-002; a bare `<br>` becomes a line break, every other tag is still dropped) | `frontend/src/components/ui/markdown-options.ts` |
 | Document text isolated from prompt instructions | Implemented (Wave 4, SEC-011): nonce-tagged source blocks, neutralised text, system-prompt rule | `services/ai-service/src/services/context.service.ts`, `src/prompts/rag.prompt.ts` |
 
 ---

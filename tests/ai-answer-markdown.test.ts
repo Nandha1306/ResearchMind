@@ -5,7 +5,7 @@ import { test, describe } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
-import { markdownOptions } from "../frontend/src/components/ui/markdown-options.ts";
+import { markdownOptions, plainMarkdownOptions } from "../frontend/src/components/ui/markdown-options.ts";
 
 /*
  * ARC-002: AI answers (whose text documents can influence, SEC-011) are
@@ -71,11 +71,27 @@ describe("ARC-002: hardened Markdown for AI answers", () => {
     assert.doesNotMatch(render("$$\\href{javascript:alert(1)}{x}$$"), /href="javascript:/);
   });
 
+  test("<br> written by the model becomes a line break (tables have no other way); other HTML is still dropped", () => {
+    const html = render("|a|b|\n|-|-|\n|one<br>two|x<br/>y <b>bold</b> <sup>1</sup>|\n\nline<br>next");
+    assert.match(html, /<td>one<br\/>\s*two<\/td>/);
+    assert.match(html, /x<br\/>\s*y/);
+    assert.match(html, /line<br\/>\s*next/);
+    assert.doesNotMatch(html, /<b>|<sup>/);
+    assert.doesNotMatch(html, /&lt;br/);
+    const plain = renderToStaticMarkup(React.createElement(ReactMarkdown, plainMarkdownOptions as any, "|a|\n|-|\n|one<br>two|"));
+    assert.match(plain, /one<br\/>\s*two/);
+  });
+
+  test("<br> with attributes or as a payload is not a break", () => {
+    const html = render('a<br onclick="x">b <br><img src=x onerror=alert(1)>');
+    assert.doesNotMatch(html, /onclick|onerror|<img/i);
+  });
+
   test("the Q&A answer and the meeting summary render through the hardened MathMarkdown", () => {
     const root = path.join(__dirname, "..", "frontend", "src");
     const page = fs.readFileSync(path.join(root, "pages", "SemanticSearchPage.tsx"), "utf8");
     assert.match(page, /import \{ MathMarkdown \} from "\.\.\/components\/ui\/MathMarkdown"/);
-    assert.match(page, /<MathMarkdown content=\{answer\}/);
+    assert.match(page, /<MathMarkdown content=\{normalizeSourceMarkers\(answer\)\}/);
     const component = fs.readFileSync(path.join(root, "components", "ui", "MathMarkdown.tsx"), "utf8");
     assert.match(component, /\{\.\.\.markdownOptions\}/);
     assert.doesNotMatch(component, /rehype-raw/);

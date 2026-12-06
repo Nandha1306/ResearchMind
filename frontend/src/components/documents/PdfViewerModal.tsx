@@ -10,6 +10,7 @@ import {
   ZoomOut,
   Loader2,
   AlertCircle,
+  Download,
   FileText,
 } from "lucide-react";
 // ISS-050: the pdf.js worker is bundled and served from this origin. Vite
@@ -36,6 +37,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   // reaches the browser) and shown from an object URL revoked on unmount.
   const { url: fileUrl, error: fileError, isLoading: fileLoading } = useDocumentFileUrl(doc._id);
   const showError = hasError || Boolean(fileError) || (!fileLoading && !fileUrl);
+  // Word files cannot be shown by pdf.js: they get a download instead of a preview.
+  const isPdf = doc.fileType === "pdf";
 
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
@@ -87,7 +90,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       className="fixed inset-0 z-50 flex flex-col bg-[#050505]/90 backdrop-blur-md text-[#EDEDEE] animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
-      aria-label={`PDF Viewer - ${doc.originalName}`}
+      aria-label={`${isPdf ? "PDF viewer" : "Document"} - ${doc.originalName}`}
     >
       {/* Top Header Bar */}
       <div className="h-14 px-4 sm:px-6 bg-[#111111] border-b border-[#2A2A2A] flex items-center justify-between shrink-0 shadow-md">
@@ -100,7 +103,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               {doc.originalName}
             </h2>
             <span className="text-[10px] font-semibold text-[#8B8B8F] uppercase tracking-wider">
-              PDF DOCUMENT
+              {isPdf ? "PDF DOCUMENT" : `${doc.fileType.toUpperCase()} DOCUMENT`}
             </span>
           </div>
         </div>
@@ -119,7 +122,43 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
       {/* Main Viewer Area */}
       <div className="flex-1 overflow-auto p-4 sm:p-8 flex items-center justify-center relative bg-[#0A0A0A]">
-        {showError ? (
+        {!isPdf ? (
+          <div className="bg-[#111111] border border-[#2A2A2A] rounded-xl p-8 max-w-md text-center space-y-4 shadow-xl">
+            <div className="w-12 h-12 rounded-full bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20 flex items-center justify-center mx-auto">
+              <FileText className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">No preview for Word documents yet</h3>
+              <p className="text-xs text-[#8B8B8F] mt-1">
+                Its text is indexed, so AI search and answers already use it. Download the file to read it.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2">
+              {fileUrl && !fileError ? (
+                <a
+                  href={fileUrl}
+                  download={doc.originalName}
+                  className="px-4 py-2 bg-[#7C6AF7] hover:bg-[#6B59E6] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Download
+                </a>
+              ) : fileError ? (
+                <span className="text-xs text-red-400">The file could not be loaded.</span>
+              ) : (
+                <span className="text-xs text-[#8B8B8F] inline-flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Preparing the download…
+                </span>
+              )}
+              <button
+                onClick={onClose}
+                className="px-4 py-2 bg-[#1E1E1E] hover:bg-[#2A2A2A] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : showError ? (
           <div className="bg-[#111111] border border-red-500/20 rounded-xl p-8 max-w-md text-center space-y-4 shadow-xl">
             <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-400 border border-red-500/20 flex items-center justify-center mx-auto">
               <AlertCircle className="w-6 h-6" />
@@ -167,7 +206,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       </div>
 
       {/* Bottom Controls / Toolbar Bar */}
-      {!showError && (
+      {isPdf && !showError && (
         <div className="h-14 px-4 bg-[#111111] border-t border-[#2A2A2A] flex items-center justify-between shrink-0 text-xs text-[#EDEDEE]">
           {/* Zoom Controls */}
           <div className="flex items-center gap-1.5">
