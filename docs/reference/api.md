@@ -448,7 +448,7 @@ There are no `id:` or `retry:` fields, no comments, and no heartbeats.
 | Event | Payload | When |
 |---|---|---|
 | `start` | `{ "query": string }` (trimmed) | First event |
-| `sources` | `{ "sources": [{ "documentId": string, "chunkIndex": number, "score": number, "fileType": "pdf"\|"docx" }] }` | Once, after retrieval. Can be `[]`. Answer markers `[Source N]` refer to `sources[N-1]` |
+| `sources` | `{ "sources": [{ "documentId": string, "chunkIndex": number, "score": number, "fileType": "pdf"\|"docx" }] }` | Once, after retrieval. Can be `[]`. Answer markers `[Source N]` refer to `sources[N-1]`. Streamed tokens are the model's raw text and may cite as `【Source N】` or similar; the stored answer (and the audit) uses `[Source N]` only |
 | `token` | `{ "text": string }` | Zero or more times, one per non-empty LLM delta |
 | `done` | `{ "sessionId": string \| null, "unverifiedCitations": number[] }` | Success only. `sessionId` is `null` if saving the session to MongoDB failed. `unverifiedCitations` lists `[Source N]` numbers in the answer that have no matching retrieved chunk |
 | `error` | `{ "message": string, "partial": boolean }` | On failure. Always the last event. **`done` is never sent after `error`** |

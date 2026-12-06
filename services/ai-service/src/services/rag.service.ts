@@ -3,7 +3,7 @@ import { buildRagContext } from "./context.service";
 import { RAG_SYSTEM_PROMPT, buildRagUserPrompt } from "../prompts/rag.prompt";
 import { streamGrokResponse } from "./grok.service";
 import { saveAiSession } from "./ai-session.service";
-import { auditAnswerCitations } from "./citation-validator.service";
+import { auditAnswerCitations, normalizeSourceMarkers } from "./citation-validator.service";
 import { XAI_MODEL } from "../config/grok";
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
 import {
@@ -119,8 +119,10 @@ export const runRagStreamQuery = async ({
   // A disconnect right at the end of generation: still never persist.
   if (signal?.aborted) return;
 
-  // 7. Audit citation markers against what was actually retrieved.
-  const citationAudit = auditAnswerCitations(fullAnswer, sourcesPayload.length);
+  // 7. One citation format ([Source N]) whatever bracket style the model used,
+  // then audit the markers against what was actually retrieved.
+  const answer = normalizeSourceMarkers(fullAnswer);
+  const citationAudit = auditAnswerCitations(answer, sourcesPayload.length);
 
   if (citationAudit.unverified.length > 0) {
     console.warn(
@@ -135,7 +137,7 @@ export const runRagStreamQuery = async ({
     workspaceId,
     userId,
     query: normalizedQuery,
-    answer: fullAnswer,
+    answer,
     sources: sourcesPayload,
     aiModel: XAI_MODEL,
   });

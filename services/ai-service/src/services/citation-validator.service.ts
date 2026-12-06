@@ -14,6 +14,25 @@
 /** Matches the `[Source 3]` marker format defined in rag.prompt.ts. */
 const SOURCE_MARKER = /\[\s*Source\s+(\d+)\s*\]/gi;
 
+/**
+ * Citation markers models write in other shapes that all mean "source N":
+ * full-width brackets (`【Source 3】`, `［Source 3］`, gpt-oss), a trailing
+ * locator (`【Source 3†L10-L20】`), and a copy of the context block's own tag
+ * (`【source-<nonce> id="3"]`, `[source-<nonce> id="3"]`). Text a document
+ * forged is neutralised to `[source-text` (context.service) and never matches.
+ * Keep in step with frontend/src/utils/citations.ts.
+ */
+const LOOSE_SOURCE_MARKER =
+  /[[【［]\s*(?:source\s*(\d{1,3})|source-[0-9a-f]+\s+id\s*=\s*"?(\d{1,3})"?)[^\]】］\n]{0,40}?[\]】］]/gi;
+
+/**
+ * Rewrite every loose citation marker as `[Source N]`, the one format the
+ * audit, the stored answer and the client understand. Only the marker's
+ * shape changes: which source it names, and the rest of the answer, do not.
+ */
+export const normalizeSourceMarkers = (answer: string): string =>
+  answer.replace(LOOSE_SOURCE_MARKER, (_, plain: string | undefined, tagged: string | undefined) => `[Source ${plain ?? tagged}]`);
+
 export interface CitationAudit {
   /** Distinct source numbers the answer referenced, in ascending order. */
   cited: number[];

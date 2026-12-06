@@ -8,10 +8,10 @@ export const StatCard: React.FC<StatCardProps> = ({
   subtext,
 }) => {
   return (
-    <div className="bg-bg-surface border border-border-default rounded-xl p-5 flex flex-col justify-between transition-all duration-200 hover:border-accent-primary/40">
-      <div className="flex items-center justify-between">
-        <span className="text-[13px] font-medium text-text-secondary">{label}</span>
-        <div className="p-2 rounded-lg bg-accent-bg text-accent-primary flex items-center justify-center">
+    <div className="bg-bg-surface border border-border-default rounded-xl p-5 flex flex-col transition-all duration-200 hover:border-accent-primary/40">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[13px] font-medium text-text-secondary truncate">{label}</span>
+        <div className="p-2 rounded-lg bg-accent-bg text-accent-primary flex items-center justify-center shrink-0">
           {icon}
         </div>
       </div>

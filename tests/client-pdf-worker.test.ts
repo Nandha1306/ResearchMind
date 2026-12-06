@@ -80,3 +80,32 @@ describe("ISS-050: the pdf.js worker is self-hosted at react-pdf's exact version
     assert.doesNotMatch(read("csp.ts").replace(/\/\*[\s\S]*?\*\//g, ""), /unpkg/);
   });
 });
+
+/*
+ * Opening a document crashed the Documents page in `npm run dev` (builds were
+ * fine): Vite's dependency optimizer pre-bundled the worker's CODE for the
+ * `pdf.worker.min.mjs?url` import, so the module had no default export. A
+ * DOCX went to the PDF viewer too, and any viewer error blanked the page.
+ */
+describe("opening a document from the Documents page", () => {
+  test("the dev server serves pdfjs-dist as it is (no pre-bundling of the worker URL import)", () => {
+    assert.match(read("vite.config.ts"), /optimizeDeps:\s*\{[\s\S]*?exclude:\s*\["pdfjs-dist"\]/);
+  });
+
+  test("a viewer that fails shows a message with Close instead of blanking the page", () => {
+    const page = read("src/pages/DocumentsPage.tsx");
+    assert.match(page, /import \{ ViewerErrorBoundary \} from "\.\.\/components\/documents\/ViewerErrorBoundary"/);
+    assert.match(page, /<ViewerErrorBoundary\s+key=\{selectedDocument\._id\}[\s\S]*?<Suspense[\s\S]*?<\/Suspense>\s*<\/ViewerErrorBoundary>/);
+    const boundary = read("src/components/documents/ViewerErrorBoundary.tsx");
+    assert.match(boundary, /static getDerivedStateFromError/);
+    assert.match(boundary, /role="alertdialog"/);
+    assert.match(boundary, /onClick=\{onClose\}|onClick=\{this\.props\.onClose\}/);
+  });
+
+  test("a Word document is offered as a download, not handed to pdf.js", () => {
+    const modal = read("src/components/documents/PdfViewerModal.tsx");
+    assert.match(modal, /const isPdf = doc\.fileType === "pdf";/);
+    assert.match(modal, /!isPdf \?/);
+    assert.match(modal, /download=\{doc\.originalName\}/);
+  });
+});

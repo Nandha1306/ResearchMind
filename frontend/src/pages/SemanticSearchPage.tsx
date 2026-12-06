@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { MathMarkdown } from "../components/ui/MathMarkdown";
+import { answerPreview, normalizeSourceMarkers } from "../utils/citations";
 
 // ARC-011: react-pdf and pdf.js load only when a PDF is opened.
 const PdfViewerModal = lazy(() =>
@@ -300,7 +301,7 @@ export const SemanticSearchPage: React.FC = () => {
 
                 <div className="text-[13.5px] text-text-primary leading-relaxed font-sans min-h-[60px]">
                   {/* ARC-002: Markdown + KaTeX with the hardened options. */}
-                  {answer && <MathMarkdown content={answer} className="text-[13.5px]" />}
+                  {answer && <MathMarkdown content={normalizeSourceMarkers(answer)} className="text-[13.5px]" />}
                   {isStreaming && (
                     <span className="inline-block w-2 h-4 ml-1 bg-accent-primary animate-pulse rounded-sm align-middle" />
                   )}
@@ -417,11 +418,13 @@ export const SemanticSearchPage: React.FC = () => {
                     <ChevronRight className="w-3.5 h-3.5 text-text-muted shrink-0" />
                   </div>
                   <p className="text-[11px] text-text-secondary line-clamp-2 leading-snug">
-                    {item.answer}
+                    {answerPreview(item.answer, 160)}
                   </p>
                   <div className="flex items-center justify-between text-[10px] text-text-muted mt-2 pt-1.5 border-t border-border-subtle">
                     <span>{new Date(item.createdAt).toLocaleDateString()}</span>
-                    <span>{item.sources?.length || 0} citations</span>
+                    <span>
+                      {item.sources?.length || 0} source{item.sources?.length === 1 ? "" : "s"}
+                    </span>
                   </div>
                 </div>
               ))}
