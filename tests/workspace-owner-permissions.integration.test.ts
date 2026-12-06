@@ -41,6 +41,10 @@ let documentApp: { url: string; close: () => Promise<void> };
 let taskApp: { url: string; close: () => Promise<void> };
 let aiApp: { url: string; close: () => Promise<void> };
 let vectorStub: { url: string; close: () => Promise<void> };
+let chatStub: { url: string; close: () => Promise<void> };
+/** Phase 7: what workspace-service sent to chat-service on a removal. */
+const chatCalls: Array<{ method: string; url: string; tokenOk: boolean }> = [];
+let chatStubStatus = 200;
 let Document: any;
 let Task: any;
 let Board: any;
@@ -61,6 +65,18 @@ before(async () => {
     res.end(JSON.stringify({ success: true }));
   });
   process.env.AI_SERVICE_URL = vectorStub.url;
+
+  chatStub = await listen((req, res) => {
+    chatCalls.push({
+      method: req.method || "",
+      url: req.url || "",
+      tokenOk: req.headers["x-internal-token"] === process.env.INTERNAL_SERVICE_TOKEN,
+    });
+    res.statusCode = chatStubStatus;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ success: chatStubStatus === 200, data: { sockets: 1 } }));
+  });
+  process.env.CHAT_SERVICE_URL = chatStub.url;
 
   const { default: wsApp } = await import("../services/workspace-service/src/app");
   const { Workspace } = await import("../services/workspace-service/src/models/Workspace");
@@ -94,7 +110,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const server of [aiApp, taskApp, documentApp, workspaceApp, vectorStub]) await server?.close();
+  for (const server of [aiApp, taskApp, documentApp, workspaceApp, vectorStub, chatStub]) await server?.close();
   docRedis?.disconnect();
   await db?.cleanup();
   if (tmpDir) {
@@ -242,9 +258,14 @@ infraDescribe("SEC-010: member removal (real services)", mongoSkip, () => {
     // Sanity: before removal MEMBER2 has access.
     assert.strictEqual((await docs("GET", `/workspace/${s.W}`, MEMBER2)).status, 200);
 
+    chatCalls.length = 0;
     const removed = await ws("DELETE", `/${s.W}/members/${MEMBER2}`, OWNER);
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.body));
     assert.deepStrictEqual(removed.body.data, { removedUserId: MEMBER2, tasksUnassigned: 1 });
+    // Phase 7: chat-service was told to drop their live sockets, with the internal secret.
+    assert.deepStrictEqual(chatCalls, [
+      { method: "POST", url: `/internal/workspaces/${s.W}/members/${MEMBER2}/disconnect`, tokenOk: true },
+    ]);
 
     // Same, still-valid access token; no caching anywhere.
     assert.strictEqual((await ws("GET", `/${s.W}`, MEMBER2)).status, 404);
@@ -301,6 +322,19 @@ infraDescribe("SEC-010: member removal (real services)", mongoSkip, () => {
     assert.strictEqual((await ws("POST", "/join", MEMBER2, { inviteCode: oldCode })).status, 404, "old code stays dead");
     assert.strictEqual((await ws("POST", "/join", MEMBER2, { inviteCode: current })).status, 200);
     assert.strictEqual((await docs("GET", `/workspace/${s.W}`, MEMBER2)).status, 200);
+  });
+
+  test("Phase 7: if chat-service fails, the removal still stands and the tasks are still unassigned", async () => {
+    const s = await setup();
+    chatStubStatus = 500;
+    try {
+      const removed = await ws("DELETE", `/${s.W}/members/${MEMBER2}`, OWNER);
+      assert.strictEqual(removed.status, 200, JSON.stringify(removed.body));
+      assert.deepStrictEqual(removed.body.data, { removedUserId: MEMBER2, tasksUnassigned: 1 });
+      assert.strictEqual((await ws("GET", `/${s.W}/membership`, MEMBER2)).body.data.isMember, false);
+    } finally {
+      chatStubStatus = 200;
+    }
   });
 
   test("the task cleanup route refuses calls without the internal secret", async () => {

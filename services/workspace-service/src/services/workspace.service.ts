@@ -121,15 +121,18 @@ export type MemberRemovalOutcome = {
  *  - target is the owner (including the caller)    -> 400 (the owner cannot be removed)
  *  - target is not a member                        -> 404
  * The removal is one conditional update. The removed user loses access at
- * once on every service (membership is checked live per request). Their open
- * tasks are then unassigned in task-service (best effort: a failure is logged
- * and reported as tasksUnassigned: null, the removal stands).
+ * once on every service (membership is checked live per request). Then, in
+ * parallel and best effort (a failure is logged, the removal stands):
+ *  - their open tasks are unassigned in task-service (tasksUnassigned: null
+ *    when that failed);
+ *  - chat-service drops their live sockets from the workspace (Phase 7), so
+ *    they stop receiving its messages at once.
  */
 export const removeWorkspaceMember = async (
   workspaceId: string,
   actorId: string,
   targetUserId: string,
-  { unassignTasks = unassignRemovedMemberTasks } = {}
+  { unassignTasks = unassignRemovedMemberTasks, disconnectChat = disconnectRemovedMemberFromChat } = {}
 ): Promise<MemberRemovalOutcome> => {
   const workspace = await Workspace.findOne({ _id: workspaceId, members: actorId }).select("ownerId");
   if (!workspace) {
@@ -170,15 +173,21 @@ export const removeWorkspaceMember = async (
     throw new AppError("That user is not a member of this workspace", 404);
   }
 
-  let tasksUnassigned: number | null = null;
-  try {
-    tasksUnassigned = await unassignTasks(workspaceId, targetUserId);
-  } catch (error) {
+  const [tasks, chat] = await Promise.allSettled([
+    unassignTasks(workspaceId, targetUserId),
+    disconnectChat(workspaceId, targetUserId),
+  ]);
+  if (tasks.status === "rejected") {
     console.error(
-      `[workspace-service] Member removed from ${workspaceId}, but their tasks could not be unassigned: ${(error as Error)?.message}`
+      `[workspace-service] Member removed from ${workspaceId}, but their tasks could not be unassigned: ${(tasks.reason as Error)?.message}`
     );
   }
-  return { removedUserId: targetUserId, tasksUnassigned };
+  if (chat.status === "rejected") {
+    console.error(
+      `[workspace-service] Member removed from ${workspaceId}, but chat could not drop their live connections: ${(chat.reason as Error)?.message}`
+    );
+  }
+  return { removedUserId: targetUserId, tasksUnassigned: tasks.status === "fulfilled" ? tasks.value : null };
 };
 
 /**
@@ -240,6 +249,34 @@ export const unassignRemovedMemberTasks = async (
     throw new Error("task-service returned an unexpected response");
   }
   return unassigned;
+};
+
+/**
+ * Ask chat-service to drop the removed member's live sockets from this
+ * workspace (internal, shared-secret route; Phase 7). Bounded by a 3 s
+ * timeout. Without it they would keep receiving messages until their socket
+ * reconnects or their access token expires; REST access already ended.
+ */
+export const disconnectRemovedMemberFromChat = async (
+  workspaceId: string,
+  userId: string
+): Promise<void> => {
+  const internalToken = process.env.INTERNAL_SERVICE_TOKEN;
+  if (!internalToken) {
+    throw new Error("INTERNAL_SERVICE_TOKEN is not configured");
+  }
+  const chatServiceUrl = (process.env.CHAT_SERVICE_URL || "http://127.0.0.1:5007").replace(/\/+$/, "");
+  const response = await fetch(
+    `${chatServiceUrl}/internal/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}/disconnect`,
+    {
+      method: "POST",
+      headers: { "x-internal-token": internalToken },
+      signal: AbortSignal.timeout(3000),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`chat-service answered ${response.status}`);
+  }
 };
 
 /** Get a single workspace by ID if the user is a member. */
