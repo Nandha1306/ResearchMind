@@ -61,7 +61,7 @@ jobs:
         run: npm ls --depth=0
       - name: Typecheck services
         run: |
-          for s in api-gateway auth-service workspace-service document-service task-service ai-service; do
+          for s in api-gateway auth-service workspace-service document-service task-service ai-service chat-service; do
             echo "tsc --noEmit -p services/$s"
             npx tsc --noEmit -p "services/$s"
           done
@@ -99,7 +99,7 @@ jobs:
         run: npm ci
       - name: Build services and check the dist entry points
         run: |
-          for s in api-gateway auth-service workspace-service document-service task-service ai-service; do
+          for s in api-gateway auth-service workspace-service document-service task-service ai-service chat-service; do
             npm run build -w "$s"
             test -f "services/$s/dist/services/$s/src/server.js"
           done

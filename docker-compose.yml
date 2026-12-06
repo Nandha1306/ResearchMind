@@ -50,6 +50,9 @@ services:
       MONGO_AI_USERNAME: ${MONGO_AI_USERNAME:?set MONGO_AI_USERNAME in the root .env (see .env.example)}
       MONGO_AI_PASSWORD: ${MONGO_AI_PASSWORD:?set MONGO_AI_PASSWORD in the root .env (see .env.example)}
       MONGO_AI_DATABASE: ${MONGO_AI_DATABASE:?set MONGO_AI_DATABASE in the root .env (see .env.example)}
+      MONGO_CHAT_USERNAME: ${MONGO_CHAT_USERNAME:?set MONGO_CHAT_USERNAME in the root .env (see .env.example)}
+      MONGO_CHAT_PASSWORD: ${MONGO_CHAT_PASSWORD:?set MONGO_CHAT_PASSWORD in the root .env (see .env.example)}
+      MONGO_CHAT_DATABASE: ${MONGO_CHAT_DATABASE:?set MONGO_CHAT_DATABASE in the root .env (see .env.example)}
 
     volumes:
       - mongodb_data:/data/db

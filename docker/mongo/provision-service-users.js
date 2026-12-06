@@ -16,7 +16,7 @@
  *     docs/deployment/docker-process.md, "Securing an existing installation".
  *
  * Input, all REQUIRED (no defaults), for SERVICE in AUTH, WORKSPACE, DOCUMENT,
- * TASK, AI:
+ * TASK, AI, CHAT:
  *   MONGO_<SERVICE>_USERNAME   user name, created in the admin database
  *                              (so connection strings keep ?authSource=admin)
  *   MONGO_<SERVICE>_PASSWORD   at least 16 characters, URL-safe characters only
@@ -41,7 +41,7 @@
  */
 
 (function provisionServiceUsers() {
-  const SERVICES = ["AUTH", "WORKSPACE", "DOCUMENT", "TASK", "AI"];
+  const SERVICES = ["AUTH", "WORKSPACE", "DOCUMENT", "TASK", "AI", "CHAT"];
   const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
   // MongoDB database names cannot contain "." (or / \ " $ space), so the
   // database pattern is stricter than the user-name pattern.
