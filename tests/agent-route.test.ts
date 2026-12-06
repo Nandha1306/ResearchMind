@@ -279,6 +279,24 @@ describe("GET /api/ai/agent/runs/workspace/:workspaceId", () => {
     assert.strictEqual(data[2].actions[0].status, "done");
   });
 
+  test("every listed step has an input object, also when MongoDB dropped an empty one (a past run used to crash the page)", async () => {
+    listRows = [
+      {
+        _id: "665f1c2b9d3e4a00eeee0621",
+        status: "approved",
+        steps: [
+          { index: 1, tool: "list_boards", ok: true, summary: "1 board(s)", durationMs: 50 },
+          { index: 2, tool: "search_knowledge_base", input: { query: "x" }, ok: true, summary: "s", durationMs: 5 },
+        ],
+        actions: [],
+        createdAt: new Date(),
+      },
+    ];
+    const res = await fetch(`${aiApp.url}/api/ai/agent/runs/workspace/${WS}`, { headers: { Authorization: `Bearer ${token}` } });
+    const { data } = await res.json();
+    assert.deepStrictEqual(data[0].steps.map((s: any) => s.input), [{}, { query: "x" }]);
+  });
+
   test("403 for a non-member; the history is not read", async () => {
     isMember = false;
     const res = await fetch(`${aiApp.url}/api/ai/agent/runs/workspace/${WS}`, { headers: { Authorization: `Bearer ${token}` } });

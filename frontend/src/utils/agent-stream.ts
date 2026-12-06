@@ -183,7 +183,8 @@ export const applyAgentEvent = (view: AgentRunView, event: AgentStreamEvent): Ag
 /** A stored run (history) as a view. */
 export const viewFromRecord = (run: AgentRunRecord): AgentRunView => ({
   instruction: run.instruction,
-  steps: (run.steps ?? []).map((s) => ({ ...s, ok: s.ok, durationMs: s.durationMs })),
+  // Runs stored before the server added it may have steps without `input`.
+  steps: (run.steps ?? []).map((s) => ({ ...s, input: s.input ?? {}, ok: s.ok, durationMs: s.durationMs })),
   answer: run.answer ?? "",
   limitReached: false,
   approval:
@@ -252,6 +253,8 @@ export const storedErrorMessage = (code: string): string => {
   switch (code) {
     case "LLM_UNAVAILABLE":
       return "AI service is temporarily unavailable. Please try again.";
+    case "LLM_RATE_LIMITED":
+      return "The AI usage limit has been reached. Please try again in a few minutes.";
     case "AGENT_TIMEOUT":
       return "The agent took too long and was stopped. Try a narrower instruction.";
     case "AGENT_EMPTY_ANSWER":
@@ -280,8 +283,8 @@ export const AGENT_TOOL_LABELS: Record<string, string> = {
 export const toolLabel = (tool: string): string => AGENT_TOOL_LABELS[tool] ?? (tool || "Tool");
 
 /** A step's inputs as short "key: value" pairs (values are already cut by the server). */
-export const describeStepInput = (input: Record<string, unknown>): string[] =>
-  Object.entries(input)
+export const describeStepInput = (input: Record<string, unknown> | null | undefined): string[] =>
+  Object.entries(input ?? {})
     .filter(([, value]) => value !== null && value !== undefined && value !== "")
     .map(([key, value]) => {
       const text = typeof value === "string" ? value : JSON.stringify(value);

@@ -44,13 +44,20 @@ export const AGENT_RUN_LIST_PROJECTION = "-actions.args -userId -__v";
  * approval after `expiresAt` is reported as expired, with its proposed actions:
  * it can no longer be approved (approval would answer 410 and store the same),
  * so the list must not offer it. Nothing is written here.
+ *
+ * Every step has an `input` object: MongoDB drops empty objects when storing
+ * (Mongoose `minimize`), so a tool called without arguments came back without
+ * one, and the page crashed opening such a run.
  */
 export const toClientAgentRun = <T extends Record<string, any>>(run: T, now: Date = new Date()): T => {
+  const withInputs = Array.isArray(run.steps)
+    ? { ...run, steps: run.steps.map((step: Record<string, any>) => ({ ...step, input: step.input ?? {} })) }
+    : run;
   const overdue =
     run.status === "awaiting_approval" && run.expiresAt != null && new Date(run.expiresAt).getTime() <= now.getTime();
-  if (!overdue) return run;
+  if (!overdue) return withInputs;
   return {
-    ...run,
+    ...withInputs,
     status: "expired",
     actions: (run.actions ?? []).map((action: Record<string, any>) =>
       action.status === "proposed" ? { ...action, status: "expired" } : action
