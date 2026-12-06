@@ -242,6 +242,15 @@ describe("the Agent page state", () => {
     });
     assert.strictEqual(withActions.approval?.runId, "r1");
     assert.strictEqual(canDecide(withActions, Date.parse("2026-12-02T12:01:00.000Z")), true, "a pending run can be approved from the history");
+
+    // A stored step without `input` (MongoDB drops empty objects) used to crash the page.
+    const withoutInput = viewFromRecord({
+      ...record,
+      steps: [{ index: 1, tool: "list_boards", ok: true, summary: "1 board(s)", durationMs: 50 } as any],
+    });
+    assert.deepStrictEqual(withoutInput.steps[0].input, {});
+    assert.deepStrictEqual(describeStepInput(undefined), []);
+    assert.deepStrictEqual(describeStepInput(null), []);
   });
 
   test("labels: known tools are named, unknown ones shown as they are; inputs become short pairs; countdown m:ss", () => {
