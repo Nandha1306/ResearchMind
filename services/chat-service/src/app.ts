@@ -7,6 +7,7 @@ import { ACCESS_LOG_FORMAT } from "../../../packages/shared/http/access-log";
 import { createHealthHandler } from "../../../packages/shared/health/healthCheck";
 
 import chatRoutes from "./routes/chat.routes";
+import internalRoutes from "./routes/internal.routes";
 
 const app = express();
 
@@ -19,6 +20,8 @@ app.use(morgan(ACCESS_LOG_FORMAT));
 app.get("/health", createHealthHandler("chat-service"));
 
 app.use("/api/chat", chatRoutes);
+// Service-to-service (X-Internal-Token); the gateway does not route /internal.
+app.use("/internal", internalRoutes);
 
 // Unmatched routes get a JSON 404 (after every route).
 app.use(notFoundHandler);
