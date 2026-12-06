@@ -21,6 +21,7 @@ import {
   Plus,
   ChevronsUpDown,
   LogIn,
+  MessagesSquare,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -60,6 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
       { name: "Overview", icon: LayoutDashboard, path: "/dashboard" },
       { name: "Tasks", icon: CheckSquare, path: "/dashboard/tasks" },
       { name: "Documents", icon: FileText, path: "/dashboard/documents" },
+      { name: "Team Chat", icon: MessagesSquare, path: "/dashboard/chat" },
       { name: "Sources", icon: Database, path: "/dashboard/sources" },
       { name: "Analytics", icon: BarChart3, path: "/dashboard/analytics" },
     ],
