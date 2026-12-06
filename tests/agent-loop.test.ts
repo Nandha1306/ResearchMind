@@ -406,6 +406,39 @@ describe("agent loop: provider quirks (Groq free tier)", () => {
     assert.match(JSON.stringify(llmCalls[3].messages), /omitted/);
   });
 
+  test("a used-up usage limit (429) fails with LLM_RATE_LIMITED and says how long to wait", async () => {
+    const limited = (message: string, headers?: Headers) => () => {
+      throw Object.assign(new Error(message), { status: 429, headers });
+    };
+    script = [limited("429 Rate limit reached on tokens per day (TPD). Please try again in 5m12.3s. Key gsk_secret")];
+    const { result, events } = await runWith();
+    assert.strictEqual(result.status, "failed");
+    assert.strictEqual(result.errorCode, "LLM_RATE_LIMITED");
+    const error = events.find((e) => e.event === "error")!.data;
+    assert.deepStrictEqual(error, {
+      code: "LLM_RATE_LIMITED",
+      message: "The AI usage limit has been reached. Please try again in about 6 minutes.",
+    });
+    assert.doesNotMatch(JSON.stringify(events), /gsk_|TPD/, "the provider's text never reaches the client");
+
+    script = [limited("429", new Headers({ "retry-after": "20" }))];
+    const fromHeader = await runWith();
+    assert.match(fromHeader.events.find((e) => e.event === "error")!.data.message, /about a minute/);
+  });
+
+  test("rateLimitWaitSeconds reads the header, then the message; rateLimitMessage words the wait", () => {
+    assert.strictEqual(agent.rateLimitWaitSeconds({ headers: new Headers({ "retry-after": "90" }) }), 90);
+    assert.strictEqual(agent.rateLimitWaitSeconds({ headers: { "retry-after": "7.2" } }), 8);
+    assert.strictEqual(agent.rateLimitWaitSeconds({ message: "Please try again in 1h2m3s." }), 3723);
+    assert.strictEqual(agent.rateLimitWaitSeconds({ message: "Please try again in 950ms" }), 1, "ms is milliseconds, not minutes");
+    assert.strictEqual(agent.rateLimitWaitSeconds({ message: "Please try again in 2m30.5s" }), 151);
+    assert.strictEqual(agent.rateLimitWaitSeconds({ message: "Rate limit reached" }), null);
+    assert.strictEqual(agent.rateLimitWaitSeconds(null), null);
+    assert.match(agent.rateLimitMessage(null), /in a few minutes\.$/);
+    assert.match(agent.rateLimitMessage(3723), /about 63 minutes\.$/);
+    assert.match(agent.rateLimitMessage(4 * 3600), /about 4 hours\.$/);
+  });
+
   test("a nearly identical search is not run again; the model is told it is not in the workspace", async () => {
     script = [
       calls(toolCall("c1", "search_knowledge_base", { query: "CRAG retrieval augmented generation paper" })),

@@ -253,6 +253,8 @@ export const storedErrorMessage = (code: string): string => {
   switch (code) {
     case "LLM_UNAVAILABLE":
       return "AI service is temporarily unavailable. Please try again.";
+    case "LLM_RATE_LIMITED":
+      return "The AI usage limit has been reached. Please try again in a few minutes.";
     case "AGENT_TIMEOUT":
       return "The agent took too long and was stopped. Try a narrower instruction.";
     case "AGENT_EMPTY_ANSWER":

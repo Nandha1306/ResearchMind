@@ -31,10 +31,16 @@ import type { IAgentStep } from "../models/AgentRun";
 
 export type AgentEventType = "step" | "step_result" | "answer" | "approval_required" | "error" | "done";
 
-export type AgentErrorCode = "LLM_UNAVAILABLE" | "AGENT_TIMEOUT" | "AGENT_EMPTY_ANSWER" | "AGENT_FAILED";
+export type AgentErrorCode =
+  | "LLM_UNAVAILABLE"
+  | "LLM_RATE_LIMITED"
+  | "AGENT_TIMEOUT"
+  | "AGENT_EMPTY_ANSWER"
+  | "AGENT_FAILED";
 
 export const AGENT_ERROR_MESSAGES: Record<AgentErrorCode, string> = {
   LLM_UNAVAILABLE: LLM_UNAVAILABLE_MESSAGE,
+  LLM_RATE_LIMITED: "The AI usage limit has been reached. Please try again in a few minutes.",
   AGENT_TIMEOUT: "The agent took too long and was stopped. Try a narrower instruction.",
   AGENT_EMPTY_ANSWER: "The agent could not produce an answer. Please try again.",
   AGENT_FAILED: "The agent stopped because of an unexpected error. Please try again.",
@@ -152,6 +158,46 @@ const isRequestTooLarge = (error: unknown) => {
   const e = error as { status?: number } | null;
   return e?.status === 413;
 };
+
+/**
+ * The provider's usage limit is used up (429; Groq's free tier: tokens per
+ * minute or per day). The SDK has already retried with back-off, so the run
+ * fails, but with a message that says to wait instead of "unavailable".
+ */
+const isRateLimited = (error: unknown) => (error as { status?: number } | null)?.status === 429;
+
+/**
+ * Seconds until the provider accepts requests again, or null when unknown:
+ * the `retry-after` header, else "try again in 5m12.3s" in the provider's
+ * message (read server-side only; the text itself never reaches the client).
+ * Pure; exported for tests.
+ */
+export const rateLimitWaitSeconds = (error: unknown): number | null => {
+  const e = error as { headers?: { get?: (name: string) => string | null } | Record<string, string>; message?: string } | null;
+  const headers = e?.headers;
+  const header =
+    typeof (headers as any)?.get === "function"
+      ? (headers as any).get("retry-after")
+      : (headers as Record<string, string> | undefined)?.["retry-after"];
+  const fromHeader = Number(header);
+  if (header && Number.isFinite(fromHeader) && fromHeader > 0) return Math.ceil(fromHeader);
+
+  const match = /try again in\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s)){1,4})/i.exec(String(e?.message ?? ""));
+  if (!match) return null;
+  const unit: Record<string, number> = { h: 3600, m: 60, s: 1, ms: 0.001 };
+  let seconds = 0;
+  for (const [, value, u] of match[1].matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/gi)) seconds += Number(value) * unit[u.toLowerCase()];
+  return seconds > 0 ? Math.ceil(seconds) : null;
+};
+
+/** "Please try again in about 6 minutes." when the wait is known. Pure; exported for tests. */
+export const rateLimitMessage = (waitSeconds: number | null): string => {
+  if (waitSeconds === null) return AGENT_ERROR_MESSAGES.LLM_RATE_LIMITED;
+  const minutes = Math.ceil(waitSeconds / 60);
+  const wait =
+    waitSeconds < 60 ? "about a minute" : minutes < 120 ? `about ${minutes} minutes` : `about ${Math.ceil(minutes / 60)} hours`;
+  return `The AI usage limit has been reached. Please try again in ${wait}.`;
+};
 /**
  * Remove citations of the internal tool-result blocks from the answer: models
  * sometimes cite them like sources (`【tool-result-<nonce>】`,
@@ -236,9 +282,9 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
     proposals: status === "completed" ? proposals : [],
   });
 
-  const fail = (code: AgentErrorCode): AgentRunResult => {
+  const fail = (code: AgentErrorCode, message = AGENT_ERROR_MESSAGES[code]): AgentRunResult => {
     if (input.signal.aborted) return result("aborted", "", null);
-    input.emit("error", { code, message: AGENT_ERROR_MESSAGES[code] });
+    input.emit("error", { code, message });
     return result("failed", "", code);
   };
 
@@ -295,6 +341,7 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
         rounds--;
         continue;
       }
+      if (isRateLimited(error)) return fail("LLM_RATE_LIMITED", rateLimitMessage(rateLimitWaitSeconds(error)));
       return fail("LLM_UNAVAILABLE");
     }
     retryingRejectedToolCall = false;
