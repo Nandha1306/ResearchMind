@@ -29,6 +29,9 @@ document says so.
   lint, build, and what CI runs.
 - **[Deployment and operations](deployment/docker-process.md)** — what exists
   for running the system (Docker Compose infrastructure only) and what does not.
+- **[Free-tier deployment plan](deployment/free-tier-plan.md)** — how the live
+  demo will be hosted for $0: hosts, measured memory, configuration, rollout
+  and smoke test.
 
 ## 3. How it works
 
