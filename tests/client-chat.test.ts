@@ -292,6 +292,19 @@ describe("@mentions (PR 5)", () => {
     assert.strictEqual(chat.unreadLabel("papers", 0, 0), undefined);
   });
 
+  test("the sidebar's Team Chat totals add up every channel's unread messages and mentions", () => {
+    const channels = [
+      channel("c1", "general", { unreadCount: 3, mentionCount: 1 }),
+      channel("c2", "papers"),
+      channel("c3", "lab", { unreadCount: 120, mentionCount: 0 }),
+    ];
+    assert.deepStrictEqual(chat.unreadTotals(channels), { unread: 123, mentions: 1 });
+    assert.deepStrictEqual(chat.unreadTotals([]), { unread: 0, mentions: 0 });
+    assert.strictEqual(chat.sumCounts({ c1: 2, c3: 5 }), 7);
+    assert.strictEqual(chat.sumCounts({}), 0);
+    assert.strictEqual(chat.unreadBadge(chat.unreadTotals(channels).unread), "99+");
+  });
+
   test("client and server agree on mention tokens and the limit", () => {
     const body = `<@${ADA.toUpperCase()}> <@${BOB}> <@${ADA}>`;
     assert.deepStrictEqual(clientSchema.extractMentionIds(body), serverSchema.extractMentionIds(body));
