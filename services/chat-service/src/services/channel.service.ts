@@ -53,7 +53,10 @@ export const visibleFilter = (workspaceId: string, userId: string) => ({
 });
 
 /** The client's view: `type` always set; `memberIds` only for private groups and direct messages. */
-export const toClientChannel = <T extends StoredChannel>(channel: T, extra: { unreadCount?: number } = {}) => {
+export const toClientChannel = <T extends StoredChannel>(
+  channel: T,
+  extra: { unreadCount?: number; mentionCount?: number } = {}
+) => {
   const type = channelTypeOf(channel);
   const { memberIds, ...rest } = channel;
   return {
@@ -121,9 +124,12 @@ const startReadMarkers = async (workspaceId: string, rawChannelId: unknown, user
  * Unread messages per channel for one user: written by someone else after
  * the user's read marker, not deleted. One aggregation for the whole list.
  */
-const unreadCounts = async (userId: string, markers: Map<string, Date>): Promise<Map<string, number>> => {
+const unreadCounts = async (
+  userId: string,
+  markers: Map<string, Date>
+): Promise<Map<string, { unread: number; mentions: number }>> => {
   if (markers.size === 0) return new Map();
-  const rows: Array<{ _id: Types.ObjectId; count: number }> = await Message.aggregate([
+  const rows: Array<{ _id: Types.ObjectId; count: number; mentions: number }> = await Message.aggregate([
     {
       $match: {
         $or: [...markers].map(([channelId, lastReadAt]) => ({
@@ -134,14 +140,22 @@ const unreadCounts = async (userId: string, markers: Map<string, Date>): Promise
         deletedAt: null,
       },
     },
-    { $group: { _id: "$channelId", count: { $sum: 1 } } },
+    {
+      $group: {
+        _id: "$channelId",
+        count: { $sum: 1 },
+        // Messages from before PR 5 have no mentionIds.
+        mentions: { $sum: { $cond: [{ $in: [userId, { $ifNull: ["$mentionIds", []] }] }, 1, 0] } },
+      },
+    },
   ]);
-  return new Map(rows.map((row) => [String(row._id), row.count]));
+  return new Map(rows.map((row) => [String(row._id), { unread: row.count, mentions: row.mentions }]));
 };
 
 /**
  * The channels the caller can see (#general first, then by name), each with
- * its `unreadCount`. Public channels seen for the first time start as read.
+ * its `unreadCount` and `mentionCount` (unread messages that mention the
+ * caller). Public channels seen for the first time start as read.
  */
 export const listChannels = async (caller: ChatCaller) => {
   await ensureDefaultChannel(caller.workspaceId, caller.userId);
@@ -160,7 +174,10 @@ export const listChannels = async (caller: ChatCaller) => {
   for (const c of missing) markers.set(String(c._id), now);
 
   const counts = await unreadCounts(caller.userId, markers);
-  return channels.map((c) => toClientChannel(c, { unreadCount: counts.get(String(c._id)) ?? 0 }));
+  return channels.map((c) => {
+    const count = counts.get(String(c._id));
+    return toClientChannel(c, { unreadCount: count?.unread ?? 0, mentionCount: count?.mentions ?? 0 });
+  });
 };
 
 /** Every given id must belong to a member of the workspace (checked with the caller's token). */

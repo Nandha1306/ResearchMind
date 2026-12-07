@@ -37,6 +37,8 @@ export const SERVER_EVENTS = {
   channelRead: "channel:read",
   /** The user is no longer in a private group (left or removed). To that user only. */
   channelRemoved: "channel:removed",
+  /** The user was mentioned (a new message, or an edit that added them). To that user only. */
+  mentionNew: "mention:new",
 } as const;
 
 export const workspaceRoom = (workspaceId: string) => `workspace:${workspaceId}`;
