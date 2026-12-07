@@ -134,6 +134,7 @@ const MeetingSummarizerPage = lazy(() =>
 );
 const KanbanPage = lazy(() => import("../pages/KanbanPage").then((m) => ({ default: m.KanbanPage })));
 const AgentPage = lazy(() => import("../pages/AgentPage").then((m) => ({ default: m.AgentPage })));
+const ChatPage = lazy(() => import("../pages/ChatPage").then((m) => ({ default: m.ChatPage })));
 const LiteratureReviewPage = lazy(() =>
   import("../pages/LiteratureReviewPage").then((m) => ({ default: m.LiteratureReviewPage }))
 );
@@ -218,6 +219,7 @@ export const AppRouter: React.FC = () => {
               <Route path="/dashboard" element={<OverviewPage />} />
               <Route path="/dashboard/tasks" element={<KanbanPage />} />
               <Route path="/dashboard/documents" element={<DocumentsPage />} />
+              <Route path="/dashboard/chat" element={<ChatPage />} />
               <Route path="/dashboard/sources" element={<PlaceholderPage title="Data Sources" />} />
               <Route path="/dashboard/analytics" element={<PlaceholderPage title="Analytics Insight" />} />
               <Route path="/dashboard/ai-researcher" element={<SemanticSearchPage />} />

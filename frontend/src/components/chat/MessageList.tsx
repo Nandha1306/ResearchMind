@@ -1,0 +1,183 @@
+import React, { useLayoutEffect, useRef } from "react";
+import { Hash, Loader2, RotateCcw } from "lucide-react";
+import type { ChatChannel, ChatMessage } from "../../types/chat.types";
+import type { LoadStatus, PendingMessage } from "../../utils/chat-state";
+import { canDeleteMessage, canEditMessage, dayKey, dayLabel, startsGroup } from "../../utils/chat";
+import { MessageItem, PendingItem } from "./MessageItem";
+
+/** Within this distance of the bottom, new messages keep the view at the bottom. */
+const STICK_TO_BOTTOM_PX = 120;
+
+interface MessageListProps {
+  channel: ChatChannel;
+  messages: ChatMessage[];
+  pending: PendingMessage[];
+  status: LoadStatus;
+  error: string | null;
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  selfId: string | null;
+  isOwner: boolean;
+  nameOf: (userId: string) => string;
+  onLoadOlder: () => void;
+  onRetryLoad: () => void;
+  onEdit: (messageId: string, body: string) => Promise<boolean>;
+  onDelete: (message: ChatMessage) => Promise<boolean>;
+  onReact: (message: ChatMessage, emoji: string) => Promise<boolean>;
+  onRetrySend: (clientMessageId: string) => void;
+  onDiscard: (clientMessageId: string) => void;
+}
+
+/**
+ * The open channel's messages, oldest at the top. Follows new messages while
+ * the reader is at the bottom, and keeps the reading position when older
+ * messages are loaded above.
+ */
+export const MessageList: React.FC<MessageListProps> = ({
+  channel,
+  messages,
+  pending,
+  status,
+  error,
+  hasOlder,
+  loadingOlder,
+  selfId,
+  isOwner,
+  nameOf,
+  onLoadOlder,
+  onRetryLoad,
+  onEdit,
+  onDelete,
+  onReact,
+  onRetrySend,
+  onDiscard,
+}) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(true);
+  const previous = useRef<{ channelId: string; firstId: string | null; height: number }>({
+    channelId: "",
+    firstId: null,
+    height: 0,
+  });
+
+  // After each render: keep the position when older messages were added at
+  // the top, otherwise follow the bottom if the reader was there.
+  const firstId = messages[0]?._id ?? null;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const before = previous.current;
+    const sameChannel = before.channelId === channel._id;
+    if (sameChannel && before.firstId && firstId !== before.firstId && !atBottomRef.current) {
+      el.scrollTop += el.scrollHeight - before.height;
+    } else if (!sameChannel || atBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    previous.current = { channelId: channel._id, firstId, height: el.scrollHeight };
+  });
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_TO_BOTTOM_PX;
+    if (el.scrollTop < 80 && hasOlder && !loadingOlder) onLoadOlder();
+  };
+
+  const readOnly = Boolean(channel.archivedAt);
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={onScroll}
+      className="flex-1 min-h-0 overflow-y-auto py-3"
+      role="log"
+      aria-live="polite"
+      aria-label={`Messages in #${channel.name}`}
+    >
+      {status === "loading" && (
+        <div className="h-full flex items-center justify-center gap-2 text-[13px] text-text-muted">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading messages…
+        </div>
+      )}
+
+      {status === "error" && (
+        <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6">
+          <p className="text-[13px] text-error">{error}</p>
+          <button
+            type="button"
+            onClick={onRetryLoad}
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent-primary hover:underline cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Try again
+          </button>
+        </div>
+      )}
+
+      {status === "ready" && (
+        <>
+          {hasOlder ? (
+            <div className="flex justify-center py-2">
+              <button
+                type="button"
+                onClick={onLoadOlder}
+                disabled={loadingOlder}
+                className="text-[12px] font-semibold text-accent-primary hover:underline inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {loadingOlder && <Loader2 className="w-3 h-3 animate-spin" />} Load older messages
+              </button>
+            </div>
+          ) : (
+            <div className="px-4 pt-6 pb-4 space-y-2">
+              <div className="w-10 h-10 rounded-xl bg-accent-bg text-accent-primary flex items-center justify-center">
+                <Hash className="w-5 h-5" />
+              </div>
+              <h2 className="text-lg font-bold text-text-primary">Welcome to #{channel.name}</h2>
+              <p className="text-[13px] text-text-secondary">
+                {channel.description || "This is the start of the channel."}
+              </p>
+            </div>
+          )}
+
+          {messages.map((message, index) => {
+            const before = messages[index - 1];
+            const newDay = !before || dayKey(before.createdAt) !== dayKey(message.createdAt);
+            return (
+              <React.Fragment key={message._id}>
+                {newDay && (
+                  <div className="flex items-center gap-3 px-4 pt-4 pb-1" role="separator">
+                    <div className="flex-1 h-px bg-border-subtle" />
+                    <span className="text-[11px] font-semibold text-text-muted">{dayLabel(message.createdAt)}</span>
+                    <div className="flex-1 h-px bg-border-subtle" />
+                  </div>
+                )}
+                <MessageItem
+                  message={message}
+                  authorName={nameOf(message.authorId)}
+                  showHeader={newDay || startsGroup(message, before)}
+                  selfId={selfId}
+                  canEdit={canEditMessage(message, selfId, channel)}
+                  canDelete={canDeleteMessage(message, selfId, isOwner)}
+                  canReact={!readOnly}
+                  nameOf={nameOf}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onReact={onReact}
+                />
+              </React.Fragment>
+            );
+          })}
+
+          {pending.map((p) => (
+            <PendingItem
+              key={p.clientMessageId}
+              pending={p}
+              authorName={selfId ? nameOf(selfId) : "You"}
+              onRetry={onRetrySend}
+              onDiscard={onDiscard}
+            />
+          ))}
+        </>
+      )}
+    </div>
+  );
+};

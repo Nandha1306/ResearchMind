@@ -31,7 +31,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Task Service | `services/task-service` | 5004 | Implemented |
 | AI Service (+ embedding worker) | `services/ai-service` | 5006 | Implemented |
 | Notification Service | `services/notification-service` | — | Not implemented (empty placeholder) |
-| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, messages, edit/delete and reactions, live updates over Socket.IO (typing, presence); chat page not yet |
+| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, messages, edit/delete and reactions, live updates over Socket.IO (typing, presence), and the Team Chat page (`/dashboard/chat`); @mentions and agent posting not yet |
 | Frontend | `frontend` | 5173 | Implemented |
 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
@@ -47,7 +47,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 - **Tasks**: boards, tasks, subtasks, activity log and a drag-and-drop Kanban board. The assignee must be a workspace member's user id (`400` otherwise). Bulk creation (`POST /api/tasks/workspaces/:workspaceId/tasks/bulk`) takes at most 50 tasks, is all-or-nothing through a compensating rollback (no database transaction; if the rollback itself fails, a partial import can remain and is only logged), and is idempotent with an optional `importKey`.
 - **Tests/CI**: `npm test` runs `tests/*.test.ts` and then, serialized, `tests/*.timing.ts` with Node's test runner via `tsx` (Wave 6 final local run: 794 unit tests including 1 opt-in skip, 57 timing tests) against a disposable MongoDB and Redis (`TEST_MONGO_URI`, `TEST_REDIS_URL`). GitHub Actions (`.github/workflows/ci.yml`, rewritten in Wave 6) has five required jobs: `static` (typecheck of services, frontend and tests, lint with at most 3 warnings), `build` (all seven builds), `test` (unit and timing stages against an authenticated MongoDB and a password-protected Redis started on loopback), `compose-runtime` and `audit`. It has not run on GitHub yet. See [docs/testing.md](docs/testing.md).
 
-**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no real-time chat or WebSockets, no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
+**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no chat @mentions, no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
 
 **Verification status.** How far each feature is backed by evidence. "Automated tests" means `npm test` (with `TEST_MONGO_URI`); no test calls a live provider, and React components are not tested.
 
@@ -67,7 +67,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Boards, task CRUD, activity log | Implemented but partially verified | Tested through assignee and bulk paths only |
 | Gateway proxying, Redis rate limits (including the per-IP auth limiter for refresh, `/me` and logout), CORS allow-list, JSON 404 | Implemented & verified (automated tests) | Path guard, stream proxy, CORS and 404 tests; rate limits with a real disposable Redis (`gateway-rate-limit.timing.ts`, `gateway-trust-proxy.timing.ts`) |
 | AI session history (private to the asking member, paged), `POST /api/ai/search` results | Implemented but partially verified | History privacy and paging tested with real MongoDB (`ai-session-privacy.integration.test.ts`); search error mapping tested; result content only with stubbed providers |
-| Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, AI Agent, Overview) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
+| Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, AI Agent, Overview, Team Chat) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
 | Document ingestion formats | Partially implemented | Uploads: PDF and DOCX; Markdown notes are written in the app; Markdown/TXT file upload planned |
 | AI task creation | Implemented (Phase 5) | From meeting action items (bulk creation), or proposed by the AI agent and created after the user approves |
 | Auth account features | Partially implemented | No password reset, Google sign-in or profile editing |
@@ -77,7 +77,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | AI agent | Implemented (Phase 5) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The AI Agent page (`/dashboard/agent`) shows the steps live, the answer, approval cards and the user's own run history. Posting to a team channel waits for chat (Phase 7) |
 | Notes | Implemented (Phase 5) | Markdown notes with four types, indexed for search, created in the app or proposed by the agent |
 | Literature review generator | Implemented (Phase 6) | `POST /api/ai/generate-review` over SSE reads each selected paper in full (in parts, merged into a paper card; a 20,000-character fallback), stores cards for reuse, groups the papers into themes, streams one section per theme, and builds the comparison table, citations and references on the server; private review history. The Literature Review page (`/dashboard/literature-review`) picks 2–8 uploaded papers and a focus, shows each paper's progress and the sections as they are written, reports skipped papers and citation problems, saves the review as a *Literature review* note, and exports it as PDF (browser print) or Markdown |
-| Report drafter, onboarding summary, chat, notifications, progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
+| Report drafter, onboarding summary, notifications (chat @mentions included), progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
 
 ---
 
@@ -179,7 +179,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 | 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Implemented (Phase 6): backend and Literature Review page |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created manually, from meeting action items (bulk creation), or by the AI agent after approval |
-| 💬 Project Chat | Real-time team messaging | WebSocket + pub/sub | Roadmap / not yet implemented |
+| 💬 Project Chat | Real-time team messaging | REST writes + Socket.IO pushes | Implemented (Phase 7): channels, messages, reactions, typing, presence; @mentions not yet |
 | 📊 Progress Tracker | Visual project timeline | Aggregation + AI insight | Roadmap / not yet implemented |
 | 🔔 Smart Notifications | Relevant alerts, not noise | Event-driven + AI filtering | Roadmap / not yet implemented |
 | 👥 Team Workspace | Isolated per project team | Multi-tenant architecture | Implemented (invite code join, no roles) |
@@ -380,7 +380,7 @@ User: "Summarize today's meeting and create tasks"
 | Styling | Tailwind CSS + shadcn/ui | Fast, consistent UI |
 | File Upload | react-dropzone *(planned)* | PDF/DOCX drag-and-drop |
 | Rich Text Editor | TipTap *(planned)* | Extensible, supports collaboration |
-| Real-time | Socket.io-client *(planned)* | Chat + live updates |
+| Real-time | socket.io-client 4 (Team Chat page, Phase 7) | Chat live updates, WebSocket only |
 | HTTP Client | Axios + interceptors | Auto token refresh |
 | Routing | React Router v7 | Standard SPA routing |
 | Drag and Drop | @dnd-kit/core | Kanban board |
@@ -557,7 +557,7 @@ Roadmap / not yet implemented: separate `/content`, `/file` and `/status` endpoi
 
 ### 8.4 Chat Service — Port 5007 (Phase 7, in progress)
 
-> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). No channel UI, @mentions or agent posting exists yet. The rest of this subsection is the original design.
+> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). The Team Chat page (`/dashboard/chat`, PR 3) uses both. No @mentions or agent posting exists yet. The rest of this subsection is the original design.
 
 Real-time team messaging with WebSocket.
 
@@ -1604,7 +1604,7 @@ Each workspace has its own Pinecone namespace. Vectors from one team are complet
 
 ### Page Routes
 
-> **As implemented** (`frontend/src/routes/AppRouter.tsx`): `/login`, `/register`, `/create-workspace`, `/dashboard` (overview), `/dashboard/documents`, `/dashboard/ai-researcher` (AI Q&A, also `/app/workspace/:id/search`), `/dashboard/agent` (AI agent, Phase 5), `/dashboard/meeting-notes`, `/dashboard/tasks` (Kanban), `/dashboard/literature-review` (literature review, Phase 6). `/dashboard/sources`, `/dashboard/analytics`, `/dashboard/report-drafter` and `/dashboard/settings` are placeholder pages. Chat, progress dashboard and account settings pages do not exist. The list below is the original design.
+> **As implemented** (`frontend/src/routes/AppRouter.tsx`): `/login`, `/register`, `/create-workspace`, `/dashboard` (overview), `/dashboard/documents`, `/dashboard/ai-researcher` (AI Q&A, also `/app/workspace/:id/search`), `/dashboard/agent` (AI agent, Phase 5), `/dashboard/meeting-notes`, `/dashboard/tasks` (Kanban), `/dashboard/literature-review` (literature review, Phase 6), `/dashboard/chat` (Team Chat, Phase 7). `/dashboard/sources`, `/dashboard/analytics`, `/dashboard/report-drafter` and `/dashboard/settings` are placeholder pages. Progress dashboard and account settings pages do not exist. The list below is the original design.
 
 ```
 /                               Landing + login
@@ -1626,7 +1626,7 @@ Each workspace has its own Pinecone namespace. Vectors from one team are complet
 
 ### Core Components
 
-> Design. Implemented components live in `frontend/src/components/{agent,auth,dashboard,documents,kanban,layout,review,ui,workspace}` (`review`: the literature review). Chat and progress dashboard components do not exist.
+> Design. Implemented components live in `frontend/src/components/{agent,auth,chat,dashboard,documents,kanban,layout,review,ui,workspace}` (`review`: the literature review; `chat`: Team Chat). Progress dashboard components do not exist.
 
 ```
 <AppShell>
@@ -1855,7 +1855,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 2 of 4]
+### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 3 of 4]
 **Goal:** Team can communicate in real time inside workspace.
 
 - [x] Chat Service with channel CRUD (PR 1; `#general` per workspace, archive instead of delete)
@@ -1866,6 +1866,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [x] Emoji reactions (PR 1; pushed live since PR 2)
 - [ ] @mention detection → Redis pub/sub → notification
 - [x] Online presence per workspace (PR 2; in memory, one chat process)
+- [x] Team Chat page (PR 3; `/dashboard/chat`: channels, live messages, edit/delete, reactions, typing, who is online, reconnect with catch-up)
 - [ ] AI agent tool `post_channel_message` (moved here from Phase 5; needs channels)
 
 ✅ **Checkpoint:** Real-time messaging, @mentions trigger notifications.
