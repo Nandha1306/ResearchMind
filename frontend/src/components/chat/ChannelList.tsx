@@ -3,7 +3,7 @@ import { Archive, ChevronDown, ChevronRight, Hash, Loader2, Lock, Plus, RotateCc
 import type { ChatChannel } from "../../types/chat.types";
 import type { WorkspaceMember } from "../../types/workspace.types";
 import type { LoadStatus } from "../../utils/chat-state";
-import { channelSections, channelTitle, channelTypeOf, dmPartnerId, unreadBadge } from "../../utils/chat";
+import { channelSections, channelTitle, channelTypeOf, dmPartnerId, unreadBadge, unreadLabel } from "../../utils/chat";
 
 interface ChannelListProps {
   channels: ChatChannel[];
@@ -11,6 +11,8 @@ interface ChannelListProps {
   error: string | null;
   activeId: string | null;
   unread: Record<string, number>;
+  /** Unread mentions of the user per channel (PR 5). */
+  mentions: Record<string, number>;
   online: string[];
   members: WorkspaceMember[] | undefined;
   selfId: string | null;
@@ -26,17 +28,19 @@ const ChannelRow: React.FC<{
   title: string;
   active: boolean;
   unread: number | undefined;
+  mentions: number | undefined;
   online?: boolean;
   onSelect: (id: string) => void;
-}> = ({ channel, title, active, unread, online, onSelect }) => {
+}> = ({ channel, title, active, unread, mentions, online, onSelect }) => {
   const type = channelTypeOf(channel);
   const badge = active ? null : unreadBadge(unread);
+  const mentionBadge = active ? null : unreadBadge(mentions);
   return (
     <button
       type="button"
       onClick={() => onSelect(channel._id)}
       aria-current={active ? "page" : undefined}
-      aria-label={badge ? `${title}, ${badge} unread` : undefined}
+      aria-label={active ? undefined : unreadLabel(title, unread, mentions)}
       className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-[13px] cursor-pointer transition-colors ${
         active
           ? "bg-accent-bg text-accent-primary font-semibold"
@@ -62,10 +66,19 @@ const ChannelRow: React.FC<{
         <Hash className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       )}
       <span className="truncate flex-1">{title}</span>
-      {badge && (
-        <span className="min-w-5 h-5 px-1.5 rounded-full bg-accent-primary text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-          {badge}
+      {mentionBadge ? (
+        <span
+          className="min-w-5 h-5 px-1.5 rounded-full bg-error text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+          title="Mentions of you"
+        >
+          @{mentionBadge}
         </span>
+      ) : (
+        badge && (
+          <span className="min-w-5 h-5 px-1.5 rounded-full bg-accent-primary text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+            {badge}
+          </span>
+        )
       )}
     </button>
   );
@@ -105,6 +118,7 @@ export const ChannelList: React.FC<ChannelListProps> = ({
   error,
   activeId,
   unread,
+  mentions,
   online,
   members,
   selfId,
@@ -127,6 +141,7 @@ export const ChannelList: React.FC<ChannelListProps> = ({
         title={channelTitle(channel, selfId, nameOf)}
         active={channel._id === activeId}
         unread={unread[channel._id]}
+        mentions={mentions[channel._id]}
         online={partner ? online.includes(partner) : undefined}
         onSelect={onSelect}
       />

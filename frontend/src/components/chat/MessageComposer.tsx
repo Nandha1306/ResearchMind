@@ -1,20 +1,25 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Archive, SendHorizontal } from "lucide-react";
 import { MAX_MESSAGE_LENGTH } from "../../lib/validations/chat.schema";
+import { encodeMentions, type MentionPerson } from "../../utils/chat-mentions";
+import { MentionTextarea } from "./MentionTextarea";
 
 interface MessageComposerProps {
   /** How the conversation is named: "#general", "design-team" or a person's name. */
   target: string;
   archived: boolean;
   typingLabel: string | null;
+  /** Who can be @mentioned here. */
+  people: readonly MentionPerson[];
   /** Returns a message to show when the text cannot be sent. */
   onSend: (text: string) => string | null;
   onTyping: () => void;
 }
 
-/** Write a message: Enter sends, Shift+Enter starts a new line, Markdown allowed. */
-export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archived, typingLabel, onSend, onTyping }) => {
+/** Write a message: Enter sends, Shift+Enter starts a new line, Markdown allowed, "@" mentions someone. */
+export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archived, typingLabel, people, onSend, onTyping }) => {
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState<MentionPerson[]>([]);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -27,12 +32,13 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
   }, [text]);
 
   const submit = () => {
-    const problem = onSend(text);
+    const problem = onSend(encodeMentions(text, picked));
     if (problem) {
       setError(problem);
       return;
     }
     setText("");
+    setPicked([]);
     setError(null);
   };
 
@@ -58,17 +64,19 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
         }}
         className="flex items-end gap-2 rounded-xl border border-border-default bg-bg-surface px-3 py-2 focus-within:border-accent-primary/60"
       >
-        <textarea
-          ref={ref}
+        <MentionTextarea
+          inputRef={ref}
           value={text}
+          people={people}
+          onPick={(person) => setPicked((list) => [...list, person])}
           rows={1}
           maxLength={MAX_MESSAGE_LENGTH}
           placeholder={`Message ${target}`}
           aria-label={`Message ${target}`}
-          onChange={(event) => {
-            setText(event.target.value);
+          onValueChange={(value) => {
+            setText(value);
             if (error) setError(null);
-            if (event.target.value.trim()) onTyping();
+            if (value.trim()) onTyping();
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -76,7 +84,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
               submit();
             }
           }}
-          className="flex-1 resize-none bg-transparent py-1.5 text-[13px] text-text-primary placeholder:text-text-muted outline-none"
+          className="w-full block resize-none bg-transparent py-1.5 text-[13px] text-text-primary placeholder:text-text-muted outline-none"
         />
         <button
           type="submit"
@@ -89,7 +97,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
       </form>
       <div className="flex justify-between pt-1 text-[11px] text-text-muted">
         <span className={error ? "text-error" : ""} role={error ? "alert" : undefined}>
-          {error ?? "Enter to send · Shift+Enter for a new line · Markdown works"}
+          {error ?? "Enter to send · Shift+Enter for a new line · @ to mention · Markdown works"}
         </span>
         {nearLimit && (
           <span className={text.length >= MAX_MESSAGE_LENGTH ? "text-error" : ""}>

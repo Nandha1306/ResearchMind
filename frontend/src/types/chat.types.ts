@@ -27,15 +27,23 @@ export interface ChatChannel {
   memberIds?: string[];
   /** In the channel list: messages from others since the user last read it. */
   unreadCount?: number;
+  /** In the channel list: of those, the ones that mention the user (PR 5). */
+  mentionCount?: number;
 }
 
-/** `channel:activity`: a message was posted in a channel the user can see. */
-export interface ChatActivity {
+/** `mention:new` (PR 5): the user was mentioned; never carries the text. */
+export interface ChatMentionNotice {
   workspaceId: string;
   channelId: string;
   messageId: string;
   authorId: string;
   createdAt: string;
+}
+
+/** `channel:activity`: a message was posted in a channel the user can see. */
+export interface ChatActivity extends ChatMentionNotice {
+  /** Who the message mentions (PR 5; absent from older servers). */
+  mentionIds?: string[];
 }
 
 export interface ChatReaction {
@@ -51,6 +59,10 @@ export interface ChatMessage {
   body: string;
   clientMessageId: string;
   reactions: ChatReaction[];
+  /** People mentioned with `<@userId>` in the body who can see the channel (PR 5). */
+  mentionIds?: string[];
+  /** "agent": the AI agent wrote it and the author approved it (PR 5). */
+  via?: "agent";
   editedAt: string | null;
   deletedAt: string | null;
   createdAt: string;

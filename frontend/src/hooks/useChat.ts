@@ -5,7 +5,7 @@ import { openChatSocket, type ChatSocket } from "../lib/chat-socket";
 import { messageBodyError } from "../lib/validations/chat.schema";
 import { useAuthStore } from "../store/auth.store";
 import { useWorkspaceStore } from "../store/workspace.store";
-import type { ChatActivity, ChatChannel, ChatMessage, ChatReactionUpdate } from "../types/chat.types";
+import type { ChatActivity, ChatChannel, ChatMentionNotice, ChatMessage, ChatReactionUpdate } from "../types/chat.types";
 import {
   activeTypers,
   chatErrorMessage,
@@ -158,6 +158,7 @@ export const useChat = (workspaceId: string | undefined) => {
       dispatch({ type: "activityReceived", activity, selfId });
     });
     socket.on("channel:read", ({ channelId }: { channelId: string }) => dispatch({ type: "channelRead", channelId }));
+    socket.on("mention:new", (notice: ChatMentionNotice) => dispatch({ type: "mentionReceived", notice }));
     socket.on("channel:removed", ({ workspaceId: ws, channelId }: { workspaceId: string; channelId: string }) =>
       dispatch({ type: "channelRemoved", workspaceId: ws, channelId })
     );
@@ -427,6 +428,7 @@ export const useChat = (workspaceId: string | undefined) => {
     typingUserIds: activeTypers(state.typing, now, selfId),
     actionError: state.actionError,
     clearActionError: () => dispatch({ type: "actionErrorSet", error: null }),
+    dismissMentionNotice: () => dispatch({ type: "mentionNoticeDismissed" }),
     selectChannel,
     reloadChannels,
     reloadMessages,

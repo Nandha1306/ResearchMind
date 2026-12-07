@@ -106,10 +106,11 @@ export const typingLabel = (names: readonly string[]): string | null => {
 /** Messages by the same author less than this apart are shown under one header. */
 export const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
-/** Does `message` start a new block (author and time shown) after `previous`? */
+/** Does `message` start a new block (author and time shown) after `previous`? An agent-posted message always does (its "via AI Agent" tag is in the header). */
 export const startsGroup = (message: ChatMessage, previous: ChatMessage | undefined): boolean => {
   if (!previous) return true;
   if (previous.authorId !== message.authorId) return true;
+  if (previous.via !== message.via) return true;
   if (previous.deletedAt || message.deletedAt) return true;
   if (dayKey(previous.createdAt) !== dayKey(message.createdAt)) return true;
   return Date.parse(message.createdAt) - Date.parse(previous.createdAt) >= GROUP_WINDOW_MS;
@@ -223,6 +224,16 @@ export const channelSections = (
     directMessages: open.filter((c) => channelTypeOf(c) === "dm").sort(byTitle),
     archived: sortChannels(channels.filter((c) => c.archivedAt && channelTypeOf(c) !== "dm")),
   };
+};
+
+/** A channel row's label for screen readers: "papers, 3 unread, 1 mention". */
+export const unreadLabel = (title: string, unread: number | undefined, mentions: number | undefined): string | undefined => {
+  const parts = [title];
+  const u = unreadBadge(unread);
+  const m = unreadBadge(mentions);
+  if (u) parts.push(`${u} unread`);
+  if (m) parts.push(`${m} ${mentions === 1 ? "mention" : "mentions"}`);
+  return parts.length > 1 ? parts.join(", ") : undefined;
 };
 
 /** The badge text for an unread count: nothing, "3", or "99+". */

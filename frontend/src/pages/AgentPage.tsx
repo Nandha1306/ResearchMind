@@ -15,6 +15,7 @@ const EXAMPLES = [
   "Which documents discuss our research methods? Summarize the key points with sources.",
   "Create a high-priority task to draft the methods section, due next Friday",
   "Write a literature review note from our indexed papers",
+  "Tell #general that the draft is ready for review",
 ];
 
 /**
@@ -56,7 +57,7 @@ export const AgentPage: React.FC = () => {
           <p className="text-[13px] text-text-secondary">
             Give an instruction about{" "}
             <strong className="text-text-primary">{currentWorkspace?.name || "this workspace"}</strong>. The agent
-            reads your documents, notes, tasks and team, and proposes tasks or notes for you to approve.
+            reads your documents, notes, tasks and team, and proposes tasks, notes or chat messages for you to approve.
           </p>
         </div>
         {showRun && (

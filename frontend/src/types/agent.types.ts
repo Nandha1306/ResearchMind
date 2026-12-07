@@ -4,7 +4,7 @@
  * Server reference: docs/reference/api.md §5a and §5b.
  */
 
-export type AgentActionType = "create_task" | "create_document";
+export type AgentActionType = "create_task" | "create_document" | "post_channel_message";
 
 export type AgentActionStatus = "proposed" | "done" | "failed" | "rejected" | "expired";
 

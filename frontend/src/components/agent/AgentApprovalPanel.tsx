@@ -1,14 +1,30 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Clock, ListChecks, Loader2, NotebookPen, ShieldCheck, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  ListChecks,
+  Loader2,
+  MessagesSquare,
+  NotebookPen,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import { Button } from "../ui/button";
-import type { AgentRunStatus } from "../../types/agent.types";
+import type { AgentActionType, AgentRunStatus } from "../../types/agent.types";
 import {
   ACTION_STATUS_LABELS,
   approvalMsLeft,
   formatCountdown,
   type AgentApproval,
 } from "../../utils/agent-stream";
+
+const ACTION_KINDS: Record<AgentActionType, { icon: React.ElementType; label: string; done: string; link: string }> = {
+  create_task: { icon: ListChecks, label: "Task", done: "Created. Open the task board", link: "/dashboard/tasks" },
+  create_document: { icon: NotebookPen, label: "Note", done: "Saved. Open documents", link: "/dashboard/documents" },
+  post_channel_message: { icon: MessagesSquare, label: "Chat message", done: "Posted. Open Team Chat", link: "/dashboard/chat" },
+};
 
 interface AgentApprovalPanelProps {
   approval: AgentApproval;
@@ -104,7 +120,8 @@ export const AgentApprovalPanel: React.FC<AgentApprovalPanelProps> = ({
 
       <ul className="space-y-2.5">
         {approval.actions.map((action) => {
-          const Icon = action.type === "create_task" ? ListChecks : NotebookPen;
+          const kind = ACTION_KINDS[action.type] ?? ACTION_KINDS.create_task;
+          const Icon = kind.icon;
           const selectable = canDecide && action.status === "proposed";
           const inputId = `agent-action-${approval.runId}-${action.actionId}`;
           return (
@@ -127,7 +144,7 @@ export const AgentApprovalPanel: React.FC<AgentApprovalPanelProps> = ({
                   className={`min-w-0 flex-1 space-y-1 ${selectable ? "cursor-pointer" : ""}`}
                 >
                   <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
-                    {action.type === "create_task" ? "Task" : "Note"}
+                    {kind.label}
                     <span className={`px-1.5 py-0.5 rounded border normal-case tracking-normal ${statusTone[action.status] ?? ""}`}>
                       {ACTION_STATUS_LABELS[action.status]}
                     </span>
@@ -150,11 +167,9 @@ export const AgentApprovalPanel: React.FC<AgentApprovalPanelProps> = ({
               {action.status === "done" && (
                 <p className="ml-7 flex items-center gap-1.5 text-[11.5px] text-success">
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  {action.type === "create_task" ? (
-                    <Link to="/dashboard/tasks" className="underline hover:opacity-80">Created. Open the task board</Link>
-                  ) : (
-                    <Link to="/dashboard/documents" className="underline hover:opacity-80">Saved. Open documents</Link>
-                  )}
+                  <Link to={kind.link} className="underline hover:opacity-80">
+                    {kind.done}
+                  </Link>
                 </p>
               )}
               {action.status === "failed" && action.error && (
