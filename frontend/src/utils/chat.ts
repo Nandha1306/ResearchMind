@@ -302,3 +302,19 @@ export const chatErrorMessage = (error: unknown, fallback = "Something went wron
   if (message && status !== undefined && [400, 403, 404, 409, 413].includes(status)) return message;
   return fallback;
 };
+
+export interface ChatUnreadTotals {
+  unread: number;
+  mentions: number;
+}
+
+/** Unread messages and mentions across a workspace's channels, from the channel list. */
+export const unreadTotals = (channels: ChatChannel[]): ChatUnreadTotals =>
+  channels.reduce<ChatUnreadTotals>(
+    (sum, c) => ({ unread: sum.unread + (c.unreadCount ?? 0), mentions: sum.mentions + (c.mentionCount ?? 0) }),
+    { unread: 0, mentions: 0 }
+  );
+
+/** The same totals from the Team Chat page's live per-channel counts. */
+export const sumCounts = (counts: Record<string, number>): number =>
+  Object.values(counts).reduce((sum, n) => sum + n, 0);

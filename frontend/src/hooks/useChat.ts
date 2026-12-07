@@ -38,6 +38,7 @@ export const useChat = (workspaceId: string | undefined) => {
   const socketRef = useRef<ChatSocket | null>(null);
   const lastTypingSentRef = useRef(0);
   const markReadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const markReadPendingRef = useRef<{ channelId: string; mark: () => void } | null>(null);
   useEffect(() => {
     stateRef.current = state;
   });
@@ -47,19 +48,30 @@ export const useChat = (workspaceId: string | undefined) => {
     (channelId: string) => {
       if (!workspaceId) return;
       if (markReadTimerRef.current) clearTimeout(markReadTimerRef.current);
+      // Another channel's pending mark (the user switched channels) goes now.
+      const previous = markReadPendingRef.current;
+      if (previous && previous.channelId !== channelId) previous.mark();
+      // A failed mark only leaves a badge for the next visit: not worth an error.
+      const mark = () => void chatApi.markChannelRead(workspaceId, channelId).catch(() => undefined);
+      markReadPendingRef.current = { channelId, mark };
       markReadTimerRef.current = setTimeout(() => {
         markReadTimerRef.current = null;
-        // A failed mark only leaves a badge for the next visit: not worth an error.
-        void chatApi.markChannelRead(workspaceId, channelId).catch(() => undefined);
+        markReadPendingRef.current = null;
+        mark();
       }, MARK_READ_DELAY_MS);
     },
     [workspaceId]
   );
+  // Leaving the page (or the workspace) sends a pending mark at once, so the
+  // sidebar badge does not count messages the user has already seen.
   useEffect(
     () => () => {
       if (markReadTimerRef.current) clearTimeout(markReadTimerRef.current);
+      markReadTimerRef.current = null;
+      markReadPendingRef.current?.mark();
+      markReadPendingRef.current = null;
     },
-    []
+    [workspaceId]
   );
 
   /** Messages newer than the newest one held, plus a fresh latest page (edits and deletes made meanwhile). */

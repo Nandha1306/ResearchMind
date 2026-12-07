@@ -1,7 +1,9 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Archive, ArchiveRestore, AtSign, Hash, Lock, MessagesSquare, Pencil, UserPlus, Users, X } from "lucide-react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useChat } from "../hooks/useChat";
+import { chatUnreadKey } from "../hooks/useChatUnread";
 import { useWorkspaceMembers } from "../hooks/useWorkspaceMembers";
 import { useIsWorkspaceOwner } from "../hooks/useWorkspaceRole";
 import { ChannelList } from "../components/chat/ChannelList";
@@ -17,6 +19,7 @@ import {
   channelTitle,
   channelTypeOf,
   dmPartnerId,
+  sumCounts,
   typingLabel,
   unreadBadge,
 } from "../utils/chat";
@@ -48,6 +51,14 @@ export const ChatPage: React.FC = () => {
   const membersQuery = useWorkspaceMembers(workspaceId);
   const members = membersQuery.isError ? null : membersQuery.data;
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // The sidebar's Team Chat badge follows the live counts while this page is open.
+  const queryClient = useQueryClient();
+  const liveUnread = sumCounts(state.unread);
+  const liveMentions = sumCounts(state.mentions);
+  useEffect(() => {
+    if (!workspaceId || state.channelsStatus !== "ready") return;
+    queryClient.setQueryData(chatUnreadKey(workspaceId), { unread: liveUnread, mentions: liveMentions });
+  }, [queryClient, workspaceId, state.channelsStatus, liveUnread, liveMentions]);
   const [channelError, setChannelError] = useState<string | null>(null);
 
   const nameOf = useCallback((userId: string) => describeMember(members, userId)?.label ?? "Member", [members]);
@@ -89,7 +100,7 @@ export const ChatPage: React.FC = () => {
   const partner = channel && type === "dm" ? dmPartnerId(channel, selfId) : null;
   const typing = typingLabel(chat.typingUserIds.map(nameOf));
   const problem = state.notice ?? chat.actionError ?? channelError;
-  const totalUnread = Object.values(state.unread).reduce((sum, n) => sum + n, 0);
+  const totalUnread = sumCounts(state.unread);
   const notice = state.mentionNotice;
   const noticeChannel = notice ? state.channels.find((c) => c._id === notice.channelId) : undefined;
 
