@@ -555,7 +555,7 @@ Roadmap / not yet implemented: separate `/content`, `/file` and `/status` endpoi
 
 ---
 
-### 8.4 Chat Service — Port 5007 (Phase 7, in progress)
+### 8.4 Chat Service — Port 5007 (Phase 7)
 
 > **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). The Team Chat page (`/dashboard/chat`, PR 3) uses both. PR 4 adds members-only private groups and 1:1 direct messages, and unread counts. PR 5 adds @mentions (`<@userId>` tokens, mention counts, a live notice to the mentioned person) and the agent's `post_channel_message`. Mentions do not go through Redis pub/sub yet: that comes with the notification service (Phase 8). The rest of this subsection is the original design.
 
@@ -1547,7 +1547,7 @@ Embed Worker    → consumes   → "embed:queue" list
 
 ### 14.5 WebSocket Rooms (Socket.io) — Phase 7 (partly implemented)
 
-> **As implemented (PR 2, PR 4).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket), and since PR 4 every socket joins its personal `user:<id>` room: private groups and direct messages are announced only to their members' rooms. There is no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
+> **As implemented (PR 2, PR 4, PR 5).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket), and since PR 4 every socket joins its personal `user:<id>` room: private groups and direct messages are announced only to their members' rooms. Since PR 5, `mention:new` goes to each mentioned person's `user:<id>` room. There is no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
 
 ```javascript
 // User joins their personal room on connect
