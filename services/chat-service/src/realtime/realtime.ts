@@ -20,9 +20,11 @@ import {
   channelPayload,
   channelRoom,
   joinWorkspacePayload,
+  userRoom,
   workspaceRoom,
   type Ack,
 } from "./events";
+import { isMembersOnly, visibleFilter, type StoredChannel } from "../services/channel.service";
 import { Presence } from "./presence";
 
 /**
@@ -160,7 +162,10 @@ const onJoinChannel = async (socket: ChatSocket, payload: unknown): Promise<Ack>
   const generation = ++socket.data.generation;
   // Checked again: a member removed while the hook failed is refused here.
   await assertMember(socket, workspaceId);
-  const channel = await Channel.findOne({ _id: channelId, workspaceId }).select("_id").lean();
+  // Private groups and direct messages of others are "not found", as over REST.
+  const channel = await Channel.findOne({ _id: channelId, ...visibleFilter(workspaceId, socket.data.userId) })
+    .select("_id")
+    .lean();
   if (!channel) throw new AppError("Channel not found", 404);
   if (generation !== socket.data.generation || socket.data.workspaceId !== workspaceId || !socket.connected) {
     return refuse(409, "Superseded by a later join");
@@ -223,6 +228,8 @@ const authenticateSocket = (secret: string) => (socket: Socket, next: (error?: E
 const onConnection = (socket: ChatSocket) => {
   const { userId } = socket.data;
   socketsPerUser.set(userId, (socketsPerUser.get(userId) ?? 0) + 1);
+  // Events meant for this user only (private groups, direct messages, read state).
+  socket.join(userRoom(userId));
   socket.data.expiryTimer = setTimeout(() => {
     socket.emit(SERVER_EVENTS.sessionExpired);
     socket.disconnect(true);
@@ -303,6 +310,44 @@ export const emitToChannel = (channelId: unknown, event: string, payload: unknow
 /** Push to everyone in the workspace (channel list, presence). */
 export const emitToWorkspace = (workspaceId: string, event: string, payload: unknown) => {
   io?.to(workspaceRoom(workspaceId)).emit(event, payload);
+};
+
+/** Push to every socket of these users (all their tabs). */
+export const emitToUsers = (userIds: readonly string[], event: string, payload: unknown) => {
+  if (!io || userIds.length === 0) return;
+  io.to([...new Set(userIds)].map(userRoom)).emit(event, payload);
+};
+
+/**
+ * Push to everyone who may see the channel: the whole workspace for a public
+ * channel, only the members of a private group or direct message.
+ */
+export const emitToChannelAudience = (
+  channel: Pick<StoredChannel, "workspaceId" | "type" | "memberIds">,
+  event: string,
+  payload: unknown
+) => {
+  if (isMembersOnly(channel)) emitToUsers(channel.memberIds ?? [], event, payload);
+  else emitToWorkspace(channel.workspaceId, event, payload);
+};
+
+/**
+ * This user is no longer in a private group: their sockets leave its room at
+ * once (no more messages or typing from it) and are told, so the page can drop
+ * it. Returns how many sockets were in the room.
+ */
+export const removeUserFromChannel = async (workspaceId: string, channelId: string, userId: string): Promise<number> => {
+  if (!io) return 0;
+  let affected = 0;
+  for (const remote of await io.in(channelRoom(channelId)).fetchSockets()) {
+    const socket = io.sockets.sockets.get(remote.id) as ChatSocket | undefined;
+    if (!socket || socket.data.userId !== userId) continue;
+    socket.data.generation += 1;
+    leaveChannel(socket);
+    affected += 1;
+  }
+  emitToUsers([userId], SERVER_EVENTS.channelRemoved, { workspaceId, channelId });
+  return affected;
 };
 
 /**

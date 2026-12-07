@@ -15,6 +15,21 @@ export const MAX_REACTION_LENGTH = 32;
 export const MESSAGE_PAGE_DEFAULT = 50;
 export const MESSAGE_PAGE_MAX = 100;
 export const DEFAULT_CHANNEL_NAME = "general";
+/** People in one private group (its creator included). */
+export const MAX_GROUP_MEMBERS = 100;
+/** People added in one request. */
+export const MAX_MEMBERS_PER_REQUEST = 50;
+
+/**
+ * public: every workspace member sees it. private: a group of picked members.
+ * dm: a conversation between exactly two members. Private groups and direct
+ * messages are visible to their members only (the workspace owner included).
+ */
+export const CHANNEL_TYPES = ["public", "private", "dm"] as const;
+export type ChannelType = (typeof CHANNEL_TYPES)[number];
+
+/** Direct messages are stored under the name `dm-<id>-<id>`; nobody else may use the prefix. */
+export const DM_NAME_PREFIX = "dm-";
 
 /** Lowercase words joined by single hyphens: "research-papers", "week-3". */
 export const CHANNEL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -38,7 +53,15 @@ const channelNameSchema = z
   .toLowerCase()
   .min(1, "Channel name is required")
   .max(MAX_CHANNEL_NAME_LENGTH, `Channel name cannot exceed ${MAX_CHANNEL_NAME_LENGTH} characters`)
-  .regex(CHANNEL_NAME_PATTERN, "Channel name may only contain lowercase letters, digits and single hyphens");
+  .regex(CHANNEL_NAME_PATTERN, "Channel name may only contain lowercase letters, digits and single hyphens")
+  .refine((name) => !name.startsWith(DM_NAME_PREFIX), `Channel names cannot start with "${DM_NAME_PREFIX}"`);
+
+const userIdSchema = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid user id");
+
+const userIdListSchema = z
+  .array(userIdSchema)
+  .max(MAX_MEMBERS_PER_REQUEST, `At most ${MAX_MEMBERS_PER_REQUEST} people at a time`)
+  .refine((ids) => new Set(ids).size === ids.length, "The same person is listed twice");
 
 const channelDescriptionSchema = z
   .string()
@@ -54,9 +77,26 @@ const messageBodySchema = z
   .min(1, "Message cannot be empty")
   .max(MAX_MESSAGE_LENGTH, `Message cannot exceed ${MAX_MESSAGE_LENGTH} characters`);
 
-export const createChannelSchema = z.object({
-  name: channelNameSchema,
-  description: channelDescriptionSchema.optional(),
+export const createChannelSchema = z
+  .object({
+    name: channelNameSchema,
+    description: channelDescriptionSchema.optional(),
+    /** Direct messages are opened with POST .../dms, not created here. */
+    type: z.enum(["public", "private"]).optional(),
+    /** Private groups only: the people to add besides the creator. */
+    memberIds: userIdListSchema.optional(),
+  })
+  .refine((value) => value.type === "private" || value.memberIds === undefined, {
+    message: "memberIds can only be given for a private channel",
+    path: ["memberIds"],
+  });
+
+export const addMembersSchema = z.object({
+  userIds: userIdListSchema.min(1, "Pick at least one person"),
+});
+
+export const openDirectMessageSchema = z.object({
+  userId: userIdSchema,
 });
 
 export const updateChannelSchema = z
@@ -85,5 +125,6 @@ export const reactionSchema = z.object({
 });
 
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
+export type AddMembersInput = z.infer<typeof addMembersSchema>;
 export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
