@@ -253,6 +253,20 @@ describe("the Agent page state", () => {
     assert.deepStrictEqual(describeStepInput(null), []);
   });
 
+  test("Phase 7: a proposed chat message keeps its type in approval_required", async () => {
+    const { events } = await readAll([
+      sse("approval_required", {
+        runId: "665f1c2b9d3e4a00eeee0602",
+        expiresAt: "2026-12-07T12:10:00.000Z",
+        actions: [{ actionId: "a1", type: "post_channel_message", preview: "Post in #papers: hi", warnings: [] }],
+      }) + sse("done", { runId: "665f1c2b9d3e4a00eeee0602", status: "awaiting_approval" }),
+    ]);
+    const approval = events.find((e) => e.type === "approval_required") as any;
+    assert.strictEqual(approval.actions[0].type, "post_channel_message");
+    assert.strictEqual(toolLabel("post_channel_message"), "Proposed a chat message");
+    assert.strictEqual(toolLabel("list_channels"), "Listed chat channels");
+  });
+
   test("labels: known tools are named, unknown ones shown as they are; inputs become short pairs; countdown m:ss", () => {
     assert.strictEqual(toolLabel("list_tasks"), "Listed tasks");
     assert.strictEqual(toolLabel("create_document"), "Proposed a note");

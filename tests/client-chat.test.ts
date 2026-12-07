@@ -1,7 +1,12 @@
 import assert from "node:assert";
 import { test, describe } from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
 import "./helpers/test-env"; // dead-port REDIS_URL/MONGO_URI defaults before any service code
 import * as chat from "../frontend/src/utils/chat.ts";
+import * as mentions from "../frontend/src/utils/chat-mentions.ts";
+import { plainMarkdownOptions } from "../frontend/src/components/ui/markdown-options.ts";
 import { chatReducer, initialChatState, type ChatState, type ChatAction } from "../frontend/src/utils/chat-state.ts";
 import * as clientSchema from "../frontend/src/lib/validations/chat.schema.ts";
 import * as serverSchema from "../packages/validation/schemas/chat.schema";
@@ -10,8 +15,8 @@ import { buildClientCsp, socketOriginFor } from "../frontend/csp.ts";
 import type { ChatChannel, ChatMessage } from "../frontend/src/types/chat.types.ts";
 
 /*
- * Phase 7, PR 3 and PR 4 (private groups, DMs, unread): the chat page's pure
- * parts. The reducer decides what the page shows when REST responses and live
+ * Phase 7, PR 3, PR 4 (private groups, DMs, unread) and PR 5 (@mentions,
+ * agent-posted messages): the chat page's pure parts. The reducer decides what the page shows when REST responses and live
  * events arrive in any order.
  */
 
@@ -213,6 +218,90 @@ describe("chat helpers", () => {
   });
 });
 
+describe("@mentions (PR 5)", () => {
+  const people = [
+    { userId: ADA, label: "Ada Lovelace" },
+    { userId: BOB, label: "Bob" },
+    { userId: "4".repeat(24), label: "Bob Marley" },
+  ];
+
+  test("the picker opens after @ at a word start, follows the typed name, and closes on a new line or an e-mail", () => {
+    assert.deepStrictEqual(mentions.mentionQueryAt("hi @ad", 6), { start: 3, query: "ad" });
+    assert.deepStrictEqual(mentions.mentionQueryAt("@", 1), { start: 0, query: "" });
+    assert.deepStrictEqual(mentions.mentionQueryAt("(@Ada Lo", 8), { start: 1, query: "Ada Lo" });
+    assert.strictEqual(mentions.mentionQueryAt("mail a@b", 8), null, "e-mail address");
+    assert.strictEqual(mentions.mentionQueryAt("@ada\nnext", 9), null);
+    assert.strictEqual(mentions.mentionQueryAt("@ ada", 5), null);
+    assert.strictEqual(mentions.mentionQueryAt("no at sign", 4), null);
+    assert.deepStrictEqual(mentions.filterMentionPeople(people, "bo").map((p) => p.label), ["Bob", "Bob Marley"]);
+    assert.deepStrictEqual(mentions.filterMentionPeople(people, "mar").map((p) => p.label), ["Bob Marley"], "any word of the name");
+    assert.deepStrictEqual(mentions.filterMentionPeople(people, "love").map((p) => p.label), ["Ada Lovelace"]);
+  });
+
+  test("picking replaces the typed @query; sending turns picked names into tokens, longest first; typed or edited names stay text", () => {
+    assert.deepStrictEqual(mentions.insertMention("hi @ad thanks", 3, 6, "Ada Lovelace"), { text: "hi @Ada Lovelace thanks", caret: 17 });
+    const picked = [people[1], people[2], people[0]];
+    assert.strictEqual(
+      mentions.encodeMentions("@Bob Marley and @Bob, also @Ada Lovelace. Not @Bobby or bob@x.org", picked),
+      `<@${"4".repeat(24)}> and <@${BOB}>, also <@${ADA}>. Not @Bobby or bob@x.org`
+    );
+    assert.strictEqual(mentions.encodeMentions("@Ada Lovelace", []), "@Ada Lovelace", "typing a name without picking it mentions nobody");
+    assert.strictEqual(mentions.encodeMentions("@Ada Love", [people[0]]), "@Ada Love", "edited after picking: plain text");
+  });
+
+  test("editing: tokens become @Name and come back unchanged; pending and plain text show names", () => {
+    const body = `hi <@${ADA}> and <@${ADA}> and <@${"9".repeat(24)}>`;
+    const decoded = mentions.decodeMentions(body, nameOf);
+    assert.strictEqual(decoded.text, "hi @Ada and @Ada and @Member");
+    assert.deepStrictEqual(decoded.picked.map((p) => p.userId), [ADA, "9".repeat(24)]);
+    assert.strictEqual(mentions.encodeMentions(decoded.text, decoded.picked), body);
+    assert.strictEqual(mentions.mentionsAsText(`ping <@${ADA}>`, nameOf), "ping @Ada");
+  });
+
+  test("who can be mentioned: everyone who can see the conversation, never yourself", () => {
+    const members = [ME, ADA, BOB].map((userId) => ({ userId, name: names[userId], email: "" }));
+    assert.deepStrictEqual(mentions.mentionPeople(PAPERS, members as never, ME, nameOf).map((p) => p.label), ["Ada", "Bob"]);
+    assert.deepStrictEqual(mentions.mentionPeople(GROUP, members as never, ME, nameOf).map((p) => p.label), ["Ada"]);
+    assert.deepStrictEqual(mentions.mentionPeople(DM, members as never, ME, nameOf).map((p) => p.label), ["Ada"]);
+    assert.deepStrictEqual(mentions.mentionPeople(null, members as never, ME, nameOf), []);
+  });
+
+  test("rendered: a token becomes an @Name chip (highlighted for you), never a link or HTML; code keeps the token", () => {
+    const render = (md: string) =>
+      renderToStaticMarkup(
+        React.createElement(
+          ReactMarkdown,
+          { ...plainMarkdownOptions, remarkPlugins: [...(plainMarkdownOptions.remarkPlugins ?? []), [mentions.remarkMentions, { nameOf, selfId: ME }]] } as never,
+          md
+        )
+      );
+    const html = render(`**hey** <@${ADA}>, see <@${ME}>; \`<@${ADA}>\``);
+    assert.match(html, /<strong>hey<\/strong> <span class="chat-mention">@Ada<\/span>, see <span class="chat-mention chat-mention-self">@Me<\/span>;/);
+    assert.match(html, new RegExp(`<code>&lt;@${ADA}&gt;</code>`));
+    assert.doesNotMatch(html, /<a /);
+    assert.match(render("<@zz> stays"), /&lt;@zz&gt; stays/);
+  });
+
+  test("an agent-posted message starts its own block; the row label counts unread and mentions", () => {
+    const first = message({ authorId: ME });
+    const agentPost = message({ authorId: ME, via: "agent" });
+    assert.strictEqual(chat.startsGroup(agentPost, first), true);
+    assert.strictEqual(chat.startsGroup(message({ authorId: ME }), agentPost), true);
+    assert.strictEqual(chat.unreadLabel("papers", 3, 1), "papers, 3 unread, 1 mention");
+    assert.strictEqual(chat.unreadLabel("papers", 120, 2), "papers, 99+ unread, 2 mentions");
+    assert.strictEqual(chat.unreadLabel("papers", 0, 0), undefined);
+  });
+
+  test("client and server agree on mention tokens and the limit", () => {
+    const body = `<@${ADA.toUpperCase()}> <@${BOB}> <@${ADA}>`;
+    assert.deepStrictEqual(clientSchema.extractMentionIds(body), serverSchema.extractMentionIds(body));
+    assert.strictEqual(clientSchema.MAX_MENTIONS_PER_MESSAGE, serverSchema.MAX_MENTIONS_PER_MESSAGE);
+    assert.strictEqual(clientSchema.AGENT_CLIENT_MESSAGE_PREFIX, serverSchema.AGENT_CLIENT_MESSAGE_PREFIX);
+    const many = Array.from({ length: 21 }, (_, i) => `<@${i.toString(16).padStart(24, "0")}>`).join(" ");
+    assert.strictEqual(clientSchema.messageBodyError(many), "A message can mention at most 20 people");
+  });
+});
+
 describe("chat state", () => {
   const loaded = () => run([{ type: "channelsLoaded", channels: [PAPERS, GENERAL] }]);
 
@@ -384,6 +473,37 @@ describe("chat state", () => {
     assert.strictEqual(state.messagesStatus, "loading");
     assert.match(state.actionError ?? "", /no longer in that group/);
     assert.strictEqual(run([{ type: "channelRemoved", channelId: PAPERS._id, workspaceId: "b".repeat(24) }], state).channels.length, 2);
+  });
+
+  test("mentions: counted from the list and from live activity (only when you are mentioned); opening or reading clears them", () => {
+    let state = run([{ type: "channelsLoaded", channels: [GENERAL, { ...PAPERS, unreadCount: 4, mentionCount: 1 }, DM] }]);
+    assert.deepStrictEqual(state.mentions, { [PAPERS._id]: 1 });
+    const activity = (extra = {}) => ({ workspaceId: WS, channelId: DM._id, messageId: "f".repeat(24), authorId: ADA, createdAt: "2026-12-07T09:00:00.000Z", ...extra });
+    state = run(
+      [
+        { type: "activityReceived", activity: activity({ mentionIds: [ME] }), selfId: ME },
+        { type: "activityReceived", activity: activity({ mentionIds: [BOB] }), selfId: ME },
+        { type: "activityReceived", activity: activity(), selfId: ME },
+      ],
+      state
+    );
+    assert.deepStrictEqual(state.unread[DM._id], 3);
+    assert.deepStrictEqual(state.mentions[DM._id], 1);
+    state = run([{ type: "channelRead", channelId: DM._id }], state);
+    assert.strictEqual(state.mentions[DM._id], undefined);
+    state = run([{ type: "channelSelected", channelId: PAPERS._id }], state);
+    assert.deepStrictEqual(state.mentions, {});
+  });
+
+  test("mention notice: shown for another channel of this workspace; opening that channel or dismissing clears it", () => {
+    const notice = (extra = {}) => ({ workspaceId: WS, channelId: PAPERS._id, messageId: "f".repeat(24), authorId: ADA, createdAt: "2026-12-07T09:00:00.000Z", ...extra });
+    let state = run([{ type: "channelsLoaded", channels: [GENERAL, PAPERS] }]);
+    assert.strictEqual(run([{ type: "mentionReceived", notice: notice({ channelId: GENERAL._id }) }], state).mentionNotice, null, "already open");
+    assert.strictEqual(run([{ type: "mentionReceived", notice: notice({ workspaceId: "b".repeat(24) }) }], state).mentionNotice, null);
+    state = run([{ type: "mentionReceived", notice: notice() }], state);
+    assert.strictEqual(state.mentionNotice?.channelId, PAPERS._id);
+    assert.strictEqual(run([{ type: "mentionNoticeDismissed" }], state).mentionNotice, null);
+    assert.strictEqual(run([{ type: "channelSelected", channelId: PAPERS._id }], state).mentionNotice, null);
   });
 
   test("switching workspace starts over but keeps the connection state", () => {
