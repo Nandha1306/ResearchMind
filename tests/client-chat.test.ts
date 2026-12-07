@@ -10,8 +10,9 @@ import { buildClientCsp, socketOriginFor } from "../frontend/csp.ts";
 import type { ChatChannel, ChatMessage } from "../frontend/src/types/chat.types.ts";
 
 /*
- * Phase 7, PR 3: the chat page's pure parts. The reducer decides what the
- * page shows when REST responses and live events arrive in any order.
+ * Phase 7, PR 3 and PR 4 (private groups, DMs, unread): the chat page's pure
+ * parts. The reducer decides what the page shows when REST responses and live
+ * events arrive in any order.
  */
 
 const WS = "a".repeat(24);
@@ -22,6 +23,7 @@ const channel = (id: string, name: string, extra: Partial<ChatChannel> = {}): Ch
   _id: id,
   workspaceId: WS,
   name,
+  type: "public",
   description: "",
   createdBy: ME,
   isDefault: false,
@@ -33,6 +35,11 @@ const channel = (id: string, name: string, extra: Partial<ChatChannel> = {}): Ch
 
 const GENERAL = channel("c".repeat(24), "general", { isDefault: true });
 const PAPERS = channel("d".repeat(24), "papers");
+const BOB = "3".repeat(24);
+const GROUP = channel("7".repeat(24), "design-team", { type: "private", createdBy: ADA, memberIds: [ADA, ME] });
+const DM = channel("8".repeat(24), `dm-${ME}-${ADA}`, { type: "dm", createdBy: ME, memberIds: [ME, ADA] });
+const names: Record<string, string> = { [ME]: "Me", [ADA]: "Ada", [BOB]: "Bob" };
+const nameOf = (id: string) => names[id] ?? "Member";
 
 let seq = 0;
 const message = (extra: Partial<ChatMessage> = {}): ChatMessage => {
@@ -129,6 +136,52 @@ describe("chat helpers", () => {
     assert.strictEqual(chat.canManageChannel({ ...PAPERS, createdBy: ADA }, ME, false), false);
     assert.strictEqual(chat.canManageChannel({ ...PAPERS, createdBy: ADA }, ME, true), true);
     assert.strictEqual(chat.canManageChannel(GENERAL, ME, true), false);
+  });
+
+  test("private groups and direct messages: the owner has no say; a group's admin moderates; a DM only its authors", () => {
+    const adas = message({ authorId: ADA });
+    const mine = message({ authorId: ME });
+    const legacy = { ...PAPERS, type: undefined } as unknown as ChatChannel;
+    assert.strictEqual(chat.channelTypeOf(legacy), "public", "stored before PR 4: public");
+    assert.strictEqual(chat.canDeleteMessage(adas, ME, true, legacy), true);
+    // Private group: its admin (creator) deletes anyone's; the workspace owner does not.
+    assert.strictEqual(chat.canDeleteMessage(adas, ME, true, GROUP), false);
+    assert.strictEqual(chat.canDeleteMessage(mine, ADA, false, GROUP), true);
+    assert.strictEqual(chat.canDeleteMessage(mine, ME, false, GROUP), true);
+    // DM: only the author.
+    assert.strictEqual(chat.canDeleteMessage(adas, ME, true, DM), false);
+    assert.strictEqual(chat.canDeleteMessage(mine, ME, false, DM), true);
+    // Manage: the group's admin only; a DM never.
+    assert.strictEqual(chat.canManageChannel(GROUP, ME, true), false);
+    assert.strictEqual(chat.canManageChannel(GROUP, ADA, false), true);
+    assert.strictEqual(chat.canManageChannel(DM, ME, true), false);
+  });
+
+  test("titles: a DM is named after the other person; public channels get a #", () => {
+    assert.strictEqual(chat.dmPartnerId(DM, ME), ADA);
+    assert.strictEqual(chat.dmPartnerId(DM, ADA), ME);
+    assert.strictEqual(chat.channelTitle(DM, ME, nameOf), "Ada");
+    assert.strictEqual(chat.channelReference(DM, ME, nameOf), "Ada");
+    assert.strictEqual(chat.channelReference(GROUP, ME, nameOf), "design-team");
+    assert.strictEqual(chat.channelReference(PAPERS, ME, nameOf), "#papers");
+  });
+
+  test("sidebar sections: channels, groups, DMs by the person's name; archived apart (never DMs)", () => {
+    const dmBob = channel("9".repeat(24), `dm-${ME}-${BOB}`, { type: "dm", memberIds: [ME, BOB] });
+    const oldGroup = channel("6".repeat(24), "old-group", { type: "private", memberIds: [ME], archivedAt: "2026-12-02T00:00:00.000Z" });
+    const s = chat.channelSections([dmBob, GROUP, PAPERS, DM, oldGroup, GENERAL], ME, nameOf);
+    assert.deepStrictEqual(s.channels.map((c) => c.name), ["general", "papers"]);
+    assert.deepStrictEqual(s.groups.map((c) => c.name), ["design-team"]);
+    assert.deepStrictEqual(s.directMessages.map((c) => chat.channelTitle(c, ME, nameOf)), ["Ada", "Bob"]);
+    assert.deepStrictEqual(s.archived.map((c) => c.name), ["old-group"]);
+  });
+
+  test("unread badge: nothing for 0, the number up to 99, then 99+", () => {
+    assert.strictEqual(chat.unreadBadge(undefined), null);
+    assert.strictEqual(chat.unreadBadge(0), null);
+    assert.strictEqual(chat.unreadBadge(7), "7");
+    assert.strictEqual(chat.unreadBadge(99), "99");
+    assert.strictEqual(chat.unreadBadge(100), "99+");
   });
 
   test("chatMarkdown keeps single line breaks as hard breaks, but not inside code blocks", () => {
@@ -282,6 +335,55 @@ describe("chat state", () => {
     assert.deepStrictEqual(state.online, [ME]);
     const foreign = channel("9".repeat(24), "elsewhere", { workspaceId: "b".repeat(24) });
     assert.strictEqual(run([{ type: "channelUpserted", channel: foreign }], state).channels.length, 2);
+  });
+
+  test("unread: counts from the list, not for the open channel; opening a channel clears it", () => {
+    const state = run([{ type: "channelsLoaded", channels: [{ ...PAPERS, unreadCount: 3 }, { ...GENERAL, unreadCount: 5 }, { ...DM, unreadCount: 0 }] }]);
+    assert.strictEqual(state.channelId, GENERAL._id);
+    assert.deepStrictEqual(state.unread, { [PAPERS._id]: 3 }, "#general is open, so it is being read");
+    const opened = run([{ type: "channelSelected", channelId: PAPERS._id }], state);
+    assert.deepStrictEqual(opened.unread, {});
+  });
+
+  test("activity: +1 for another channel; never for the open one or your own message; read on another tab clears", () => {
+    const activity = (extra = {}) => ({
+      workspaceId: WS,
+      channelId: DM._id,
+      messageId: "f".repeat(24),
+      authorId: ADA,
+      createdAt: "2026-12-06T09:00:00.000Z",
+      ...extra,
+    });
+    let state = run([{ type: "channelsLoaded", channels: [GENERAL, PAPERS, DM] }]);
+    state = run(
+      [
+        { type: "activityReceived", activity: activity(), selfId: ME },
+        { type: "activityReceived", activity: activity(), selfId: ME },
+        { type: "activityReceived", activity: activity({ authorId: ME }), selfId: ME },
+        { type: "activityReceived", activity: activity({ channelId: GENERAL._id }), selfId: ME },
+        { type: "activityReceived", activity: activity({ workspaceId: "b".repeat(24) }), selfId: ME },
+      ],
+      state
+    );
+    assert.deepStrictEqual(state.unread, { [DM._id]: 2 });
+    state = run([{ type: "channelRead", channelId: DM._id }], state);
+    assert.deepStrictEqual(state.unread, {});
+    assert.strictEqual(run([{ type: "channelRead", channelId: DM._id }], state), state, "nothing to clear: same state");
+  });
+
+  test("removed from a group: it disappears; if it was open, #general opens and the user is told", () => {
+    let state = run([{ type: "channelsLoaded", channels: [GENERAL, { ...GROUP, unreadCount: 2 }, PAPERS] }]);
+    const elsewhere = run([{ type: "channelRemoved", channelId: GROUP._id, workspaceId: WS }], state);
+    assert.deepStrictEqual(elsewhere.channels.map((c) => c._id), [GENERAL._id, PAPERS._id]);
+    assert.deepStrictEqual(elsewhere.unread, {});
+    assert.strictEqual(elsewhere.actionError, null);
+
+    state = run([{ type: "channelSelected", channelId: GROUP._id }], state);
+    state = run([{ type: "channelRemoved", channelId: GROUP._id, workspaceId: WS }], state);
+    assert.strictEqual(state.channelId, GENERAL._id);
+    assert.strictEqual(state.messagesStatus, "loading");
+    assert.match(state.actionError ?? "", /no longer in that group/);
+    assert.strictEqual(run([{ type: "channelRemoved", channelId: PAPERS._id, workspaceId: "b".repeat(24) }], state).channels.length, 2);
   });
 
   test("switching workspace starts over but keeps the connection state", () => {
