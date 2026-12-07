@@ -14,7 +14,7 @@ import {
 } from "../../../../packages/validation/schemas/chat.schema";
 import { Message } from "../models/Message";
 import type { ChatCaller } from "../middlewares/workspace.middleware";
-import { getChannelOr404 } from "./channel.service";
+import { getChannelOr404, getVisibleChannelOr404, isVisibleTo } from "./channel.service";
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const isDuplicateKey = (error: unknown) => (error as { code?: number })?.code === 11000;
@@ -32,7 +32,7 @@ const ARCHIVED_MESSAGE = "This channel is archived";
  *   builds it from the newest message it has, or uses a previous nextCursor.
  */
 export const listMessages = async (caller: ChatCaller, channelId: string, query: Record<string, unknown>) => {
-  const channel = await getChannelOr404(caller.workspaceId, channelId);
+  const channel = await getVisibleChannelOr404(caller, channelId);
   const page = parseListPage(query, { defaultLimit: MESSAGE_PAGE_DEFAULT, maxLimit: MESSAGE_PAGE_MAX });
 
   const rawAfter = query.after;
@@ -58,7 +58,7 @@ export const listMessages = async (caller: ChatCaller, channelId: string, query:
  * that was already stored (`replayed: true`) instead of posting it twice.
  */
 export const sendMessage = async (caller: ChatCaller, channelId: string, input: SendMessageInput) => {
-  const channel = await getChannelOr404(caller.workspaceId, channelId);
+  const channel = await getVisibleChannelOr404(caller, channelId);
   if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
 
   try {
@@ -69,7 +69,7 @@ export const sendMessage = async (caller: ChatCaller, channelId: string, input: 
       body: input.body,
       clientMessageId: input.clientMessageId,
     });
-    return { message: message.toObject(), replayed: false };
+    return { message: message.toObject(), replayed: false, channel };
   } catch (error) {
     if (!isDuplicateKey(error)) throw error;
     const existing = await Message.findOne({
@@ -79,23 +79,29 @@ export const sendMessage = async (caller: ChatCaller, channelId: string, input: 
     if (!existing || String(existing.channelId) !== String(channel._id) || existing.workspaceId !== caller.workspaceId) {
       throw new AppError("clientMessageId was already used for another message", 409);
     }
-    return { message: existing, replayed: true };
+    return { message: existing, replayed: true, channel };
   }
 };
 
-const getMessageOr404 = async (workspaceId: string, messageId: string) => {
+/**
+ * A message in a channel the caller may see, with that channel, or 404: a
+ * message of someone else's private group or direct conversation is "not
+ * found", like a message of another workspace.
+ */
+const getMessageOr404 = async (caller: ChatCaller, messageId: string) => {
   if (!OBJECT_ID.test(messageId)) throw new AppError("Message not found", 404);
-  const message = await Message.findOne({ _id: messageId, workspaceId }).lean();
+  const message = await Message.findOne({ _id: messageId, workspaceId: caller.workspaceId }).lean();
   if (!message) throw new AppError("Message not found", 404);
-  return message;
+  const channel = await getChannelOr404(caller.workspaceId, String(message.channelId)).catch(() => null);
+  if (!channel || !isVisibleTo(channel, caller.userId)) throw new AppError("Message not found", 404);
+  return { message, channel };
 };
 
 /** Edit: the author only, while the message exists and the channel is open. */
 export const editMessage = async (caller: ChatCaller, messageId: string, body: string) => {
-  const message = await getMessageOr404(caller.workspaceId, messageId);
+  const { message, channel } = await getMessageOr404(caller, messageId);
   if (message.authorId !== caller.userId) throw new AppError("You can only edit your own messages", 403);
   if (message.deletedAt) throw new AppError("This message was deleted", 409);
-  const channel = await getChannelOr404(caller.workspaceId, String(message.channelId));
   if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
 
   const updated = await Message.findOneAndUpdate(
@@ -108,23 +114,26 @@ export const editMessage = async (caller: ChatCaller, messageId: string, body: s
 };
 
 /**
- * Delete: the author, or the workspace owner (moderation). The text, and the
- * reactions, are really removed; repeating the call is harmless.
- * `changed` is false when it was already deleted (nothing to push).
+ * Delete: the author; in a public channel also the workspace owner, in a
+ * private group also its admin (moderation); in a direct message only the
+ * author. The text, and the reactions, are really removed; repeating the call
+ * is harmless. `changed` is false when it was already deleted (nothing to push).
  */
 export const deleteMessage = async (caller: ChatCaller, messageId: string) => {
-  const message = await getMessageOr404(caller.workspaceId, messageId);
-  if (message.authorId !== caller.userId && !caller.isOwner) {
+  const { message, channel } = await getMessageOr404(caller, messageId);
+  const type = channel.type ?? "public";
+  const moderator = type === "public" ? caller.isOwner : type === "private" ? channel.createdBy === caller.userId : false;
+  if (message.authorId !== caller.userId && !moderator) {
     throw new AppError("You can only delete your own messages", 403);
   }
-  if (message.deletedAt) return { message, changed: false };
+  if (message.deletedAt) return { message, changed: false, channel };
   const deleted = await Message.findOneAndUpdate(
     { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null },
     { $set: { body: "", reactions: [], deletedAt: new Date() } },
     { returnDocument: "after", lean: true }
   );
   // null: a concurrent delete got there first.
-  return deleted ? { message: deleted, changed: true } : { message, changed: false };
+  return deleted ? { message: deleted, changed: true, channel } : { message, changed: false, channel };
 };
 
 /**
@@ -134,9 +143,8 @@ export const deleteMessage = async (caller: ChatCaller, messageId: string) => {
  * (someone else changed the message) is retried a few times.
  */
 export const toggleReaction = async (caller: ChatCaller, messageId: string, emoji: string) => {
-  const message = await getMessageOr404(caller.workspaceId, messageId);
+  const { message, channel } = await getMessageOr404(caller, messageId);
   if (message.deletedAt) throw new AppError("This message was deleted", 409);
-  const channel = await getChannelOr404(caller.workspaceId, String(message.channelId));
   if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
 
   const base = { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null };

@@ -31,10 +31,18 @@ export const SERVER_EVENTS = {
   workspaceRemoved: "workspace:removed",
   /** The access token expired: the server disconnects; reconnect with a fresh one. */
   sessionExpired: "session:expired",
+  /** A message was posted in a channel the user can see (for unread badges); to the channel's audience. */
+  channelActivity: "channel:activity",
+  /** The user read a channel in another tab: clear its badge. To that user only. */
+  channelRead: "channel:read",
+  /** The user is no longer in a private group (left or removed). To that user only. */
+  channelRemoved: "channel:removed",
 } as const;
 
 export const workspaceRoom = (workspaceId: string) => `workspace:${workspaceId}`;
 export const channelRoom = (channelId: string) => `channel:${channelId}`;
+/** Every socket of one user (all tabs, any workspace): events for that user only. */
+export const userRoom = (userId: string) => `user:${userId}`;
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i);
 export const joinWorkspacePayload = z.object({ workspaceId: objectId }).strict();

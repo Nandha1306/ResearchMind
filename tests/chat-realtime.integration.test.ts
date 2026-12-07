@@ -431,7 +431,7 @@ infraDescribe("Phase 7 PR 2: chat live updates (real MongoDB)", mongoSkip, () =>
     const offline = waitFor(alice, "presence");
     const res = await fetch(route, { method: "POST", headers: { "x-internal-token": process.env.INTERNAL_SERVICE_TOKEN! } });
     assert.strictEqual(res.status, 200);
-    assert.deepStrictEqual((await res.json()).data, { sockets: 1 });
+    assert.deepStrictEqual((await res.json()).data, { sockets: 1, groups: 0 });
     assert.deepStrictEqual(await removed, { workspaceId: WS_A });
     assert.deepStrictEqual(await offline, { workspaceId: WS_A, userId: BOB, online: false });
 

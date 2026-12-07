@@ -3,16 +3,39 @@
  * (Socket.IO).
  */
 
+/**
+ * public: every workspace member. private: a group of picked members.
+ * dm: a conversation between two members. Private groups and direct messages
+ * are visible to their members only.
+ */
+export type ChatChannelType = "public" | "private" | "dm";
+
 export interface ChatChannel {
   _id: string;
   workspaceId: string;
+  /** For a direct message: `dm-<id>-<id>` (shown as the other person's name). */
   name: string;
   description: string;
+  /** For a private group: its admin. */
   createdBy: string;
   isDefault: boolean;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  type: ChatChannelType;
+  /** Private groups and direct messages only. */
+  memberIds?: string[];
+  /** In the channel list: messages from others since the user last read it. */
+  unreadCount?: number;
+}
+
+/** `channel:activity`: a message was posted in a channel the user can see. */
+export interface ChatActivity {
+  workspaceId: string;
+  channelId: string;
+  messageId: string;
+  authorId: string;
+  createdAt: string;
 }
 
 export interface ChatReaction {

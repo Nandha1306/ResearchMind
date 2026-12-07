@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { asyncHandler } from "../../../../packages/shared/errors/asyncHandler";
 import { callerOf } from "../middlewares/workspace.middleware";
 import { SERVER_EVENTS } from "../realtime/events";
-import { emitToChannel } from "../realtime/realtime";
+import { emitToChannel, emitToChannelAudience } from "../realtime/realtime";
 import {
   deleteMessage,
   editMessage,
@@ -21,9 +21,19 @@ export const listMessagesHandler = asyncHandler(async (req: Request, res: Respon
 });
 
 export const sendMessageHandler = asyncHandler(async (req: Request, res: Response) => {
-  const { message, replayed } = await sendMessage(callerOf(res), String(req.params.channelId), req.body);
+  const { message, replayed, channel } = await sendMessage(callerOf(res), String(req.params.channelId), req.body);
   // A replayed send was already pushed the first time.
-  if (!replayed) emitToChannel(message.channelId, SERVER_EVENTS.messageNew, { message });
+  if (!replayed) {
+    emitToChannel(message.channelId, SERVER_EVENTS.messageNew, { message });
+    // Unread badges for whoever can see the channel but does not have it open.
+    emitToChannelAudience(channel, SERVER_EVENTS.channelActivity, {
+      workspaceId: message.workspaceId,
+      channelId: message.channelId,
+      messageId: message._id,
+      authorId: message.authorId,
+      createdAt: message.createdAt,
+    });
+  }
   res.status(replayed ? 200 : 201).json({ success: true, data: message, replayed });
 });
 

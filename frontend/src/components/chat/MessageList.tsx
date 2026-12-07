@@ -1,8 +1,8 @@
 import React, { useLayoutEffect, useRef } from "react";
-import { Hash, Loader2, RotateCcw } from "lucide-react";
+import { Hash, Loader2, Lock, RotateCcw } from "lucide-react";
 import type { ChatChannel, ChatMessage } from "../../types/chat.types";
 import type { LoadStatus, PendingMessage } from "../../utils/chat-state";
-import { canDeleteMessage, canEditMessage, dayKey, dayLabel, startsGroup } from "../../utils/chat";
+import { canDeleteMessage, canEditMessage, channelTypeOf, dayKey, dayLabel, startsGroup } from "../../utils/chat";
 import { MessageItem, PendingItem } from "./MessageItem";
 
 /** Within this distance of the bottom, new messages keep the view at the bottom. */
@@ -10,6 +10,8 @@ const STICK_TO_BOTTOM_PX = 120;
 
 interface MessageListProps {
   channel: ChatChannel;
+  /** "#general", "design-team" or the other person's name. */
+  title: string;
   messages: ChatMessage[];
   pending: PendingMessage[];
   status: LoadStatus;
@@ -35,6 +37,7 @@ interface MessageListProps {
  */
 export const MessageList: React.FC<MessageListProps> = ({
   channel,
+  title,
   messages,
   pending,
   status,
@@ -84,6 +87,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   };
 
   const readOnly = Boolean(channel.archivedAt);
+  const type = channelTypeOf(channel);
 
   return (
     <div
@@ -92,7 +96,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       className="flex-1 min-h-0 overflow-y-auto py-3"
       role="log"
       aria-live="polite"
-      aria-label={`Messages in #${channel.name}`}
+      aria-label={`Messages in ${title}`}
     >
       {status === "loading" && (
         <div className="h-full flex items-center justify-center gap-2 text-[13px] text-text-muted">
@@ -128,12 +132,18 @@ export const MessageList: React.FC<MessageListProps> = ({
             </div>
           ) : (
             <div className="px-4 pt-6 pb-4 space-y-2">
-              <div className="w-10 h-10 rounded-xl bg-accent-bg text-accent-primary flex items-center justify-center">
-                <Hash className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-accent-bg text-accent-primary flex items-center justify-center text-[15px] font-bold">
+                {type === "dm" ? title.charAt(0).toUpperCase() : type === "private" ? <Lock className="w-5 h-5" /> : <Hash className="w-5 h-5" />}
               </div>
-              <h2 className="text-lg font-bold text-text-primary">Welcome to #{channel.name}</h2>
+              <h2 className="text-lg font-bold text-text-primary">
+                {type === "dm" ? title : `Welcome to ${title}`}
+              </h2>
               <p className="text-[13px] text-text-secondary">
-                {channel.description || "This is the start of the channel."}
+                {type === "dm"
+                  ? `This is the start of your direct messages with ${title}. Only the two of you can see them.`
+                  : type === "private"
+                    ? channel.description || "A private group: only its members can see it."
+                    : channel.description || "This is the start of the channel."}
               </p>
             </div>
           )}
@@ -156,7 +166,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                   showHeader={newDay || startsGroup(message, before)}
                   selfId={selfId}
                   canEdit={canEditMessage(message, selfId, channel)}
-                  canDelete={canDeleteMessage(message, selfId, isOwner)}
+                  canDelete={canDeleteMessage(message, selfId, isOwner, channel)}
                   canReact={!readOnly}
                   nameOf={nameOf}
                   onEdit={onEdit}

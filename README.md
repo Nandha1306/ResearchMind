@@ -592,7 +592,7 @@ See [docs/testing.md](docs/testing.md) for the file-by-file map.
 - Posting agent messages to team chat (it comes with chat, phase 7).
 - The report drafter and the onboarding summary.
   - The Sources, Analytics, Report Drafter and Settings pages are placeholders in the UI.
-- Real-time chat or WebSockets, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub.
+- @mentions in team chat, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub. Team chat itself (phase 7, in progress: channels, private groups, direct messages, live updates over Socket.IO) is on the **Team Chat** page.
 - Password reset, Google sign-in and profile editing. The buttons say "coming soon".
 - Uploading Markdown or TXT files. Uploads accept PDF and DOCX; Markdown notes are written in the app.
 - Multi-turn conversation memory in Q&A. Each question is answered on its own.

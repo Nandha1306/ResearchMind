@@ -31,7 +31,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Task Service | `services/task-service` | 5004 | Implemented |
 | AI Service (+ embedding worker) | `services/ai-service` | 5006 | Implemented |
 | Notification Service | `services/notification-service` | — | Not implemented (empty placeholder) |
-| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, messages, edit/delete and reactions, live updates over Socket.IO (typing, presence), and the Team Chat page (`/dashboard/chat`); @mentions and agent posting not yet |
+| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, private groups and direct messages, messages, edit/delete and reactions, unread counts, live updates over Socket.IO (typing, presence), and the Team Chat page (`/dashboard/chat`); @mentions and agent posting not yet |
 | Frontend | `frontend` | 5173 | Implemented |
 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
@@ -179,7 +179,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 | 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Implemented (Phase 6): backend and Literature Review page |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created manually, from meeting action items (bulk creation), or by the AI agent after approval |
-| 💬 Project Chat | Real-time team messaging | REST writes + Socket.IO pushes | Implemented (Phase 7): channels, messages, reactions, typing, presence; @mentions not yet |
+| 💬 Project Chat | Real-time team messaging | REST writes + Socket.IO pushes | Implemented (Phase 7): channels, private groups, direct messages, unread badges, reactions, typing, presence; @mentions not yet |
 | 📊 Progress Tracker | Visual project timeline | Aggregation + AI insight | Roadmap / not yet implemented |
 | 🔔 Smart Notifications | Relevant alerts, not noise | Event-driven + AI filtering | Roadmap / not yet implemented |
 | 👥 Team Workspace | Isolated per project team | Multi-tenant architecture | Implemented (invite code join, no roles) |
@@ -557,7 +557,7 @@ Roadmap / not yet implemented: separate `/content`, `/file` and `/status` endpoi
 
 ### 8.4 Chat Service — Port 5007 (Phase 7, in progress)
 
-> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). The Team Chat page (`/dashboard/chat`, PR 3) uses both. No @mentions or agent posting exists yet. The rest of this subsection is the original design.
+> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). The Team Chat page (`/dashboard/chat`, PR 3) uses both. PR 4 adds members-only private groups and 1:1 direct messages, and unread counts. No @mentions or agent posting exists yet. The rest of this subsection is the original design.
 
 Real-time team messaging with WebSocket.
 
@@ -1547,7 +1547,7 @@ Embed Worker    → consumes   → "embed:queue" list
 
 ### 14.5 WebSocket Rooms (Socket.io) — Phase 7 (partly implemented)
 
-> **As implemented (PR 2).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket). There is no personal `user:<id>` room yet (planned for @mentions) and no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
+> **As implemented (PR 2, PR 4).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket), and since PR 4 every socket joins its personal `user:<id>` room: private groups and direct messages are announced only to their members' rooms. There is no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
 
 ```javascript
 // User joins their personal room on connect
@@ -1855,7 +1855,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 3 of 4]
+### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 4 of 5]
 **Goal:** Team can communicate in real time inside workspace.
 
 - [x] Chat Service with channel CRUD (PR 1; `#general` per workspace, archive instead of delete)
@@ -1867,6 +1867,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [ ] @mention detection → Redis pub/sub → notification
 - [x] Online presence per workspace (PR 2; in memory, one chat process)
 - [x] Team Chat page (PR 3; `/dashboard/chat`: channels, live messages, edit/delete, reactions, typing, who is online, reconnect with catch-up)
+- [x] Private groups, 1:1 direct messages and unread badges (PR 4; members only, the workspace owner included; a group's admin removes, anyone leaves; per-user `user:<id>` rooms)
 - [ ] AI agent tool `post_channel_message` (moved here from Phase 5; needs channels)
 
 ✅ **Checkpoint:** Real-time messaging, @mentions trigger notifications.

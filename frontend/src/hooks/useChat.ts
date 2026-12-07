@@ -5,7 +5,7 @@ import { openChatSocket, type ChatSocket } from "../lib/chat-socket";
 import { messageBodyError } from "../lib/validations/chat.schema";
 import { useAuthStore } from "../store/auth.store";
 import { useWorkspaceStore } from "../store/workspace.store";
-import type { ChatChannel, ChatMessage, ChatReactionUpdate } from "../types/chat.types";
+import type { ChatActivity, ChatChannel, ChatMessage, ChatReactionUpdate } from "../types/chat.types";
 import {
   activeTypers,
   chatErrorMessage,
@@ -18,6 +18,9 @@ import { chatReducer, currentChannel, initialChatState, newestMessage, type Chat
 
 /** Catch-up pages read after a reconnect before giving up (100 messages each). */
 const MAX_CATCH_UP_PAGES = 10;
+
+/** New messages in the open channel are marked read after this pause (one request for a burst). */
+const MARK_READ_DELAY_MS = 800;
 
 /**
  * Team chat (Phase 7, PR 3): channels, the open channel's messages, sending
@@ -34,9 +37,30 @@ export const useChat = (workspaceId: string | undefined) => {
   const stateRef = useRef<ChatState>(state);
   const socketRef = useRef<ChatSocket | null>(null);
   const lastTypingSentRef = useRef(0);
+  const markReadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     stateRef.current = state;
   });
+
+  /** Tell the server the open channel is read (shortly, once for a burst of messages). */
+  const markReadSoon = useCallback(
+    (channelId: string) => {
+      if (!workspaceId) return;
+      if (markReadTimerRef.current) clearTimeout(markReadTimerRef.current);
+      markReadTimerRef.current = setTimeout(() => {
+        markReadTimerRef.current = null;
+        // A failed mark only leaves a badge for the next visit: not worth an error.
+        void chatApi.markChannelRead(workspaceId, channelId).catch(() => undefined);
+      }, MARK_READ_DELAY_MS);
+    },
+    [workspaceId]
+  );
+  useEffect(
+    () => () => {
+      if (markReadTimerRef.current) clearTimeout(markReadTimerRef.current);
+    },
+    []
+  );
 
   /** Messages newer than the newest one held, plus a fresh latest page (edits and deletes made meanwhile). */
   const catchUp = useCallback(async (channelId: string) => {
@@ -124,12 +148,25 @@ export const useChat = (workspaceId: string | undefined) => {
       dispatch({ type: "noticeSet", notice: "You were removed from this workspace." });
       void useWorkspaceStore.getState().fetchWorkspaces();
     });
+    // Unread badges: a message elsewhere counts; one in the open channel is read at once.
+    socket.on("channel:activity", (activity: ChatActivity) => {
+      const selfId = useAuthStore.getState().user?.id ?? null;
+      if (activity.channelId === stateRef.current.channelId && activity.workspaceId === workspaceId) {
+        if (activity.authorId !== selfId) markReadSoon(activity.channelId);
+        return;
+      }
+      dispatch({ type: "activityReceived", activity, selfId });
+    });
+    socket.on("channel:read", ({ channelId }: { channelId: string }) => dispatch({ type: "channelRead", channelId }));
+    socket.on("channel:removed", ({ workspaceId: ws, channelId }: { workspaceId: string; channelId: string }) =>
+      dispatch({ type: "channelRemoved", workspaceId: ws, channelId })
+    );
 
     return () => {
       chat.close();
       if (socketRef.current === chat) socketRef.current = null;
     };
-  }, [workspaceId, joinChannel, catchUp]);
+  }, [workspaceId, joinChannel, catchUp, markReadSoon]);
 
   // The open channel: join its room first, then load the newest page (nothing slips between the two).
   const channelId = state.channelId;
@@ -140,7 +177,9 @@ export const useChat = (workspaceId: string | undefined) => {
       await joinChannel(channelId);
       try {
         const page = await chatApi.fetchMessages(workspaceId, channelId);
-        if (!cancelled) dispatch({ type: "pageLoaded", channelId, kind: "latest", messages: page.data, meta: page.meta });
+        if (cancelled) return;
+        dispatch({ type: "pageLoaded", channelId, kind: "latest", messages: page.data, meta: page.meta });
+        markReadSoon(channelId);
       } catch (error) {
         if (!cancelled)
           dispatch({ type: "pageFailed", channelId, kind: "latest", error: chatErrorMessage(error, "Could not load the messages.") });
@@ -149,7 +188,7 @@ export const useChat = (workspaceId: string | undefined) => {
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, channelId, joinChannel]);
+  }, [workspaceId, channelId, joinChannel, markReadSoon]);
 
   // Expire typing indicators while someone is shown typing.
   const someoneTyping = Object.keys(state.typing).length > 0;
@@ -293,9 +332,9 @@ export const useChat = (workspaceId: string | undefined) => {
     [workspaceId, write]
   );
 
-  /** Create a channel and open it. Throws the user-facing message on failure. */
+  /** Create a channel (public, or private with picked members) and open it. Throws the user-facing message on failure. */
   const createChannel = useCallback(
-    async (input: { name: string; description?: string }): Promise<void> => {
+    async (input: { name: string; description?: string; type?: "public" | "private"; memberIds?: string[] }): Promise<void> => {
       if (!workspaceId) throw new Error("Please select a workspace.");
       try {
         const channel = await chatApi.createChannel(workspaceId, input);
@@ -316,6 +355,53 @@ export const useChat = (workspaceId: string | undefined) => {
         dispatch({ type: "channelUpserted", channel: await chatApi.updateChannel(workspaceId, id, input) });
       } catch (error) {
         throw new Error(chatErrorMessage(error, "Could not update the channel."), { cause: error });
+      }
+    },
+    [workspaceId]
+  );
+
+  /** Open the direct conversation with a member (created on first use). Throws the user-facing message on failure. */
+  const openDirectMessage = useCallback(
+    async (userId: string): Promise<void> => {
+      if (!workspaceId) throw new Error("Please select a workspace.");
+      try {
+        const channel = await chatApi.openDirectMessage(workspaceId, userId);
+        dispatch({ type: "channelUpserted", channel });
+        dispatch({ type: "channelSelected", channelId: channel._id });
+      } catch (error) {
+        throw new Error(chatErrorMessage(error, "Could not open the conversation."), { cause: error });
+      }
+    },
+    [workspaceId]
+  );
+
+  /** Add people to a private group. Throws the user-facing message on failure. */
+  const addMembers = useCallback(
+    async (channelId: string, userIds: string[]): Promise<void> => {
+      if (!workspaceId) return;
+      try {
+        dispatch({ type: "channelUpserted", channel: await chatApi.addChannelMembers(workspaceId, channelId, userIds) });
+      } catch (error) {
+        throw new Error(chatErrorMessage(error, "Could not add them."), { cause: error });
+      }
+    },
+    [workspaceId]
+  );
+
+  /** Remove someone from a private group, or leave it (your own id). Throws the user-facing message on failure. */
+  const removeMember = useCallback(
+    async (channelId: string, userId: string): Promise<void> => {
+      if (!workspaceId) return;
+      try {
+        const channel = await chatApi.removeChannelMember(workspaceId, channelId, userId);
+        if (userId === useAuthStore.getState().user?.id) {
+          dispatch({ type: "channelRemoved", workspaceId, channelId });
+          dispatch({ type: "actionErrorSet", error: null });
+        } else {
+          dispatch({ type: "channelUpserted", channel });
+        }
+      } catch (error) {
+        throw new Error(chatErrorMessage(error, "Could not update the group."), { cause: error });
       }
     },
     [workspaceId]
@@ -353,6 +439,9 @@ export const useChat = (workspaceId: string | undefined) => {
     react,
     createChannel,
     updateChannel,
+    openDirectMessage,
+    addMembers,
+    removeMember,
     notifyTyping,
   };
 };
