@@ -38,7 +38,7 @@ export interface AgentReadTool<Args = any, Result = unknown> extends ToolBase<Ar
   summarize(result: Result): string;
 }
 
-export type ActionType = "create_task" | "create_document";
+export type ActionType = "create_task" | "create_document" | "post_channel_message";
 
 /** A change the agent wants to make; nothing happens until the user approves it. */
 export interface Proposal {
