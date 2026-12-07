@@ -16,7 +16,7 @@ export const fetchChannels = async (workspaceId: string): Promise<ChatChannel[]>
 
 export const createChannel = async (
   workspaceId: string,
-  input: { name: string; description?: string }
+  input: { name: string; description?: string; type?: "public" | "private"; memberIds?: string[] }
 ): Promise<ChatChannel> => {
   const response = await axiosInstance.post(`${base(workspaceId)}/channels`, input);
   return response.data.data;
@@ -86,4 +86,31 @@ export const toggleReaction = async (
     { emoji }
   );
   return response.data.data;
+};
+
+/** The direct conversation with another member, created on first use. */
+export const openDirectMessage = async (workspaceId: string, userId: string): Promise<ChatChannel> => {
+  const response = await axiosInstance.post(`${base(workspaceId)}/dms`, { userId });
+  return response.data.data;
+};
+
+/** Add people to a private group (any member of the group may). */
+export const addChannelMembers = async (workspaceId: string, channelId: string, userIds: string[]): Promise<ChatChannel> => {
+  const response = await axiosInstance.post(`${base(workspaceId)}/channels/${encodeURIComponent(channelId)}/members`, {
+    userIds,
+  });
+  return response.data.data;
+};
+
+/** Leave a private group, or (its admin) remove someone from it. */
+export const removeChannelMember = async (workspaceId: string, channelId: string, userId: string): Promise<ChatChannel> => {
+  const response = await axiosInstance.delete(
+    `${base(workspaceId)}/channels/${encodeURIComponent(channelId)}/members/${encodeURIComponent(userId)}`
+  );
+  return response.data.data;
+};
+
+/** The user has read the channel up to now. */
+export const markChannelRead = async (workspaceId: string, channelId: string): Promise<void> => {
+  await axiosInstance.post(`${base(workspaceId)}/channels/${encodeURIComponent(channelId)}/read`, {});
 };

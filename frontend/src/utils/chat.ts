@@ -144,16 +144,90 @@ export const canEditMessage = (
   channel: ChatChannel | null | undefined
 ): boolean => Boolean(userId && message.authorId === userId && !message.deletedAt && !channel?.archivedAt);
 
-/** The author or the workspace owner deletes a message. */
-export const canDeleteMessage = (message: ChatMessage, userId: string | null | undefined, isOwner: boolean): boolean =>
-  Boolean(userId && !message.deletedAt && (message.authorId === userId || isOwner));
+/** Channels stored before private groups existed have no type: they are public. */
+export const channelTypeOf = (channel: Pick<ChatChannel, "type"> | null | undefined) => channel?.type ?? "public";
 
-/** The channel's creator or the workspace owner renames, describes or archives it; never #general. */
+/**
+ * Who deletes a message, as the server decides: its author; in a public
+ * channel also the workspace owner; in a private group also its admin; in a
+ * direct message nobody else.
+ */
+export const canDeleteMessage = (
+  message: ChatMessage,
+  userId: string | null | undefined,
+  isOwner: boolean,
+  channel?: Pick<ChatChannel, "type" | "createdBy"> | null
+): boolean => {
+  if (!userId || message.deletedAt) return false;
+  if (message.authorId === userId) return true;
+  const type = channelTypeOf(channel);
+  if (type === "public") return isOwner;
+  if (type === "private") return channel?.createdBy === userId;
+  return false;
+};
+
+/**
+ * Rename, describe, archive: a public channel's creator or the workspace
+ * owner (never #general); a private group's admin only; never a direct message.
+ */
 export const canManageChannel = (
   channel: ChatChannel | null | undefined,
   userId: string | null | undefined,
   isOwner: boolean
-): boolean => Boolean(channel && userId && !channel.isDefault && (channel.createdBy === userId || isOwner));
+): boolean => {
+  if (!channel || !userId || channel.isDefault) return false;
+  const type = channelTypeOf(channel);
+  if (type === "dm") return false;
+  if (type === "private") return channel.createdBy === userId;
+  return channel.createdBy === userId || isOwner;
+};
+
+/** The other person in a direct message (yourself for a note-to-self, which the server does not allow). */
+export const dmPartnerId = (channel: Pick<ChatChannel, "memberIds">, selfId: string | null | undefined): string | null =>
+  channel.memberIds?.find((id) => id !== selfId) ?? channel.memberIds?.[0] ?? null;
+
+/** How a channel is named in lists and headers: "general", "design-team", or the other person's name. */
+export const channelTitle = (
+  channel: ChatChannel,
+  selfId: string | null | undefined,
+  nameOf: (userId: string) => string
+): string => {
+  if (channelTypeOf(channel) !== "dm") return channel.name;
+  const partner = dmPartnerId(channel, selfId);
+  return partner ? nameOf(partner) : "Direct message";
+};
+
+/** "#general", "design-team" or "Ada": for "Message …" placeholders. */
+export const channelReference = (
+  channel: ChatChannel,
+  selfId: string | null | undefined,
+  nameOf: (userId: string) => string
+): string => {
+  const type = channelTypeOf(channel);
+  const title = channelTitle(channel, selfId, nameOf);
+  return type === "public" ? `#${title}` : title;
+};
+
+/** The sidebar's sections. Archived channels and groups are listed apart; direct messages by name. */
+export const channelSections = (
+  channels: readonly ChatChannel[],
+  selfId: string | null | undefined,
+  nameOf: (userId: string) => string
+) => {
+  const open = channels.filter((c) => !c.archivedAt);
+  const byTitle = (a: ChatChannel, b: ChatChannel) =>
+    channelTitle(a, selfId, nameOf).localeCompare(channelTitle(b, selfId, nameOf));
+  return {
+    channels: sortChannels(open.filter((c) => channelTypeOf(c) === "public")),
+    groups: open.filter((c) => channelTypeOf(c) === "private").sort(byTitle),
+    directMessages: open.filter((c) => channelTypeOf(c) === "dm").sort(byTitle),
+    archived: sortChannels(channels.filter((c) => c.archivedAt && channelTypeOf(c) !== "dm")),
+  };
+};
+
+/** The badge text for an unread count: nothing, "3", or "99+". */
+export const unreadBadge = (count: number | undefined): string | null =>
+  !count || count <= 0 ? null : count > 99 ? "99+" : String(count);
 
 /**
  * A message body as Markdown that keeps the writer's line breaks: in chat,

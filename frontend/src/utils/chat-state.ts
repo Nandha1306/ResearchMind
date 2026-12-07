@@ -1,4 +1,5 @@
 import type {
+  ChatActivity,
   ChatChannel,
   ChatConnectionState,
   ChatMessage,
@@ -60,6 +61,8 @@ export interface ChatState {
   notice: string | null;
   /** The last edit, delete, reaction or paging request that failed (dismissable). */
   actionError: string | null;
+  /** Unread messages per channel id (never for the open channel). */
+  unread: Record<string, number>;
 }
 
 export type ChatAction =
@@ -90,7 +93,10 @@ export type ChatAction =
   | { type: "presenceChanged"; userId: string; online: boolean }
   | { type: "connectionChanged"; connection: ChatConnectionState }
   | { type: "noticeSet"; notice: string | null }
-  | { type: "actionErrorSet"; error: string | null };
+  | { type: "actionErrorSet"; error: string | null }
+  | { type: "activityReceived"; activity: ChatActivity; selfId: string | null }
+  | { type: "channelRead"; channelId: string }
+  | { type: "channelRemoved"; channelId: string; workspaceId: string };
 
 export const initialChatState = (workspaceId: string | null): ChatState => ({
   workspaceId,
@@ -110,6 +116,7 @@ export const initialChatState = (workspaceId: string | null): ChatState => ({
   connection: "connecting",
   notice: null,
   actionError: null,
+  unread: {},
 });
 
 /** Switch to a channel: its messages are loaded next. */
@@ -118,6 +125,7 @@ const openChannel = (state: ChatState, channelId: string | null): ChatState =>
     ? state
     : {
         ...state,
+        unread: channelId ? withCount(state.unread, channelId, 0) : state.unread,
         channelId,
         messages: [],
         messagesStatus: channelId ? "loading" : "idle",
@@ -138,7 +146,9 @@ export const chatReducer = (state: ChatState, action: ChatAction): ChatState => 
 
     case "channelsLoaded": {
       const channels = sortChannels(action.channels);
-      const next = { ...state, channels, channelsStatus: "ready" as const, channelsError: null };
+      const unread: Record<string, number> = {};
+      for (const c of channels) if (c.unreadCount && c._id !== state.channelId) unread[c._id] = c.unreadCount;
+      const next = { ...state, channels, unread, channelsStatus: "ready" as const, channelsError: null };
       // Keep the open channel if it still exists; otherwise open the wanted one, #general or the first.
       const keep = state.channelId && channels.some((c) => c._id === state.channelId);
       return keep ? next : openChannel(next, pickChannel(channels, action.wanted)?._id ?? null);
@@ -255,7 +265,39 @@ export const chatReducer = (state: ChatState, action: ChatAction): ChatState => 
 
     case "actionErrorSet":
       return state.actionError === action.error ? state : { ...state, actionError: action.error };
+
+    case "activityReceived": {
+      const { activity } = action;
+      // The open channel is read as it arrives; your own messages are never unread.
+      if (activity.workspaceId !== state.workspaceId || activity.channelId === state.channelId) return state;
+      if (activity.authorId === action.selfId) return state;
+      return { ...state, unread: withCount(state.unread, activity.channelId, (state.unread[activity.channelId] ?? 0) + 1) };
+    }
+
+    case "channelRead":
+      return state.unread[action.channelId] ? { ...state, unread: withCount(state.unread, action.channelId, 0) } : state;
+
+    case "channelRemoved": {
+      if (action.workspaceId !== state.workspaceId) return state;
+      const channels = state.channels.filter((c) => c._id !== action.channelId);
+      const next = { ...state, channels, unread: withCount(state.unread, action.channelId, 0) };
+      if (state.channelId !== action.channelId) return next;
+      // The open group is gone: go back to #general and say why.
+      return {
+        ...openChannel({ ...next, channelId: null }, pickChannel(channels, null)?._id ?? null),
+        actionError: "You are no longer in that group.",
+      };
+    }
   }
+};
+
+/** A copy of the unread map with one count set (0 removes it). */
+const withCount = (unread: Record<string, number>, channelId: string, count: number): Record<string, number> => {
+  if ((unread[channelId] ?? 0) === count) return unread;
+  const next = { ...unread };
+  if (count > 0) next[channelId] = count;
+  else delete next[channelId];
+  return next;
 };
 
 /** Drop pending sends the server has confirmed (same clientMessageId). */

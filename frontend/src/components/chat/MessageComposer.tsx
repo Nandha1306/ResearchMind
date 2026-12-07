@@ -3,7 +3,8 @@ import { Archive, SendHorizontal } from "lucide-react";
 import { MAX_MESSAGE_LENGTH } from "../../lib/validations/chat.schema";
 
 interface MessageComposerProps {
-  channelName: string;
+  /** How the conversation is named: "#general", "design-team" or a person's name. */
+  target: string;
   archived: boolean;
   typingLabel: string | null;
   /** Returns a message to show when the text cannot be sent. */
@@ -12,7 +13,7 @@ interface MessageComposerProps {
 }
 
 /** Write a message: Enter sends, Shift+Enter starts a new line, Markdown allowed. */
-export const MessageComposer: React.FC<MessageComposerProps> = ({ channelName, archived, typingLabel, onSend, onTyping }) => {
+export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archived, typingLabel, onSend, onTyping }) => {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -38,7 +39,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ channelName, a
   if (archived) {
     return (
       <div className="mx-4 mb-4 rounded-xl border border-border-subtle bg-bg-elevated px-4 py-3 text-[13px] text-text-muted flex items-center gap-2">
-        <Archive className="w-4 h-4" /> #{channelName} is archived. Messages can be read but not sent.
+        <Archive className="w-4 h-4" /> {target} is archived. Messages can be read but not sent.
       </div>
     );
   }
@@ -62,8 +63,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ channelName, a
           value={text}
           rows={1}
           maxLength={MAX_MESSAGE_LENGTH}
-          placeholder={`Message #${channelName}`}
-          aria-label={`Message #${channelName}`}
+          placeholder={`Message ${target}`}
+          aria-label={`Message ${target}`}
           onChange={(event) => {
             setText(event.target.value);
             if (error) setError(null);

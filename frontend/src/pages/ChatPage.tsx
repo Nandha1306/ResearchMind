@@ -1,15 +1,24 @@
 import React, { useCallback, useState } from "react";
-import { AlertCircle, Archive, ArchiveRestore, Hash, MessagesSquare, Pencil, X } from "lucide-react";
+import { AlertCircle, Archive, ArchiveRestore, Hash, Lock, MessagesSquare, Pencil, UserPlus, Users, X } from "lucide-react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useChat } from "../hooks/useChat";
 import { useWorkspaceMembers } from "../hooks/useWorkspaceMembers";
 import { useIsWorkspaceOwner } from "../hooks/useWorkspaceRole";
 import { ChannelList } from "../components/chat/ChannelList";
-import { ChannelDialog } from "../components/chat/ChannelDialog";
+import { ChannelDialog, type ChannelDialogInput } from "../components/chat/ChannelDialog";
+import { DirectMessageDialog, GroupMembersDialog } from "../components/chat/PeopleDialogs";
 import { MessageList } from "../components/chat/MessageList";
 import { MessageComposer } from "../components/chat/MessageComposer";
 import { describeMember } from "../utils/members";
-import { canManageChannel, typingLabel } from "../utils/chat";
+import {
+  canManageChannel,
+  channelReference,
+  channelTitle,
+  channelTypeOf,
+  dmPartnerId,
+  typingLabel,
+  unreadBadge,
+} from "../utils/chat";
 import type { ChatChannel, ChatConnectionState } from "../types/chat.types";
 
 const CONNECTION: Record<ChatConnectionState, { label: string; tone: string }> = {
@@ -19,9 +28,15 @@ const CONNECTION: Record<ChatConnectionState, { label: string; tone: string }> =
   offline: { label: "Offline", tone: "bg-error" },
 };
 
+type Dialog =
+  | { kind: "channel"; channel: ChatChannel | null }
+  | { kind: "dm" }
+  | { kind: "members" };
+
 /**
- * Team chat (Phase 7, PR 3): channels of the current workspace, messages with
- * live updates, typing and who is online.
+ * Team chat (Phase 7): public channels, private groups and direct messages of
+ * the current workspace, with live updates, unread badges, typing and who is
+ * online.
  */
 export const ChatPage: React.FC = () => {
   const { currentWorkspace } = useWorkspaceStore();
@@ -31,18 +46,21 @@ export const ChatPage: React.FC = () => {
   const isOwner = useIsWorkspaceOwner();
   const membersQuery = useWorkspaceMembers(workspaceId);
   const members = membersQuery.isError ? null : membersQuery.data;
-  const [dialog, setDialog] = useState<{ channel: ChatChannel | null } | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const [channelError, setChannelError] = useState<string | null>(null);
 
-  const authorName = useCallback(
-    (userId: string) => describeMember(members, userId)?.label ?? "Member",
-    [members]
-  );
+  const nameOf = useCallback((userId: string) => describeMember(members, userId)?.label ?? "Member", [members]);
+  const others = (members ?? []).filter((m) => m.userId !== selfId);
 
-  const submitDialog = async (input: { name: string; description: string }) => {
-    const editing = dialog?.channel;
+  const submitChannel = async (input: ChannelDialogInput) => {
+    const editing = dialog?.kind === "channel" ? dialog.channel : null;
     if (!editing) {
-      await chat.createChannel({ name: input.name, ...(input.description ? { description: input.description } : {}) });
+      await chat.createChannel({
+        name: input.name,
+        ...(input.description ? { description: input.description } : {}),
+        type: input.type,
+        ...(input.type === "private" ? { memberIds: input.memberIds } : {}),
+      });
       return;
     }
     const changes: { name?: string; description?: string } = {};
@@ -62,9 +80,14 @@ export const ChatPage: React.FC = () => {
   };
 
   const connection = CONNECTION[state.connection];
+  const type = channelTypeOf(channel);
   const manageable = canManageChannel(channel, selfId, isOwner);
-  const typing = typingLabel(chat.typingUserIds.map(authorName));
+  const title = channel ? channelTitle(channel, selfId, nameOf) : "";
+  const reference = channel ? channelReference(channel, selfId, nameOf) : "";
+  const partner = channel && type === "dm" ? dmPartnerId(channel, selfId) : null;
+  const typing = typingLabel(chat.typingUserIds.map(nameOf));
   const problem = state.notice ?? chat.actionError ?? channelError;
+  const totalUnread = Object.values(state.unread).reduce((sum, n) => sum + n, 0);
 
   return (
     <div className="h-[calc(100vh-3.5rem)] flex min-h-0 bg-bg-base">
@@ -78,11 +101,14 @@ export const ChatPage: React.FC = () => {
           status={state.channelsStatus}
           error={state.channelsError}
           activeId={state.channelId}
+          unread={state.unread}
           online={state.online}
           members={members ?? undefined}
           selfId={selfId}
+          nameOf={nameOf}
           onSelect={chat.selectChannel}
-          onCreate={() => setDialog({ channel: null })}
+          onCreate={() => setDialog({ kind: "channel", channel: null })}
+          onNewDirectMessage={() => setDialog({ kind: "dm" })}
           onRetry={() => void chat.reloadChannels()}
         />
       </aside>
@@ -91,39 +117,72 @@ export const ChatPage: React.FC = () => {
         <header className="h-14 shrink-0 flex items-center gap-3 px-4 border-b border-border-default">
           {/* Small screens: the channel list becomes a picker. */}
           <select
-            className="md:hidden bg-bg-surface border border-border-default rounded-lg px-2 py-1 text-[13px] text-text-primary"
+            className="md:hidden max-w-[50%] bg-bg-surface border border-border-default rounded-lg px-2 py-1 text-[13px] text-text-primary"
             value={state.channelId ?? ""}
             onChange={(event) => chat.selectChannel(event.target.value)}
             aria-label="Channel"
           >
-            {state.channels.map((c) => (
-              <option key={c._id} value={c._id}>
-                #{c.name}
-                {c.archivedAt ? " (archived)" : ""}
-              </option>
-            ))}
+            {state.channels.map((c) => {
+              const badge = c._id === state.channelId ? null : unreadBadge(state.unread[c._id]);
+              return (
+                <option key={c._id} value={c._id}>
+                  {channelReference(c, selfId, nameOf)}
+                  {c.archivedAt ? " (archived)" : ""}
+                  {badge ? ` (${badge})` : ""}
+                </option>
+              );
+            })}
           </select>
+          {totalUnread > 0 && (
+            <span className="md:hidden text-[11px] font-bold text-accent-primary">{unreadBadge(totalUnread)} unread</span>
+          )}
 
           {channel && (
             <div className="hidden md:flex items-center gap-2 min-w-0">
-              <Hash className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
-              <h1 className="text-[15px] font-bold text-text-primary truncate">{channel.name}</h1>
+              {type === "dm" ? (
+                <span className="relative w-6 h-6 rounded-md bg-accent-bg text-accent-primary text-[11px] font-bold flex items-center justify-center shrink-0" aria-hidden="true">
+                  {title.charAt(0).toUpperCase()}
+                </span>
+              ) : type === "private" ? (
+                <Lock className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+              ) : (
+                <Hash className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+              )}
+              <h1 className="text-[15px] font-bold text-text-primary truncate">{title}</h1>
+              {partner && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
+                  <span className={`w-1.5 h-1.5 rounded-full ${state.online.includes(partner) ? "bg-success" : "bg-text-muted/60"}`} />
+                  {state.online.includes(partner) ? "Online" : "Away"}
+                </span>
+              )}
               {channel.archivedAt && (
                 <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-bg-elevated text-text-muted border border-border-subtle">
                   Archived
                 </span>
               )}
-              {channel.description && (
+              {channel.description && type !== "dm" && (
                 <span className="text-[12px] text-text-muted truncate border-l border-border-subtle pl-2">{channel.description}</span>
               )}
             </div>
           )}
 
           <div className="ml-auto flex items-center gap-1.5">
+            {channel && type === "private" && (
+              <button
+                type="button"
+                onClick={() => setDialog({ kind: "members" })}
+                className="h-8 px-2.5 rounded-lg text-[12px] font-semibold text-text-secondary hover:text-text-primary hover:bg-bg-elevated inline-flex items-center gap-1.5 cursor-pointer"
+                aria-label={`Members (${channel.memberIds?.length ?? 0})`}
+                title="Members"
+              >
+                {channel.archivedAt ? <Users className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                {channel.memberIds?.length ?? 0}
+              </button>
+            )}
             {manageable && channel && !channel.archivedAt && (
               <button
                 type="button"
-                onClick={() => setDialog({ channel })}
+                onClick={() => setDialog({ kind: "channel", channel })}
                 className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
                 aria-label="Edit channel"
                 title="Edit channel"
@@ -176,6 +235,7 @@ export const ChatPage: React.FC = () => {
           <>
             <MessageList
               channel={channel}
+              title={reference}
               messages={state.messages}
               pending={chat.pending}
               status={state.messagesStatus}
@@ -184,7 +244,7 @@ export const ChatPage: React.FC = () => {
               loadingOlder={state.loadingOlder}
               selfId={selfId}
               isOwner={isOwner}
-              nameOf={authorName}
+              nameOf={nameOf}
               onLoadOlder={() => void chat.loadOlder()}
               onRetryLoad={() => void chat.reloadMessages()}
               onEdit={chat.edit}
@@ -195,7 +255,7 @@ export const ChatPage: React.FC = () => {
             />
             <MessageComposer
               key={channel._id}
-              channelName={channel.name}
+              target={reference}
               archived={Boolean(channel.archivedAt)}
               typingLabel={typing}
               onSend={chat.send}
@@ -213,7 +273,35 @@ export const ChatPage: React.FC = () => {
         )}
       </section>
 
-      {dialog && <ChannelDialog channel={dialog.channel} onSubmit={submitDialog} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "channel" && (
+        <ChannelDialog
+          channel={dialog.channel}
+          people={others}
+          online={state.online}
+          onSubmit={submitChannel}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "dm" && (
+        <DirectMessageDialog
+          people={others}
+          online={state.online}
+          onOpen={chat.openDirectMessage}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "members" && channel && type === "private" && (
+        <GroupMembersDialog
+          channel={channel}
+          workspaceMembers={members ?? []}
+          online={state.online}
+          selfId={selfId}
+          nameOf={nameOf}
+          onAdd={(userIds) => chat.addMembers(channel._id, userIds)}
+          onRemove={(userId) => chat.removeMember(channel._id, userId)}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </div>
   );
 };
