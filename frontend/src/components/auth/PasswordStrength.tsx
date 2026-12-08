@@ -21,18 +21,18 @@ export const PasswordStrength: React.FC<PasswordStrengthProps> = ({ password = "
   }
 
   const getStrengthLabelAndColor = () => {
-    if (!password) return { label: "Enter a password", color: "text-[#4A4A50]", barColor: "bg-[#2A2A2A]" };
+    if (!password) return { label: "Enter a password", color: "text-text-muted", barColor: "bg-border-default" };
     switch (score) {
       case 1:
-        return { label: "Weak", color: "text-[#EF4444]", barColor: "bg-[#EF4444]" };
+        return { label: "Weak", color: "text-error", barColor: "bg-margin" };
       case 2:
-        return { label: "Fair", color: "text-[#F59E0B]", barColor: "bg-[#F59E0B]" };
+        return { label: "Fair", color: "text-warning", barColor: "bg-hl-pink" };
       case 3:
-        return { label: "Good", color: "text-[#3B82F6]", barColor: "bg-[#3B82F6]" };
+        return { label: "Good", color: "text-info", barColor: "bg-hl-blue" };
       case 4:
-        return { label: "Strong", color: "text-[#22C55E]", barColor: "bg-[#22C55E]" };
+        return { label: "Strong", color: "text-success", barColor: "bg-hl-green" };
       default:
-        return { label: "Weak", color: "text-[#EF4444]", barColor: "bg-[#EF4444]" };
+        return { label: "Weak", color: "text-error", barColor: "bg-margin" };
     }
   };
 
@@ -64,33 +64,33 @@ export const PasswordStrength: React.FC<PasswordStrengthProps> = ({ password = "
       <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-muted-foreground bg-card border border-border rounded p-2">
         <div className="flex items-center gap-1.5">
           {hasMinLength ? (
-            <Check className="w-3 h-3 text-[#22C55E]" />
+            <Check className="w-3 h-3 text-success" />
           ) : (
-            <X className="w-3 h-3 text-[#EF4444]" />
+            <X className="w-3 h-3 text-error" />
           )}
           <span>At least 8 characters</span>
         </div>
         <div className="flex items-center gap-1.5">
           {hasUppercase ? (
-            <Check className="w-3 h-3 text-[#22C55E]" />
+            <Check className="w-3 h-3 text-success" />
           ) : (
-            <X className="w-3 h-3 text-[#EF4444]" />
+            <X className="w-3 h-3 text-error" />
           )}
           <span>One uppercase letter</span>
         </div>
         <div className="flex items-center gap-1.5">
           {hasNumber ? (
-            <Check className="w-3 h-3 text-[#22C55E]" />
+            <Check className="w-3 h-3 text-success" />
           ) : (
-            <X className="w-3 h-3 text-[#EF4444]" />
+            <X className="w-3 h-3 text-error" />
           )}
           <span>One number</span>
         </div>
         <div className="flex items-center gap-1.5">
           {hasSpecial ? (
-            <Check className="w-3 h-3 text-[#22C55E]" />
+            <Check className="w-3 h-3 text-success" />
           ) : (
-            <X className="w-3 h-3 text-[#EF4444]" />
+            <X className="w-3 h-3 text-error" />
           )}
           <span>One special character</span>
         </div>

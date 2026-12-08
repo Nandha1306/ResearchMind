@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useWorkspaceStore } from "../../store/workspace.store";
-import { Button } from "../ui/button";
-import { X, Loader2, AlertCircle, LogIn } from "lucide-react";
+import { X, Loader2, AlertCircle } from "lucide-react";
 
 interface JoinWorkspaceModalProps {
   isOpen: boolean;
@@ -76,26 +75,18 @@ export const JoinWorkspaceModal: React.FC<JoinWorkspaceModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim animate-in fade-in duration-200"
     >
-      <div className="bg-bg-surface border border-border-default rounded-2xl shadow-2xl w-full max-w-md overflow-hidden text-text-primary">
+      <div className="sheet w-full max-w-md text-text-primary">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 md:px-6 border-b border-border-default">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-accent-primary/10 text-accent-primary border border-accent-primary/20">
-              <LogIn className="w-5 h-5" />
-            </div>
-            <div>
-              <h2
-                id="join-workspace-modal-title"
-                className="text-base font-bold text-text-primary"
-              >
-                Join Workspace
-              </h2>
-              <span className="text-xs text-text-secondary">
-                Enter an invite code to join an existing team.
-              </span>
-            </div>
+        <div className="flex items-start justify-between gap-4 px-6 pt-6">
+          <div>
+            <h2 id="join-workspace-modal-title" className="section-title">
+              Join a workspace
+            </h2>
+            <p className="font-read text-[15px] leading-relaxed text-text-secondary mt-1.5">
+              Ask the workspace owner for the invite code. You'll see the team's documents as soon as you join.
+            </p>
           </div>
 
           <button
@@ -103,18 +94,18 @@ export const JoinWorkspaceModal: React.FC<JoinWorkspaceModalProps> = ({
             onClick={onClose}
             disabled={submitting}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-elevated transition-colors cursor-pointer disabled:opacity-50"
+            className="w-9 h-9 -mr-2 -mt-1.5 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-4 md:p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="px-6 pt-5 pb-6 space-y-4">
           {error && (
             <div
               role="alert"
-              className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-start gap-2.5"
+              className="px-3 py-2.5 rounded-lg bg-error/10 border border-error/30 text-[13.5px] text-error flex items-start gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
@@ -122,11 +113,8 @@ export const JoinWorkspaceModal: React.FC<JoinWorkspaceModalProps> = ({
           )}
 
           <div className="space-y-1.5">
-            <label
-              htmlFor="join-invite-code"
-              className="text-xs font-medium text-text-secondary"
-            >
-              Invite Code <span className="text-destructive">*</span>
+            <label htmlFor="join-invite-code" className="label-paper">
+              Invite code
             </label>
             <input
               id="join-invite-code"
@@ -138,36 +126,28 @@ export const JoinWorkspaceModal: React.FC<JoinWorkspaceModalProps> = ({
               }}
               disabled={submitting}
               placeholder="e.g. K3F9Q2XZ"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-accent-primary/50 disabled:opacity-50"
+              autoComplete="off"
+              spellCheck={false}
+              className="input-paper h-12 px-3 font-display text-[22px] tracking-[0.2em] uppercase placeholder:font-sans placeholder:font-normal placeholder:[font-stretch:100%] placeholder:text-[15px] placeholder:tracking-normal"
               autoFocus
             />
           </div>
 
           {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onClose}
-              disabled={submitting}
-              className="text-xs px-3.5 py-2 rounded-xl cursor-pointer"
-            >
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button type="button" onClick={onClose} disabled={submitting} className="btn-quiet">
               Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={submitting || !inviteCode.trim()}
-              className="bg-accent-primary hover:bg-accent-hover text-white text-xs px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer"
-            >
+            </button>
+            <button type="submit" disabled={submitting || !inviteCode.trim()} className="btn-ink">
               {submitting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Joining...</span>
                 </>
               ) : (
-                <span>Join Workspace</span>
+                <span>Join workspace</span>
               )}
-            </Button>
+            </button>
           </div>
         </form>
       </div>

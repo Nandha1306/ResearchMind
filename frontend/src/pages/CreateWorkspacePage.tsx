@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useId } from "react";
+import React, { useState, useId } from "react";
 import { useNavigate } from "react-router-dom";
-import { Sun, Moon, LogOut, Building2, UserPlus, KeyRound, Plus, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Sun, Moon, LogOut, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import { BrandLogo } from "../components/brand/BrandLogo";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useAuthStore } from "../store/auth.store";
 import { useSignOut } from "../hooks/useSignOut";
-import { Button } from "../components/ui/button";
+import { useTheme } from "../lib/theme";
 
 export const CreateWorkspacePage: React.FC = () => {
   const navigate = useNavigate();
@@ -19,9 +19,6 @@ export const CreateWorkspacePage: React.FC = () => {
   // AppShell (it is the onboarding route) so it needs its own control, but the
   // teardown must be identical.
   const { signOut, isSigningOut } = useSignOut();
-
-  // Active Option Tab: 'join' | 'create'
-  const [activeMode, setActiveMode] = useState<"join" | "create">("join");
 
   // Join Workspace Form State
   const [inviteCode, setInviteCode] = useState("");
@@ -37,26 +34,8 @@ export const CreateWorkspacePage: React.FC = () => {
   // Success Notification State
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Theme support
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return "dark";
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-    localStorage.setItem("theme", theme);
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  };
+  // Light or dark, shared with the rest of the app (lib/theme).
+  const { theme, toggleTheme } = useTheme();
 
   // Handle Join Workspace Submit
   const handleJoinSubmit = async (e: React.FormEvent) => {
@@ -116,210 +95,134 @@ export const CreateWorkspacePage: React.FC = () => {
     }
   };
 
+  const errorBox = (message: string) => (
+    <div role="alert" className="px-3 py-2.5 rounded-lg bg-error/10 border border-error/30 text-error text-[13.5px] flex items-start gap-2">
+      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+      <span>{message}</span>
+    </div>
+  );
+
   return (
-    <div className="min-h-screen w-full flex flex-col bg-bg-base text-text-primary transition-colors duration-200">
-      {/* Top Header Bar */}
-      <header className="h-16 border-b border-border-default flex items-center justify-between px-6 bg-bg-surface shrink-0">
-        <div className="flex items-center gap-2.5">
-          <BrandLogo size={32} />
-          <span className="font-extrabold text-[15px] tracking-wider text-text-primary uppercase">
-            ResearchMind
-          </span>
+    <div className="min-h-screen w-full flex flex-col bg-bg-base text-text-primary">
+      {/* The wordmark, the theme and a way out */}
+      <header className="flex items-center justify-between gap-4 px-6 sm:px-14 pt-8">
+        <div className="flex items-center gap-2">
+          <BrandLogo size={28} />
+          <span className="wordmark">ResearchMind</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={toggleTheme}
-            className="p-2 rounded-lg border border-border-default hover:bg-bg-elevated text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+            className="w-9 h-9 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] transition-colors cursor-pointer"
             aria-label="Toggle Theme"
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
           >
-            {theme === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-700" />}
+            {theme === "dark" ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
           </button>
 
-          <button
-            onClick={signOut}
-            disabled={isSigningOut}
-            className="px-3 h-8 rounded-lg border border-border-default hover:border-destructive hover:bg-destructive/10 text-text-secondary hover:text-destructive text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {isSigningOut ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <LogOut className="w-3.5 h-3.5" />
-            )}
-            <span>{isSigningOut ? "Signing out..." : "Sign Out"}</span>
+          <button type="button" onClick={signOut} disabled={isSigningOut} className="btn-quiet btn-sm">
+            {isSigningOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
+            <span>{isSigningOut ? "Signing out..." : "Sign out"}</span>
           </button>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 flex items-center justify-center p-4 md:p-8">
-        <div className="w-full max-w-xl space-y-6">
-          {/* Welcome Text Header */}
-          <div className="text-center space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-accent-bg text-accent-primary border border-accent-primary/20 flex items-center justify-center mx-auto shadow-md">
-              <Building2 className="w-6 h-6" />
-            </div>
-            <h1 className="text-2xl font-bold text-text-primary">
-              Welcome to ResearchMind{user?.name ? `, ${user.name}` : ""}!
-            </h1>
-            <p className="text-xs md:text-sm text-text-secondary max-w-md mx-auto">
-              Let's set up your workspace. You can join an existing team workspace with an invite code or create a new workspace.
+      <main className="flex-1 px-6 sm:px-14 pt-12 pb-16">
+        <p className="text-[15px] font-medium text-text-secondary">
+          Welcome to ResearchMind{user?.name ? `, ${user.name}` : ""}. Start a workspace for your project, or join your team's.
+        </p>
+
+        {/* Global Success Notification */}
+        {successMessage && (
+          <p role="status" className="mt-4 flex items-center gap-2 text-[14px] font-semibold text-success">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{successMessage}</span>
+          </p>
+        )}
+
+        <div className="mt-8 grid gap-12 md:grid-cols-2 md:gap-0 max-w-[1040px]">
+          {/* Start a workspace */}
+          <section className="md:pr-12" aria-labelledby="setup-create-title">
+            <h1 id="setup-create-title" className="page-title">Start a workspace</h1>
+            <p className="page-lede mt-3 max-w-[44ch]">
+              One workspace per project. Everything you upload, write and ask stays inside it, visible only to its members.
             </p>
-          </div>
 
-          {/* Global Success Notification */}
-          {successMessage && (
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center justify-center gap-2.5 font-medium animate-in fade-in">
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>{successMessage}</span>
-            </div>
-          )}
+            <form onSubmit={handleCreateSubmit} className="mt-7 space-y-4 max-w-[400px]">
+              {createError && errorBox(createError)}
 
-          {/* Mode Selector Tabs */}
-          <div className="grid grid-cols-2 p-1.5 rounded-2xl bg-bg-surface border border-border-default gap-1.5">
-            <button
-              onClick={() => {
-                setActiveMode("join");
-                setJoinError(null);
-                setCreateError(null);
-              }}
-              className={`py-3 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                activeMode === "join"
-                  ? "bg-accent-primary text-white shadow-md"
-                  : "text-text-secondary hover:text-text-primary hover:bg-bg-elevated/50"
-              }`}
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Join a Workspace</span>
-            </button>
+              <div className="space-y-1.5">
+                <label htmlFor={wsNameInputId} className="label-paper">
+                  Workspace name
+                </label>
+                <input
+                  id={wsNameInputId}
+                  type="text"
+                  placeholder="e.g. Solar Microgrid"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="input-paper h-10 px-3"
+                  autoFocus
+                  required
+                />
+              </div>
 
-            <button
-              onClick={() => {
-                setActiveMode("create");
-                setJoinError(null);
-                setCreateError(null);
-              }}
-              className={`py-3 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                activeMode === "create"
-                  ? "bg-accent-primary text-white shadow-md"
-                  : "text-text-secondary hover:text-text-primary hover:bg-bg-elevated/50"
-              }`}
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create a Workspace</span>
-            </button>
-          </div>
+              <div className="space-y-1.5">
+                <label htmlFor={wsDescInputId} className="label-paper">
+                  What is it about? <span className="font-normal text-text-muted">(optional)</span>
+                </label>
+                <textarea
+                  id={wsDescInputId}
+                  rows={3}
+                  placeholder="A sentence on the research goal, for the team."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="input-paper px-3 py-2.5 resize-y"
+                />
+              </div>
 
-          {/* Content Card */}
-          <div className="bg-bg-surface border border-border-default rounded-2xl p-6 md:p-8 shadow-xl space-y-6">
-            {/* OPTION 1: Join Workspace */}
-            {activeMode === "join" && (
-              <form onSubmit={handleJoinSubmit} className="space-y-5">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-text-primary font-bold text-base">
-                    <KeyRound className="w-5 h-5 text-accent-primary" />
-                    <h2>Join an Existing Workspace</h2>
-                  </div>
-                  <p className="text-xs text-text-secondary">
-                    Enter the invite code provided by your workspace admin or owner.
-                  </p>
-                </div>
+              <button type="submit" disabled={creating || !name.trim()} className="btn-ink">
+                {creating && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Create workspace</span>
+              </button>
+            </form>
+          </section>
 
-                {joinError && (
-                  <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-center gap-2.5">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{joinError}</span>
-                  </div>
-                )}
+          {/* Join your team */}
+          <section className="md:pl-12 md:border-l border-border-default" aria-labelledby="setup-join-title">
+            <h2 id="setup-join-title" className="page-title">Join your team</h2>
+            <p className="page-lede mt-3 max-w-[44ch]">
+              Ask the workspace owner for the invite code. You'll see the team's documents as soon as you join.
+            </p>
 
-                <div className="space-y-1.5">
-                  <label htmlFor={inviteCodeInputId} className="text-xs font-semibold text-text-primary block">
-                    Invite Code <span className="text-destructive">*</span>
-                  </label>
-                  <input
-                    id={inviteCodeInputId}
-                    type="text"
-                    placeholder="e.g. INV_WSA_12345"
-                    value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-accent-primary/50 uppercase placeholder:normal-case"
-                    autoFocus
-                    required
-                  />
-                </div>
+            <form onSubmit={handleJoinSubmit} className="mt-7 space-y-4 max-w-[400px]">
+              {joinError && errorBox(joinError)}
 
-                <Button
-                  type="submit"
-                  disabled={joining || !inviteCode.trim()}
-                  className="w-full bg-accent-primary hover:bg-accent-hover text-white text-xs h-10 px-5 gap-2 font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-                  <span>Join Workspace</span>
-                </Button>
-              </form>
-            )}
+              <div className="space-y-1.5">
+                <label htmlFor={inviteCodeInputId} className="label-paper">
+                  Invite code
+                </label>
+                <input
+                  id={inviteCodeInputId}
+                  type="text"
+                  placeholder="e.g. K3F9Q2XZ"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="input-paper h-12 px-3 font-display text-[22px] tracking-[0.2em] uppercase placeholder:normal-case placeholder:font-sans placeholder:font-normal placeholder:[font-stretch:100%] placeholder:text-[15px] placeholder:tracking-normal"
+                  required
+                />
+              </div>
 
-            {/* OPTION 2: Create Workspace */}
-            {activeMode === "create" && (
-              <form onSubmit={handleCreateSubmit} className="space-y-5">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-text-primary font-bold text-base">
-                    <Plus className="w-5 h-5 text-accent-primary" />
-                    <h2>Create a New Workspace</h2>
-                  </div>
-                  <p className="text-xs text-text-secondary">
-                    Build a dedicated workspace for your research team, tasks, and documents.
-                  </p>
-                </div>
-
-                {createError && (
-                  <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-center gap-2.5">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{createError}</span>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <label htmlFor={wsNameInputId} className="text-xs font-semibold text-text-primary block">
-                    Workspace Name <span className="text-destructive">*</span>
-                  </label>
-                  <input
-                    id={wsNameInputId}
-                    type="text"
-                    placeholder="e.g. AI Oceanography Lab, Quantum Research"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-accent-primary/50"
-                    autoFocus
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor={wsDescInputId} className="text-xs font-semibold text-text-primary block">
-                    Description <span className="text-text-secondary font-normal">(Optional)</span>
-                  </label>
-                  <textarea
-                    id={wsDescInputId}
-                    rows={3}
-                    placeholder="Brief summary of research goals or team domain..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-accent-primary/50 resize-y"
-                  />
-                </div>
-
-                <Button
-                  type="submit"
-                  disabled={creating || !name.trim()}
-                  className="w-full bg-accent-primary hover:bg-accent-hover text-white text-xs h-10 px-5 gap-2 font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                  <span>Create Workspace</span>
-                </Button>
-              </form>
-            )}
-          </div>
+              <button type="submit" disabled={joining || !inviteCode.trim()} className="btn-quiet">
+                {joining && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Join workspace</span>
+              </button>
+            </form>
+          </section>
         </div>
       </main>
     </div>
