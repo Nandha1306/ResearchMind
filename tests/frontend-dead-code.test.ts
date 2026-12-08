@@ -10,15 +10,17 @@ import { test, describe } from "node:test";
  * ai-service kept an unused verifyPineconeIndex. Every frontend source module
  * must now be reachable from src/main.tsx (static imports, export-from,
  * dynamic import() and the "@/" alias), except two shadcn primitives kept on
- * purpose.
+ * purpose and the `cn` helper they import. (The notebook redesign replaced the
+ * shadcn Button and Card with the btn-* and sheet utilities in index.css, so
+ * those two files were deleted.)
  */
 
 const ROOT = path.join(__dirname, "..");
 const SRC = path.join(ROOT, "frontend", "src");
 const rel = (file: string) => path.relative(SRC, file).replace(/\\/g, "/");
 
-/** Kept deliberately (shadcn primitives for future forms). */
-const ALLOWED_UNREACHABLE = ["components/ui/input.tsx", "components/ui/label.tsx"];
+/** Kept deliberately (shadcn primitives for future forms, and their class-name helper). */
+const ALLOWED_UNREACHABLE = ["components/ui/input.tsx", "components/ui/label.tsx", "lib/utils.ts"];
 
 const SPECIFIER = /(?:import|export)\s[^"';]*?from\s*["']([^"']+)["']|import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 
