@@ -63,7 +63,7 @@ export const ChannelDialog: React.FC<ChannelDialogProps> = ({ channel, people, o
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-scrim flex items-center justify-center p-4"
       role="presentation"
       onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}
     >
@@ -72,18 +72,18 @@ export const ChannelDialog: React.FC<ChannelDialogProps> = ({ channel, people, o
         role="dialog"
         aria-modal="true"
         aria-labelledby="channel-dialog-title"
-        className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-bg-surface border border-border-default rounded-xl shadow-2xl p-5 space-y-4"
+        className="sheet w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5"
         onKeyDown={(event) => event.key === "Escape" && !saving && onClose()}
       >
         <div className="flex items-center justify-between">
-          <h2 id="channel-dialog-title" className="text-base font-bold text-text-primary">
+          <h2 id="channel-dialog-title" className="section-title">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="p-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
+            className="w-8 h-8 -mr-1.5 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
@@ -104,37 +104,44 @@ export const ChannelDialog: React.FC<ChannelDialogProps> = ({ channel, people, o
                 role="radio"
                 aria-checked={type === value}
                 onClick={() => setType(value)}
-                className={`text-left rounded-lg border px-3 py-2 cursor-pointer ${
-                  type === value ? "border-accent-primary bg-accent-bg" : "border-border-default hover:bg-bg-elevated"
+                className={`text-left rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                  type === value
+                    ? "border-text-primary bg-bg-elevated shadow-[inset_0_0_0_1px_var(--text-primary)]"
+                    : "border-border-strong hover:border-text-secondary"
                 }`}
               >
-                <span className="flex items-center gap-1.5 text-[13px] font-semibold text-text-primary">
+                <span className="flex items-center gap-1.5 text-[14px] font-semibold text-text-primary">
                   <Icon className="w-3.5 h-3.5" aria-hidden="true" /> {label}
                 </span>
-                <span className="block text-[11px] text-text-muted">{hint}</span>
+                <span className="block text-[12px] text-text-muted mt-0.5">{hint}</span>
               </button>
             ))}
           </div>
         )}
 
         <label className="block space-y-1.5">
-          <span className="text-[12px] font-semibold text-text-secondary">Name</span>
-          <div className="flex items-center rounded-lg border border-border-default bg-bg-base focus-within:border-accent-primary">
-            <span className="pl-3 text-text-muted text-[13px]">{type === "private" ? <Lock className="w-3.5 h-3.5" /> : "#"}</span>
+          <span className="label-paper">Name</span>
+          <div className="relative">
+            <span
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-[15px] font-semibold pointer-events-none"
+              aria-hidden="true"
+            >
+              {type === "private" ? <Lock className="w-3.5 h-3.5" /> : "#"}
+            </span>
             <input
               autoFocus
               value={name}
               onChange={(event) => setName(suggestChannelName(event.target.value))}
               maxLength={MAX_CHANNEL_NAME_LENGTH}
               placeholder={type === "private" ? "design-team" : "research-papers"}
-              className="flex-1 bg-transparent px-1.5 py-2 text-[13px] text-text-primary outline-none"
+              className="input-paper h-10 pl-8 pr-3"
             />
           </div>
-          <span className="block text-[11px] text-text-muted">Lowercase letters, digits and hyphens.</span>
+          <span className="block text-[12px] text-text-muted">Lowercase letters, digits and hyphens.</span>
         </label>
 
         <label className="block space-y-1.5">
-          <span className="text-[12px] font-semibold text-text-secondary">
+          <span className="label-paper">
             Description <span className="font-normal text-text-muted">(optional)</span>
           </span>
           <textarea
@@ -143,13 +150,13 @@ export const ChannelDialog: React.FC<ChannelDialogProps> = ({ channel, people, o
             maxLength={MAX_CHANNEL_DESCRIPTION_LENGTH}
             rows={2}
             placeholder="What is this about?"
-            className="w-full resize-none rounded-lg border border-border-default bg-bg-base px-3 py-2 text-[13px] text-text-primary outline-none focus:border-accent-primary"
+            className="input-paper block resize-none px-3 py-2 leading-normal"
           />
         </label>
 
         {creating && type === "private" && (
           <div className="space-y-1.5">
-            <span className="block text-[12px] font-semibold text-text-secondary">
+            <span className="label-paper">
               Add people <span className="font-normal text-text-muted">({memberIds.length} picked; you are in it)</span>
             </span>
             <MemberPicker
@@ -164,25 +171,16 @@ export const ChannelDialog: React.FC<ChannelDialogProps> = ({ channel, people, o
         )}
 
         {error && (
-          <p role="alert" className="text-[12px] text-error">
+          <p role="alert" className="rounded-lg bg-error/10 px-3 py-2 text-[13px] text-error">
             {error}
           </p>
         )}
 
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="h-9 px-4 rounded-lg border border-border-default text-[13px] font-semibold text-text-secondary hover:bg-bg-elevated cursor-pointer"
-          >
+        <div className="flex justify-end gap-2.5 pt-1">
+          <button type="button" onClick={onClose} disabled={saving} className="btn-quiet">
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="h-9 px-4 rounded-lg bg-accent-primary hover:bg-accent-hover text-white text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-          >
+          <button type="submit" disabled={saving} className="btn-ink">
             {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {creating ? (type === "private" ? "Create group" : "Create channel") : "Save"}
           </button>

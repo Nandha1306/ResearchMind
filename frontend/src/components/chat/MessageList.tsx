@@ -2,9 +2,10 @@ import React, { useLayoutEffect, useRef } from "react";
 import { Hash, Loader2, Lock, RotateCcw } from "lucide-react";
 import type { ChatChannel, ChatMessage } from "../../types/chat.types";
 import type { LoadStatus, PendingMessage } from "../../utils/chat-state";
-import { canDeleteMessage, canEditMessage, channelTypeOf, dayKey, dayLabel, startsGroup } from "../../utils/chat";
+import { canDeleteMessage, canEditMessage, channelTypeOf, dayKey, dayLabel, dmPartnerId, startsGroup } from "../../utils/chat";
 import type { MentionPerson } from "../../utils/chat-mentions";
 import { MessageItem, PendingItem } from "./MessageItem";
+import { ChatAvatar } from "./ChatAvatar";
 
 /** Within this distance of the bottom, new messages keep the view at the bottom. */
 const STICK_TO_BOTTOM_PX = 120;
@@ -97,26 +98,22 @@ export const MessageList: React.FC<MessageListProps> = ({
     <div
       ref={scrollRef}
       onScroll={onScroll}
-      className="flex-1 min-h-0 overflow-y-auto py-3"
+      className="flex-1 min-h-0 overflow-y-auto pt-2 pb-4"
       role="log"
       aria-live="polite"
       aria-label={`Messages in ${title}`}
     >
       {status === "loading" && (
-        <div className="h-full flex items-center justify-center gap-2 text-[13px] text-text-muted">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading messages…
+        <div className="h-full flex items-center justify-center gap-2 text-[13.5px] text-text-muted">
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading messages…
         </div>
       )}
 
       {status === "error" && (
         <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6">
-          <p className="text-[13px] text-error">{error}</p>
-          <button
-            type="button"
-            onClick={onRetryLoad}
-            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent-primary hover:underline cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> Try again
+          <p className="text-[13.5px] text-error">{error}</p>
+          <button type="button" onClick={onRetryLoad} className="btn-quiet btn-sm">
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Try again
           </button>
         </div>
       )}
@@ -129,20 +126,27 @@ export const MessageList: React.FC<MessageListProps> = ({
                 type="button"
                 onClick={onLoadOlder}
                 disabled={loadingOlder}
-                className="text-[12px] font-semibold text-accent-primary hover:underline inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                className="link-ink text-[13px] inline-flex items-center gap-1.5 disabled:opacity-60"
               >
-                {loadingOlder && <Loader2 className="w-3 h-3 animate-spin" />} Load older messages
+                {loadingOlder && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />} Load older messages
               </button>
             </div>
           ) : (
-            <div className="px-4 pt-6 pb-4 space-y-2">
-              <div className="w-10 h-10 rounded-xl bg-accent-bg text-accent-primary flex items-center justify-center text-[15px] font-bold">
-                {type === "dm" ? title.charAt(0).toUpperCase() : type === "private" ? <Lock className="w-5 h-5" /> : <Hash className="w-5 h-5" />}
-              </div>
-              <h2 className="text-lg font-bold text-text-primary">
+            <div className="px-5 pt-6 pb-3 space-y-2">
+              {type === "dm" ? (
+                <ChatAvatar name={title} seed={dmPartnerId(channel, selfId)} size={44} />
+              ) : (
+                <div
+                  className="w-11 h-11 rounded-full border border-border-strong text-text-muted grid place-items-center"
+                  aria-hidden="true"
+                >
+                  {type === "private" ? <Lock className="w-5 h-5" /> : <Hash className="w-5 h-5" />}
+                </div>
+              )}
+              <h2 className="font-display text-[26px] leading-tight text-text-primary pt-1">
                 {type === "dm" ? title : `Welcome to ${title}`}
               </h2>
-              <p className="text-[13px] text-text-secondary">
+              <p className="font-read text-[15px] leading-relaxed text-text-secondary max-w-[62ch]">
                 {type === "dm"
                   ? `This is the start of your direct messages with ${title}. Only the two of you can see them.`
                   : type === "private"
@@ -158,10 +162,10 @@ export const MessageList: React.FC<MessageListProps> = ({
             return (
               <React.Fragment key={message._id}>
                 {newDay && (
-                  <div className="flex items-center gap-3 px-4 pt-4 pb-1" role="separator">
-                    <div className="flex-1 h-px bg-border-subtle" />
-                    <span className="text-[11px] font-semibold text-text-muted">{dayLabel(message.createdAt)}</span>
-                    <div className="flex-1 h-px bg-border-subtle" />
+                  <div className="flex items-center gap-3 px-5 pt-5 pb-1" role="separator">
+                    <div className="flex-1 h-px bg-border-default" />
+                    <span className="text-[12px] font-semibold text-text-muted">{dayLabel(message.createdAt)}</span>
+                    <div className="flex-1 h-px bg-border-default" />
                   </div>
                 )}
                 <MessageItem
@@ -187,6 +191,7 @@ export const MessageList: React.FC<MessageListProps> = ({
               key={p.clientMessageId}
               pending={p}
               authorName={selfId ? nameOf(selfId) : "You"}
+              authorId={selfId}
               nameOf={nameOf}
               onRetry={onRetrySend}
               onDiscard={onDiscard}

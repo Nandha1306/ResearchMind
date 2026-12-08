@@ -44,8 +44,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
 
   if (archived) {
     return (
-      <div className="mx-4 mb-4 rounded-xl border border-border-subtle bg-bg-elevated px-4 py-3 text-[13px] text-text-muted flex items-center gap-2">
-        <Archive className="w-4 h-4" /> {target} is archived. Messages can be read but not sent.
+      <div className="mx-5 mb-5 mt-1 rounded-lg border border-border-default bg-bg-elevated px-4 py-3 text-[13.5px] text-text-secondary flex items-center gap-2">
+        <Archive className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" /> {target} is archived. Messages can be read but not sent.
       </div>
     );
   }
@@ -53,8 +53,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
   const nearLimit = text.length > MAX_MESSAGE_LENGTH - 400;
 
   return (
-    <div className="px-4 pb-3">
-      <div className="h-5 text-[11px] text-text-muted truncate" aria-live="polite">
+    <div className="px-5 pb-4">
+      <div className="h-6 pt-0.5 text-[12px] text-text-muted truncate" aria-live="polite">
         {typingLabel}
       </div>
       <form
@@ -62,7 +62,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
           event.preventDefault();
           submit();
         }}
-        className="flex items-end gap-2 rounded-xl border border-border-default bg-bg-surface px-3 py-2 focus-within:border-accent-primary/60"
+        className="flex items-end gap-2.5 rounded-[10px] border border-border-strong bg-bg-surface pl-4 pr-2 py-2 transition-[border-color,box-shadow] hover:border-text-secondary focus-within:border-text-primary focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--hl-yellow)_75%,transparent)]"
       >
         <MentionTextarea
           inputRef={ref}
@@ -84,18 +84,18 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({ target, archiv
               submit();
             }
           }}
-          className="w-full block resize-none bg-transparent py-1.5 text-[13px] text-text-primary placeholder:text-text-muted outline-none"
+          className="w-full block resize-none bg-transparent py-[5px] text-[15px] leading-normal text-text-primary placeholder:text-text-muted outline-none focus-visible:outline-none"
         />
         <button
           type="submit"
           disabled={!text.trim()}
-          className="h-8 w-8 rounded-lg bg-accent-primary hover:bg-accent-hover text-white flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          className="btn-ink btn-sm shrink-0 mb-px"
           aria-label="Send message"
         >
-          <SendHorizontal className="w-4 h-4" />
+          <SendHorizontal className="w-3.5 h-3.5" aria-hidden="true" /> Send
         </button>
       </form>
-      <div className="flex justify-between pt-1 text-[11px] text-text-muted">
+      <div className="flex justify-between gap-3 pt-1.5 text-[12px] text-text-muted">
         <span className={error ? "text-error" : ""} role={error ? "alert" : undefined}>
           {error ?? "Enter to send · Shift+Enter for a new line · @ to mention · Markdown works"}
         </span>
