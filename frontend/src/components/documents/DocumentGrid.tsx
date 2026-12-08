@@ -1,6 +1,6 @@
 import React from "react";
 import type { DocumentItem } from "../../types/document.types";
-import { DocumentCard } from "./DocumentCard";
+import { DocumentCard, DocumentListHeader } from "./DocumentCard";
 
 interface DocumentGridProps {
   documents: DocumentItem[];
@@ -11,6 +11,7 @@ interface DocumentGridProps {
   busyDocumentIds?: string[];
 }
 
+/** The library: rows on paper separated by hairlines, under an ink rule. */
 export const DocumentGrid: React.FC<DocumentGridProps> = ({
   documents,
   onSelectDocument,
@@ -19,7 +20,8 @@ export const DocumentGrid: React.FC<DocumentGridProps> = ({
   busyDocumentIds = [],
 }) => {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+    <div>
+      <DocumentListHeader />
       {documents.map((doc) => (
         <DocumentCard
           key={doc._id}

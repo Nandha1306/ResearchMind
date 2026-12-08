@@ -1,5 +1,5 @@
 import React from "react";
-import { Search, Filter } from "lucide-react";
+import { Search } from "lucide-react";
 import type { DocumentFileType, EmbeddingStatus } from "../../types/document.types";
 
 export type FilterOption = "all" | DocumentFileType | EmbeddingStatus;
@@ -11,7 +11,23 @@ interface DocumentToolbarProps {
   onFilterChange: (filter: FilterOption) => void;
   totalCount: number;
   filteredCount: number;
+  /** How many loaded documents each filter matches (shown on its chip). */
+  filterCounts?: Partial<Record<FilterOption, number>>;
 }
+
+const TYPE_FILTERS: { label: string; value: FilterOption }[] = [
+  { label: "All", value: "all" },
+  { label: "PDF", value: "pdf" },
+  { label: "Word", value: "docx" },
+  { label: "Notes", value: "note" },
+];
+
+const STATUS_FILTERS: { label: string; value: FilterOption }[] = [
+  { label: "Pending", value: "pending" },
+  { label: "Indexing", value: "indexing" },
+  { label: "Indexed", value: "indexed" },
+  { label: "Failed", value: "failed" },
+];
 
 export const DocumentToolbar: React.FC<DocumentToolbarProps> = ({
   searchQuery,
@@ -20,63 +36,63 @@ export const DocumentToolbar: React.FC<DocumentToolbarProps> = ({
   onFilterChange,
   totalCount,
   filteredCount,
+  filterCounts,
 }) => {
-  const filters: { label: string; value: FilterOption }[] = [
-    { label: "All", value: "all" },
-    { label: "PDF", value: "pdf" },
-    { label: "DOCX", value: "docx" },
-    { label: "Notes", value: "note" },
-    { label: "Pending", value: "pending" },
-    { label: "Indexing", value: "indexing" },
-    { label: "Indexed", value: "indexed" },
-    { label: "Failed", value: "failed" },
-  ];
+  const renderChip = (filter: { label: string; value: FilterOption }) => {
+    const isActive = activeFilter === filter.value;
+    const count = filterCounts?.[filter.value];
+    return (
+      <button
+        key={filter.value}
+        type="button"
+        aria-pressed={isActive}
+        onClick={() => onFilterChange(filter.value)}
+        className={`px-3 py-1 rounded-full border text-[13.5px] font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
+          isActive
+            ? "bg-accent-primary border-accent-primary text-on-accent"
+            : "border-border-strong text-text-secondary hover:text-text-primary hover:border-text-secondary"
+        }`}
+      >
+        {filter.label}
+        {count !== undefined && <span className="ml-1 font-medium opacity-80">{count}</span>}
+      </button>
+    );
+  };
+
+  // A status chip shows only while some document is in that state (or it is the
+  // active filter), so the row stays short; type chips always show.
+  const visibleStatusFilters = STATUS_FILTERS.filter(
+    (filter) =>
+      !filterCounts || activeFilter === filter.value || (filterCounts[filter.value] ?? 0) > 0
+  );
 
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5 bg-bg-surface border border-border-default rounded-xl p-3.5 shadow-sm">
-      {/* Search Input & Counter */}
-      <div className="flex items-center gap-3 flex-1 max-w-md">
+    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Filter chips: by type, then by status */}
+      <div role="group" aria-label="Filter documents" className="flex flex-wrap items-center gap-1.5">
+        {TYPE_FILTERS.map(renderChip)}
+        {visibleStatusFilters.length > 0 && (
+          <span aria-hidden="true" className="mx-1.5 h-5 w-px bg-border-strong" />
+        )}
+        {visibleStatusFilters.map(renderChip)}
+      </div>
+
+      {/* Search, with how many are shown */}
+      <div className="flex items-center gap-3 lg:w-[300px] shrink-0">
         <div className="relative flex-1">
-          <div className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
-            <Search className="w-4 h-4" />
-          </div>
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" aria-hidden="true" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search documents..."
-            className="w-full h-9 pl-9 pr-4 text-[12px] text-text-primary bg-bg-elevated border border-border-subtle rounded-lg focus:border-accent-primary/60 outline-none transition-all placeholder:text-text-muted"
+            aria-label="Search documents by name"
+            className="input-paper h-9 pl-9 pr-3 text-[13.5px]"
           />
         </div>
-
-        <span className="text-[11px] font-semibold text-text-secondary whitespace-nowrap bg-bg-elevated px-2.5 py-1 rounded-md border border-border-subtle">
-          {filteredCount} / {totalCount}
+        <span className="text-[12px] font-semibold text-text-muted whitespace-nowrap" aria-live="polite">
+          {filteredCount} of {totalCount}
         </span>
-      </div>
-
-      {/* Filters Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-        <div className="text-text-secondary text-[11px] font-semibold flex items-center gap-1 pr-1.5 shrink-0">
-          <Filter className="w-3.5 h-3.5" />
-          <span>Filter:</span>
-        </div>
-
-        {filters.map((filter) => {
-          const isActive = activeFilter === filter.value;
-          return (
-            <button
-              key={filter.value}
-              onClick={() => onFilterChange(filter.value)}
-              className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors shrink-0 cursor-pointer ${
-                isActive
-                  ? "bg-accent-primary text-white shadow-sm"
-                  : "bg-bg-elevated text-text-secondary border border-border-subtle hover:text-text-primary hover:border-border-default"
-              }`}
-            >
-              {filter.label}
-            </button>
-          );
-        })}
       </div>
     </div>
   );

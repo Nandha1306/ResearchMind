@@ -35,21 +35,19 @@ export class ViewerErrorBoundary extends React.Component<ViewerErrorBoundaryProp
         role="alertdialog"
         aria-modal="true"
         aria-label={`Could not open ${this.props.name}`}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[#050505]/90 backdrop-blur-md p-4"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-scrim backdrop-blur-sm p-4"
       >
-        <div className="bg-[#111111] border border-red-500/20 rounded-xl p-8 max-w-md text-center space-y-4 shadow-xl">
-          <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-400 border border-red-500/20 flex items-center justify-center mx-auto">
-            <AlertCircle className="w-6 h-6" aria-hidden="true" />
-          </div>
+        <div className="sheet p-8 max-w-md text-center space-y-4 text-text-primary">
+          <AlertCircle className="w-8 h-8 text-error mx-auto" aria-hidden="true" />
           <div>
-            <h3 className="text-base font-bold text-white">This document could not be opened</h3>
-            <p className="text-xs text-[#8B8B8F] mt-1 break-words">
+            <h3 className="section-title">This document could not be opened</h3>
+            <p className="text-[13.5px] text-text-secondary mt-1.5 break-words">
               Something went wrong while showing {this.props.name}. Reload the page and try again.
             </p>
           </div>
           <button
             onClick={this.props.onClose}
-            className="px-4 py-2 bg-[#1E1E1E] hover:bg-[#2A2A2A] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            className="btn-quiet"
           >
             Close
           </button>
