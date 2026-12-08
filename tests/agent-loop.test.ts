@@ -176,14 +176,17 @@ describe("agent loop: answers and tool steps", () => {
     assert.strictEqual(result.answer, "Hello from the agent.");
     assert.deepStrictEqual(events.map((e) => e.event), ["answer"]);
     const names = llmCalls[0].tools.map((t: any) => t.function.name).sort();
-    // Phase 5 PR 2 added list_boards (read) and the write tools create_task / create_document.
+    // Phase 5 PR 2 added list_boards (read) and the write tools create_task / create_document;
+    // Phase 7 PR 5 added list_channels (read) and post_channel_message (write).
     assert.deepStrictEqual(names, [
       "create_document",
       "create_task",
       "get_team_members",
       "list_boards",
+      "list_channels",
       "list_documents",
       "list_tasks",
+      "post_channel_message",
       "read_document",
       "search_knowledge_base",
     ]);

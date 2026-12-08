@@ -1,10 +1,19 @@
-import React, { useState } from "react";
-import { AlertCircle, Loader2, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import type { Options as MarkdownOptions } from "react-markdown";
+import { AlertCircle, Bot, Loader2, Pencil, RotateCcw, SmilePlus, Trash2, X } from "lucide-react";
 import { MathMarkdown } from "../ui/MathMarkdown";
 import type { ChatMessage } from "../../types/chat.types";
 import type { PendingMessage } from "../../utils/chat-state";
 import { chatMarkdown, hasReacted, QUICK_REACTIONS } from "../../utils/chat";
 import { MAX_MESSAGE_LENGTH } from "../../lib/validations/chat.schema";
+import {
+  decodeMentions,
+  encodeMentions,
+  mentionsAsText,
+  remarkMentions,
+  type MentionPerson,
+} from "../../utils/chat-mentions";
+import { MentionTextarea } from "./MentionTextarea";
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
@@ -27,6 +36,8 @@ interface MessageItemProps {
   canDelete: boolean;
   canReact: boolean;
   nameOf: (userId: string) => string;
+  /** Who can be @mentioned when editing. */
+  people: readonly MentionPerson[];
   onEdit: (messageId: string, body: string) => Promise<boolean>;
   onDelete: (message: ChatMessage) => Promise<boolean>;
   onReact: (message: ChatMessage, emoji: string) => Promise<boolean>;
@@ -42,28 +53,34 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   canDelete,
   canReact,
   nameOf,
+  people,
   onEdit,
   onDelete,
   onReact,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.body);
+  const [picked, setPicked] = useState<MentionPerson[]>([]);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const startEdit = () => {
-    setDraft(message.body);
+    // Mentions are edited as "@Name"; they become tokens again on save.
+    const decoded = decodeMentions(message.body, nameOf);
+    setDraft(decoded.text);
+    setPicked(decoded.picked);
     setEditing(true);
   };
 
   const saveEdit = async () => {
-    if (draft.trim() === message.body) {
+    const body = encodeMentions(draft, picked);
+    if (body.trim() === message.body) {
       setEditing(false);
       return;
     }
     setBusy(true);
-    const ok = await onEdit(message._id, draft);
+    const ok = await onEdit(message._id, body);
     setBusy(false);
     if (ok) setEditing(false);
   };
@@ -82,9 +99,17 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   const deleted = Boolean(message.deletedAt);
   const actions = !deleted && !editing && (canEdit || canDelete || canReact);
+  const mentionsMe = Boolean(!deleted && selfId && message.mentionIds?.includes(selfId));
+  const plugins = useMemo<MarkdownOptions["remarkPlugins"]>(() => [[remarkMentions, { nameOf, selfId }]], [nameOf, selfId]);
 
   return (
-    <div className={`group relative flex gap-3 px-4 hover:bg-bg-elevated/40 ${showHeader ? "pt-3 pb-1" : "py-0.5"}`}>
+    <div
+      className={`group relative flex gap-3 px-4 ${showHeader ? "pt-3 pb-1" : "py-0.5"} ${
+        mentionsMe
+          ? "bg-accent-bg/60 border-l-2 border-accent-primary hover:bg-accent-bg"
+          : "border-l-2 border-transparent hover:bg-bg-elevated/40"
+      }`}
+    >
       <div className="w-8 shrink-0">
         {showHeader ? (
           <Avatar name={authorName} />
@@ -99,6 +124,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {showHeader && (
           <div className="flex items-baseline gap-2">
             <span className="text-[13px] font-bold text-text-primary">{authorName}</span>
+            {message.via === "agent" && (
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-px rounded bg-bg-elevated border border-border-subtle text-text-secondary"
+                title="Written by the AI agent and approved by the author"
+              >
+                <Bot className="w-3 h-3" aria-hidden="true" /> via AI Agent
+              </span>
+            )}
             <time dateTime={message.createdAt} className="text-[11px] text-text-muted">
               {timeOf(message.createdAt)}
             </time>
@@ -109,10 +142,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <p className="text-[13px] italic text-text-muted">This message was deleted.</p>
         ) : editing ? (
           <div className="space-y-2 py-1">
-            <textarea
+            <MentionTextarea
               autoFocus
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onValueChange={setDraft}
+              people={people}
+              onPick={(person) => setPicked((list) => [...list, person])}
+              aria-label="Edit message"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
@@ -145,7 +181,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         ) : (
           <div className="text-[13px] leading-relaxed text-text-primary break-words chat-markdown">
-            <MathMarkdown content={chatMarkdown(message.body)} math={false} />
+            <MathMarkdown content={chatMarkdown(message.body)} math={false} extraRemarkPlugins={plugins} />
             {message.editedAt && <span className="text-[10px] text-text-muted"> (edited)</span>}
           </div>
         )}
@@ -260,12 +296,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 interface PendingItemProps {
   pending: PendingMessage;
   authorName: string;
+  nameOf: (userId: string) => string;
   onRetry: (clientMessageId: string) => void;
   onDiscard: (clientMessageId: string) => void;
 }
 
 /** A sent message the server has not confirmed yet, or that failed. */
-export const PendingItem: React.FC<PendingItemProps> = ({ pending, authorName, onRetry, onDiscard }) => (
+export const PendingItem: React.FC<PendingItemProps> = ({ pending, authorName, nameOf, onRetry, onDiscard }) => (
   <div className="flex gap-3 px-4 pt-3 pb-1 opacity-80">
     <Avatar name={authorName} />
     <div className="flex-1 min-w-0">
@@ -283,7 +320,7 @@ export const PendingItem: React.FC<PendingItemProps> = ({ pending, authorName, o
           )}
         </span>
       </div>
-      <p className="text-[13px] text-text-secondary whitespace-pre-wrap break-words">{pending.body}</p>
+      <p className="text-[13px] text-text-secondary whitespace-pre-wrap break-words">{mentionsAsText(pending.body, nameOf)}</p>
       {pending.status === "failed" && (
         <div className="flex gap-2 pt-1">
           <button

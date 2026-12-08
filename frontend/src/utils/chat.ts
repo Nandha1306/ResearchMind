@@ -106,10 +106,11 @@ export const typingLabel = (names: readonly string[]): string | null => {
 /** Messages by the same author less than this apart are shown under one header. */
 export const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
-/** Does `message` start a new block (author and time shown) after `previous`? */
+/** Does `message` start a new block (author and time shown) after `previous`? An agent-posted message always does (its "via AI Agent" tag is in the header). */
 export const startsGroup = (message: ChatMessage, previous: ChatMessage | undefined): boolean => {
   if (!previous) return true;
   if (previous.authorId !== message.authorId) return true;
+  if (previous.via !== message.via) return true;
   if (previous.deletedAt || message.deletedAt) return true;
   if (dayKey(previous.createdAt) !== dayKey(message.createdAt)) return true;
   return Date.parse(message.createdAt) - Date.parse(previous.createdAt) >= GROUP_WINDOW_MS;
@@ -225,6 +226,16 @@ export const channelSections = (
   };
 };
 
+/** A channel row's label for screen readers: "papers, 3 unread, 1 mention". */
+export const unreadLabel = (title: string, unread: number | undefined, mentions: number | undefined): string | undefined => {
+  const parts = [title];
+  const u = unreadBadge(unread);
+  const m = unreadBadge(mentions);
+  if (u) parts.push(`${u} unread`);
+  if (m) parts.push(`${m} ${mentions === 1 ? "mention" : "mentions"}`);
+  return parts.length > 1 ? parts.join(", ") : undefined;
+};
+
 /** The badge text for an unread count: nothing, "3", or "99+". */
 export const unreadBadge = (count: number | undefined): string | null =>
   !count || count <= 0 ? null : count > 99 ? "99+" : String(count);
@@ -291,3 +302,19 @@ export const chatErrorMessage = (error: unknown, fallback = "Something went wron
   if (message && status !== undefined && [400, 403, 404, 409, 413].includes(status)) return message;
   return fallback;
 };
+
+export interface ChatUnreadTotals {
+  unread: number;
+  mentions: number;
+}
+
+/** Unread messages and mentions across a workspace's channels, from the channel list. */
+export const unreadTotals = (channels: ChatChannel[]): ChatUnreadTotals =>
+  channels.reduce<ChatUnreadTotals>(
+    (sum, c) => ({ unread: sum.unread + (c.unreadCount ?? 0), mentions: sum.mentions + (c.mentionCount ?? 0) }),
+    { unread: 0, mentions: 0 }
+  );
+
+/** The same totals from the Team Chat page's live per-channel counts. */
+export const sumCounts = (counts: Record<string, number>): number =>
+  Object.values(counts).reduce((sum, n) => sum + n, 0);

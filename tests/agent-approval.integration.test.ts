@@ -47,6 +47,8 @@ let isMember = true;
 let taskStatus = 201;
 let noteStatus = 201;
 let taskDelayMs = 0;
+let chatStatus = 201;
+const CHANNEL = id();
 let received: Array<{ path: string; auth?: string; body: any }> = [];
 let script: Array<() => any> = [];
 
@@ -65,6 +67,17 @@ const noteAction = (actionId: string) => ({
   type: "create_document",
   args: { title: "Summary", content: "# Findings\n\nText.", noteType: "literature_review" },
   preview: 'Save literature review "Summary"',
+  warnings: [],
+  status: "proposed",
+  resultId: null,
+  error: null,
+});
+
+const chatAction = (actionId: string, body = "The draft is ready") => ({
+  actionId,
+  type: "post_channel_message",
+  args: { channelId: CHANNEL, channelName: "papers", channelType: "public", body },
+  preview: `Post in #papers: ${body}`,
   warnings: [],
   status: "proposed",
   resultId: null,
@@ -120,6 +133,11 @@ before(async () => {
         if (taskStatus >= 400) return res.end(JSON.stringify({ success: false, message: "upstream detail sk-live-secret" }));
         return res.end(JSON.stringify({ success: true, data: body.tasks.map((_t: unknown, i: number) => ({ _id: `task${i}` })), replayed: false }));
       }
+      if (p === `/api/chat/workspaces/${WS}/channels/${CHANNEL}/messages`) {
+        res.statusCode = chatStatus;
+        if (chatStatus >= 400) return res.end(JSON.stringify({ success: false, message: "upstream detail" }));
+        return res.end(JSON.stringify({ success: true, data: { _id: "msg1", via: "agent" }, replayed: false }));
+      }
       if (p === "/api/documents/notes") {
         res.statusCode = noteStatus;
         if (noteStatus >= 400) return res.end(JSON.stringify({ success: false }));
@@ -132,6 +150,7 @@ before(async () => {
   process.env.WORKSPACE_SERVICE_URL = stub.url;
   process.env.TASK_SERVICE_URL = stub.url;
   process.env.DOCUMENT_SERVICE_URL = stub.url;
+  process.env.CHAT_SERVICE_URL = stub.url;
 
   ({ AgentRun } = await import("../services/ai-service/src/models/AgentRun"));
   agent = await import("../services/ai-service/src/agent/agent.service");
@@ -166,6 +185,7 @@ beforeEach(async () => {
   taskStatus = 201;
   noteStatus = 201;
   taskDelayMs = 0;
+  chatStatus = 201;
   received = [];
   script = [];
   await AgentRun.deleteMany({});
@@ -269,6 +289,39 @@ infraDescribe("Phase 5 PR 2: approving an agent run's proposed changes", mongoSk
     assert.ok(data.actions.every((a: any) => a.status === "rejected"));
     assert.strictEqual((await post(`/agent/runs/${run._id}/approve`)).status, 409);
     assert.strictEqual(received.length, 0);
+  });
+
+  test("chat message (Phase 7): posted once as the user, with a clientMessageId fixed by the run and action", async () => {
+    const run = await seedRun({ actions: [chatAction("a1"), taskAction("a2", "Follow up")] });
+    const res = await post(`/agent/runs/${run._id}/approve`);
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+    assert.strictEqual(body.data.status, "approved");
+    const posted = received.filter((r) => r.path.startsWith("/api/chat/"));
+    assert.strictEqual(posted.length, 1);
+    assert.strictEqual(posted[0].path, `/api/chat/workspaces/${WS}/channels/${CHANNEL}/messages`);
+    assert.strictEqual(posted[0].auth, `Bearer ${TOKEN}`);
+    assert.deepStrictEqual(posted[0].body, { body: "The draft is ready", clientMessageId: `agent:${run._id}:a1` });
+    const action = body.data.actions.find((a: any) => a.actionId === "a1");
+    assert.deepStrictEqual([action.status, action.resultId, action.error], ["done", "msg1", null]);
+  });
+
+  test("chat message refused (archived since, or the user left the group): that action fails with a clear reason; the rest still run", async () => {
+    for (const [status, reason] of [
+      [409, /archived/],
+      [404, /no longer exists, or the user is no longer in it/],
+    ] as const) {
+      received = [];
+      chatStatus = status;
+      const run = await seedRun({ actions: [chatAction("a1"), noteAction("a2")] });
+      const body = await (await post(`/agent/runs/${run._id}/approve`)).json();
+      assert.strictEqual(body.data.status, "partially_failed");
+      const [chat, note] = body.data.actions;
+      assert.strictEqual(chat.status, "failed");
+      assert.match(chat.error, reason);
+      assert.doesNotMatch(chat.error, /upstream detail/);
+      assert.strictEqual(note.status, "done");
+    }
   });
 
   test("a failed task request: task actions failed with a fixed message, the note still made: partially_failed", async () => {

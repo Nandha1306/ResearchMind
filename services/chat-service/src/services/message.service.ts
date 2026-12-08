@@ -1,3 +1,4 @@
+import { getWorkspaceMemberIds } from "../../../../packages/shared/auth/workspace-membership";
 import { AppError } from "../../../../packages/shared/errors/AppError";
 import {
   afterCursor,
@@ -7,6 +8,8 @@ import {
   toPage,
 } from "../../../../packages/shared/http/list-page";
 import {
+  AGENT_CLIENT_MESSAGE_PREFIX,
+  extractMentionIds,
   MAX_REACTIONS_PER_MESSAGE,
   MESSAGE_PAGE_DEFAULT,
   MESSAGE_PAGE_MAX,
@@ -14,7 +17,13 @@ import {
 } from "../../../../packages/validation/schemas/chat.schema";
 import { Message } from "../models/Message";
 import type { ChatCaller } from "../middlewares/workspace.middleware";
-import { getChannelOr404, getVisibleChannelOr404, isVisibleTo } from "./channel.service";
+import {
+  getChannelOr404,
+  getVisibleChannelOr404,
+  isMembersOnly,
+  isVisibleTo,
+  type StoredChannel,
+} from "./channel.service";
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const isDuplicateKey = (error: unknown) => (error as { code?: number })?.code === 11000;
@@ -54,12 +63,39 @@ export const listMessages = async (caller: ChatCaller, channelId: string, query:
 };
 
 /**
+ * Who a body really mentions: the `<@userId>` tokens of people who can see the
+ * channel, not the author. In a private group or direct message that is its
+ * members; in a public channel the workspace's members (asked from
+ * workspace-service only when the body has a mention). Anyone else is not
+ * notified, and learns nothing about the channel; the token just stays text.
+ */
+const resolveMentions = async (
+  caller: ChatCaller,
+  channel: StoredChannel,
+  body: string,
+  authHeader: string | undefined
+): Promise<string[]> => {
+  const ids = extractMentionIds(body).filter((id) => id !== caller.userId);
+  if (ids.length === 0) return [];
+  const audience = isMembersOnly(channel)
+    ? new Set(channel.memberIds ?? [])
+    : new Set(await getWorkspaceMemberIds(caller.workspaceId, authHeader));
+  return ids.filter((id) => audience.has(id));
+};
+
+/**
  * Post a message. Retrying with the same clientMessageId returns the message
  * that was already stored (`replayed: true`) instead of posting it twice.
  */
-export const sendMessage = async (caller: ChatCaller, channelId: string, input: SendMessageInput) => {
+export const sendMessage = async (
+  caller: ChatCaller,
+  channelId: string,
+  input: SendMessageInput,
+  authHeader?: string
+) => {
   const channel = await getVisibleChannelOr404(caller, channelId);
   if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
+  const mentionIds = await resolveMentions(caller, channel, input.body, authHeader);
 
   try {
     const message = await Message.create({
@@ -68,6 +104,8 @@ export const sendMessage = async (caller: ChatCaller, channelId: string, input: 
       authorId: caller.userId,
       body: input.body,
       clientMessageId: input.clientMessageId,
+      mentionIds,
+      ...(input.clientMessageId.startsWith(AGENT_CLIENT_MESSAGE_PREFIX) ? { via: "agent" as const } : {}),
     });
     return { message: message.toObject(), replayed: false, channel };
   } catch (error) {
@@ -97,20 +135,26 @@ const getMessageOr404 = async (caller: ChatCaller, messageId: string) => {
   return { message, channel };
 };
 
-/** Edit: the author only, while the message exists and the channel is open. */
-export const editMessage = async (caller: ChatCaller, messageId: string, body: string) => {
+/**
+ * Edit: the author only, while the message exists and the channel is open.
+ * Mentions are worked out again; `addedMentionIds` are the people the edit
+ * newly mentions (they are told; people already mentioned are not told again).
+ */
+export const editMessage = async (caller: ChatCaller, messageId: string, body: string, authHeader?: string) => {
   const { message, channel } = await getMessageOr404(caller, messageId);
   if (message.authorId !== caller.userId) throw new AppError("You can only edit your own messages", 403);
   if (message.deletedAt) throw new AppError("This message was deleted", 409);
   if (channel.archivedAt) throw new AppError(ARCHIVED_MESSAGE, 409);
+  const mentionIds = await resolveMentions(caller, channel, body, authHeader);
 
   const updated = await Message.findOneAndUpdate(
     { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null },
-    { $set: { body, editedAt: new Date() } },
+    { $set: { body, mentionIds, editedAt: new Date() } },
     { returnDocument: "after", runValidators: true, lean: true }
   );
   if (!updated) throw new AppError("This message was deleted", 409);
-  return updated;
+  const before = new Set(message.mentionIds ?? []);
+  return { message: updated, channel, addedMentionIds: mentionIds.filter((id) => !before.has(id)) };
 };
 
 /**
@@ -129,7 +173,7 @@ export const deleteMessage = async (caller: ChatCaller, messageId: string) => {
   if (message.deletedAt) return { message, changed: false, channel };
   const deleted = await Message.findOneAndUpdate(
     { _id: message._id, workspaceId: caller.workspaceId, deletedAt: null },
-    { $set: { body: "", reactions: [], deletedAt: new Date() } },
+    { $set: { body: "", reactions: [], mentionIds: [], deletedAt: new Date() } },
     { returnDocument: "after", lean: true }
   );
   // null: a concurrent delete got there first.

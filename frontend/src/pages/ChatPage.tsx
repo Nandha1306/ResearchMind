@@ -1,7 +1,9 @@
-import React, { useCallback, useState } from "react";
-import { AlertCircle, Archive, ArchiveRestore, Hash, Lock, MessagesSquare, Pencil, UserPlus, Users, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, Archive, ArchiveRestore, AtSign, Hash, Lock, MessagesSquare, Pencil, UserPlus, Users, X } from "lucide-react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useChat } from "../hooks/useChat";
+import { chatUnreadKey } from "../hooks/useChatUnread";
 import { useWorkspaceMembers } from "../hooks/useWorkspaceMembers";
 import { useIsWorkspaceOwner } from "../hooks/useWorkspaceRole";
 import { ChannelList } from "../components/chat/ChannelList";
@@ -10,12 +12,14 @@ import { DirectMessageDialog, GroupMembersDialog } from "../components/chat/Peop
 import { MessageList } from "../components/chat/MessageList";
 import { MessageComposer } from "../components/chat/MessageComposer";
 import { describeMember } from "../utils/members";
+import { mentionPeople } from "../utils/chat-mentions";
 import {
   canManageChannel,
   channelReference,
   channelTitle,
   channelTypeOf,
   dmPartnerId,
+  sumCounts,
   typingLabel,
   unreadBadge,
 } from "../utils/chat";
@@ -47,10 +51,19 @@ export const ChatPage: React.FC = () => {
   const membersQuery = useWorkspaceMembers(workspaceId);
   const members = membersQuery.isError ? null : membersQuery.data;
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // The sidebar's Team Chat badge follows the live counts while this page is open.
+  const queryClient = useQueryClient();
+  const liveUnread = sumCounts(state.unread);
+  const liveMentions = sumCounts(state.mentions);
+  useEffect(() => {
+    if (!workspaceId || state.channelsStatus !== "ready") return;
+    queryClient.setQueryData(chatUnreadKey(workspaceId), { unread: liveUnread, mentions: liveMentions });
+  }, [queryClient, workspaceId, state.channelsStatus, liveUnread, liveMentions]);
   const [channelError, setChannelError] = useState<string | null>(null);
 
   const nameOf = useCallback((userId: string) => describeMember(members, userId)?.label ?? "Member", [members]);
   const others = (members ?? []).filter((m) => m.userId !== selfId);
+  const people = useMemo(() => mentionPeople(channel, members, selfId, nameOf), [channel, members, selfId, nameOf]);
 
   const submitChannel = async (input: ChannelDialogInput) => {
     const editing = dialog?.kind === "channel" ? dialog.channel : null;
@@ -87,7 +100,9 @@ export const ChatPage: React.FC = () => {
   const partner = channel && type === "dm" ? dmPartnerId(channel, selfId) : null;
   const typing = typingLabel(chat.typingUserIds.map(nameOf));
   const problem = state.notice ?? chat.actionError ?? channelError;
-  const totalUnread = Object.values(state.unread).reduce((sum, n) => sum + n, 0);
+  const totalUnread = sumCounts(state.unread);
+  const notice = state.mentionNotice;
+  const noticeChannel = notice ? state.channels.find((c) => c._id === notice.channelId) : undefined;
 
   return (
     <div className="h-[calc(100vh-3.5rem)] flex min-h-0 bg-bg-base">
@@ -102,6 +117,7 @@ export const ChatPage: React.FC = () => {
           error={state.channelsError}
           activeId={state.channelId}
           unread={state.unread}
+          mentions={state.mentions}
           online={state.online}
           members={members ?? undefined}
           selfId={selfId}
@@ -124,11 +140,12 @@ export const ChatPage: React.FC = () => {
           >
             {state.channels.map((c) => {
               const badge = c._id === state.channelId ? null : unreadBadge(state.unread[c._id]);
+              const mentioned = c._id === state.channelId ? null : unreadBadge(state.mentions[c._id]);
               return (
                 <option key={c._id} value={c._id}>
                   {channelReference(c, selfId, nameOf)}
                   {c.archivedAt ? " (archived)" : ""}
-                  {badge ? ` (${badge})` : ""}
+                  {mentioned ? ` (@${mentioned})` : badge ? ` (${badge})` : ""}
                 </option>
               );
             })}
@@ -245,6 +262,7 @@ export const ChatPage: React.FC = () => {
               selfId={selfId}
               isOwner={isOwner}
               nameOf={nameOf}
+              people={people}
               onLoadOlder={() => void chat.loadOlder()}
               onRetryLoad={() => void chat.reloadMessages()}
               onEdit={chat.edit}
@@ -258,6 +276,7 @@ export const ChatPage: React.FC = () => {
               target={reference}
               archived={Boolean(channel.archivedAt)}
               typingLabel={typing}
+              people={people}
               onSend={chat.send}
               onTyping={chat.notifyTyping}
             />
@@ -272,6 +291,36 @@ export const ChatPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {notice && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-40 flex items-center gap-3 max-w-sm rounded-xl border border-border-default bg-bg-surface shadow-2xl px-4 py-3"
+        >
+          <span className="w-8 h-8 rounded-lg bg-accent-primary text-white flex items-center justify-center shrink-0" aria-hidden="true">
+            <AtSign className="w-4 h-4" />
+          </span>
+          <p className="flex-1 min-w-0 text-[13px] text-text-primary">
+            <span className="font-semibold">{nameOf(notice.authorId)}</span> mentioned you
+            {noticeChannel ? ` in ${channelReference(noticeChannel, selfId, nameOf)}` : ""}
+          </p>
+          <button
+            type="button"
+            onClick={() => chat.selectChannel(notice.channelId)}
+            className="h-7 px-2.5 rounded-md bg-accent-primary hover:bg-accent-hover text-white text-[12px] font-semibold cursor-pointer"
+          >
+            Open
+          </button>
+          <button
+            type="button"
+            onClick={chat.dismissMentionNotice}
+            className="p-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
+            aria-label="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {dialog?.kind === "channel" && (
         <ChannelDialog

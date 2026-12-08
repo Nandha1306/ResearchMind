@@ -303,3 +303,17 @@
 @page {
   margin: 18mm 16mm;
 }
+
+/* Team Chat @mentions (Phase 7, PR 5): chips made by remarkMentions (utils/chat-mentions.ts). */
+.chat-mention {
+  display: inline;
+  padding: 0 0.2rem;
+  border-radius: 0.25rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  background: var(--accent-bg);
+}
+.chat-mention-self {
+  color: #fff;
+  background: var(--accent-primary);
+}

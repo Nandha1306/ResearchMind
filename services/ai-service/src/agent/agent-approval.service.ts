@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { AppError } from "../../../../packages/shared/errors/AppError";
 import { describeErrorForLog } from "../../../../packages/shared/errors/safe-error";
+import { AGENT_CLIENT_MESSAGE_PREFIX } from "../../../../packages/validation/schemas/chat.schema";
 import { checkWorkspaceMembership } from "../utils/workspace-checker";
 import { AgentRun, type IAgentAction, type IAgentRun } from "../models/AgentRun";
 import { postAsUser } from "./service-clients";
@@ -147,6 +148,22 @@ const performActions = async (runId: string, workspaceId: string, actions: IAgen
       results.set(a.actionId, { status: "done", resultId: body?.data?._id ? String(body.data._id) : null, error: null });
     } catch (error) {
       results.set(a.actionId, { status: "failed", resultId: null, error: safeErrorMessage(error, "note creation") });
+    }
+  }
+
+  // Chat messages (Phase 7): posted as the user, so chat-service checks that they can still post there.
+  // The clientMessageId is fixed per action: a retried request posts it once, and "agent:" marks it "via AI Agent".
+  for (const a of actions.filter((x) => x.type === "post_channel_message")) {
+    try {
+      const body = await postAsUser(
+        "chat",
+        `/api/chat/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(String(a.args.channelId))}/messages`,
+        { body: a.args.body, clientMessageId: `${AGENT_CLIENT_MESSAGE_PREFIX}${runId}:${a.actionId}` },
+        ctx
+      );
+      results.set(a.actionId, { status: "done", resultId: body?.data?._id ? String(body.data._id) : null, error: null });
+    } catch (error) {
+      results.set(a.actionId, { status: "failed", resultId: null, error: safeErrorMessage(error, "chat message") });
     }
   }
   return results;

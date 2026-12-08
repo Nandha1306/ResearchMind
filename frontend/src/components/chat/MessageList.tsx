@@ -3,6 +3,7 @@ import { Hash, Loader2, Lock, RotateCcw } from "lucide-react";
 import type { ChatChannel, ChatMessage } from "../../types/chat.types";
 import type { LoadStatus, PendingMessage } from "../../utils/chat-state";
 import { canDeleteMessage, canEditMessage, channelTypeOf, dayKey, dayLabel, startsGroup } from "../../utils/chat";
+import type { MentionPerson } from "../../utils/chat-mentions";
 import { MessageItem, PendingItem } from "./MessageItem";
 
 /** Within this distance of the bottom, new messages keep the view at the bottom. */
@@ -21,6 +22,8 @@ interface MessageListProps {
   selfId: string | null;
   isOwner: boolean;
   nameOf: (userId: string) => string;
+  /** Who can be @mentioned when editing. */
+  people: readonly MentionPerson[];
   onLoadOlder: () => void;
   onRetryLoad: () => void;
   onEdit: (messageId: string, body: string) => Promise<boolean>;
@@ -47,6 +50,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   selfId,
   isOwner,
   nameOf,
+  people,
   onLoadOlder,
   onRetryLoad,
   onEdit,
@@ -169,6 +173,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                   canDelete={canDeleteMessage(message, selfId, isOwner, channel)}
                   canReact={!readOnly}
                   nameOf={nameOf}
+                  people={people}
                   onEdit={onEdit}
                   onDelete={onDelete}
                   onReact={onReact}
@@ -182,6 +187,7 @@ export const MessageList: React.FC<MessageListProps> = ({
               key={p.clientMessageId}
               pending={p}
               authorName={selfId ? nameOf(selfId) : "You"}
+              nameOf={nameOf}
               onRetry={onRetrySend}
               onDiscard={onDiscard}
             />

@@ -1,6 +1,6 @@
 # ResearchMind
 
-**An AI research workspace for student project teams.** Upload your papers and reports, write notes, ask questions answered only from your own documents with cited sources, turn meeting notes into tasks, track the work on a Kanban board, and give an AI agent multi-step instructions: it looks things up across the workspace and proposes tasks and notes that are created only after you approve them.
+**An AI research workspace for student project teams.** Upload your papers and reports, write notes, ask questions answered only from your own documents with cited sources, turn meeting notes into tasks, track the work on a Kanban board, and give an AI agent multi-step instructions: it looks things up across the workspace and proposes tasks, notes and chat messages that are made only after you approve them.
 
 [![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
@@ -55,8 +55,9 @@ ResearchMind puts that material in one workspace per team and makes it searchabl
 | **Notes** | Write Markdown notes in the app (up to 50,000 characters), typed as **Note**, **Meeting summary**, **Literature review** or **Report section**. Notes sit next to uploads, are indexed for search, can be cited in answers, and open in a safe Markdown viewer. The AI agent can propose notes too. |
 | **AI Q&A (RAG)** | Ask a question across the workspace's documents. The answer streams token by token over Server-Sent Events, with source citations, Markdown and LaTeX rendering, a stop button and per-user history. |
 | **Meeting summarizer** | Paste meeting notes and get structured JSON back: summary, attendees, decisions, action items, open questions and next meeting. Selected action items can be imported to a board in one idempotent bulk request. |
-| **AI agent** | Give one instruction in plain language on the **AI Agent** page. The agent calls tools step by step (search documents, read a document, list documents, tasks, boards and members), and the page shows each step live, then the answer. The agent can **propose** new tasks (with assignee, due date, priority and board) and new notes. They appear as approval cards with any warnings and a countdown; you approve all or some of them, or reject them. Approval is single-use and expires after 10 minutes. The agent acts with the user's own permissions and never sees e-mail addresses. Each user sees a private history of their own runs. |
+| **AI agent** | Give one instruction in plain language on the **AI Agent** page. The agent calls tools step by step (search documents, read a document, list documents, tasks, boards, members and chat channels), and the page shows each step live, then the answer. The agent can **propose** new tasks (with assignee, due date, priority and board), new notes, and team chat messages (in a public channel or one of your private groups, with @mentions; posted as you, tagged "via AI Agent"). They appear as approval cards with any warnings and a countdown; you approve all or some of them, or reject them. Approval is single-use and expires after 10 minutes. The agent acts with the user's own permissions and never sees e-mail addresses. Each user sees a private history of their own runs. |
 | **Literature review** | On the **Literature Review** page, pick 2 to 8 uploaded papers and an optional focus. Each paper is read **in full** (in parts, merged into a paper card; the first 20,000 characters if that fails), the papers are grouped into themes, and a section per theme streams onto the page as it is written. The server adds the introduction, research gaps and conclusion, turns the model's paper ids into `[Author et al., Year]` citations (removing invented ones), and builds the **comparison table** and the references itself. Skipped papers and citation problems are reported. Save the review as a *Literature review* note, export it as PDF (browser print), copy or download the Markdown. Each user sees a private history of their own reviews. |
+| **Team chat** | The **Team Chat** page: public channels (`#general` first), members-only private groups and 1:1 direct messages, live over Socket.IO (WebSocket only). Markdown messages, edit and delete, emoji reactions, who is typing and who is online, unread badges. **@mentions**: type "@" to pick someone who can see the conversation; they get a highlighted chip, a red "@" badge and a live "mentioned you" notice. |
 | **Task management** | Boards, tasks, subtasks, priorities, due dates and assignees (who must be workspace members), plus a per-task activity log. Drag-and-drop Kanban with optimistic updates. |
 | **Overview dashboard** | Indexed-document, Q&A-session and member counts, the latest Q&A answer, and the workspace invite code. |
 
@@ -589,10 +590,9 @@ See [docs/testing.md](docs/testing.md) for the file-by-file map.
 
 **Not implemented yet:**
 
-- Posting agent messages to team chat (it comes with chat, phase 7).
 - The report drafter and the onboarding summary.
   - The Sources, Analytics, Report Drafter and Settings pages are placeholders in the UI.
-- @mentions in team chat, notifications (`notification-service` is an empty placeholder), and a caching layer or Redis pub/sub. Team chat itself (phase 7, in progress: channels, private groups, direct messages, live updates over Socket.IO) is on the **Team Chat** page.
+- Notifications (`notification-service` is an empty placeholder; chat @mentions are shown in the app only), and a caching layer or Redis pub/sub. Team chat itself (phase 7: channels, private groups, direct messages, @mentions, live updates over Socket.IO; the agent can post approved messages) is on the **Team Chat** page.
 - Password reset, Google sign-in and profile editing. The buttons say "coming soon".
 - Uploading Markdown or TXT files. Uploads accept PDF and DOCX; Markdown notes are written in the app.
 - Multi-turn conversation memory in Q&A. Each question is answered on its own.

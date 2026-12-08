@@ -351,7 +351,7 @@ infraDescribe("Phase 7: private groups and direct messages (real MongoDB)", mong
     await send(BOB, g._id, "psst");
     await settle();
     assert.deepStrictEqual([activity.bob.length, activity.carol.length, activity.dave.length], [1, 1, 0]);
-    assert.deepStrictEqual(Object.keys(activity.carol[0]).sort(), ["authorId", "channelId", "createdAt", "messageId", "workspaceId"]);
+    assert.deepStrictEqual(Object.keys(activity.carol[0]).sort(), ["authorId", "channelId", "createdAt", "mentionIds", "messageId", "workspaceId"]);
 
     const pub = (await api("POST", "/channels", BOB, { name: "live-public" })).body.data;
     await send(CAROL, pub._id);

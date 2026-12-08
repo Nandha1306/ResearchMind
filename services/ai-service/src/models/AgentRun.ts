@@ -15,16 +15,17 @@ export type AgentActionStatus = "proposed" | "done" | "failed" | "rejected" | "e
 /**
  * A change the agent proposed (Phase 5, PR 2). `args` are the resolved values
  * the approval step uses as-is (task: boardId, assigneeId, ...; note: title,
- * content, noteType). Nothing is changed until the run's user approves.
+ * content, noteType; chat message: channelId, channelName, channelType, body).
+ * Nothing is changed until the run's user approves.
  */
 export interface IAgentAction {
   actionId: string;
-  type: "create_task" | "create_document";
+  type: "create_task" | "create_document" | "post_channel_message";
   args: Record<string, unknown>;
   preview: string;
   warnings: string[];
   status: AgentActionStatus;
-  /** Id of the task or note created on approval. */
+  /** Id of the task, note or chat message created on approval. */
   resultId: string | null;
   /** Fixed, user-facing reason when status is "failed". */
   error: string | null;
@@ -88,7 +89,7 @@ const stepSchema = new Schema<IAgentStep>(
 const actionSchema = new Schema<IAgentAction>(
   {
     actionId: { type: String, required: true, maxlength: 10 },
-    type: { type: String, enum: ["create_task", "create_document"], required: true },
+    type: { type: String, enum: ["create_task", "create_document", "post_channel_message"], required: true },
     args: { type: Schema.Types.Mixed, required: true },
     preview: { type: String, default: "", maxlength: 600 },
     warnings: { type: [String], default: [] },

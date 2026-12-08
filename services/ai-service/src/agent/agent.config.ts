@@ -26,7 +26,7 @@ export const agentLimits = {
   readDocumentChars: () => readBoundedIntEnv("AGENT_READ_DOCUMENT_CHARS", 12_000, 500, 50_000),
   /** Tokens the LLM may write per call (room for a proposed note's content). */
   maxOutputTokens: () => readBoundedIntEnv("AGENT_MAX_OUTPUT_TOKENS", 4_096, 512, 16_384),
-  /** Changes one run may propose (create_task / create_document). */
+  /** Changes one run may propose (create_task / create_document / post_channel_message). */
   maxProposedActions: () => readBoundedIntEnv("AGENT_MAX_PROPOSED_ACTIONS", 20, 1, 50),
   /** How long proposed changes can be approved. */
   approvalTtlMs: () => readBoundedIntEnv("AGENT_APPROVAL_TTL_MS", 600_000, 60_000, 3_600_000),

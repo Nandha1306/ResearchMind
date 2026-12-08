@@ -57,7 +57,7 @@ export const toAgentEvent = (name: string, data: unknown): AgentStreamEvent | nu
           const a = asRecord(raw);
           return {
             actionId: asString(a.actionId),
-            type: a.type === "create_document" ? "create_document" : "create_task",
+            type: a.type === "create_document" || a.type === "post_channel_message" ? a.type : "create_task",
             preview: asString(a.preview),
             warnings: asStrings(a.warnings),
           };
@@ -275,8 +275,10 @@ export const AGENT_TOOL_LABELS: Record<string, string> = {
   list_tasks: "Listed tasks",
   list_boards: "Listed task boards",
   get_team_members: "Looked up team members",
+  list_channels: "Listed chat channels",
   create_task: "Proposed a task",
   create_document: "Proposed a note",
+  post_channel_message: "Proposed a chat message",
 };
 
 /** Human label of a tool; unknown names are shown as they are. */

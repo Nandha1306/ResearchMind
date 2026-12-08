@@ -13,6 +13,10 @@ import {
  * - Deleting a message really removes its text: `body` becomes "" and the
  *   reactions are cleared; `deletedAt` marks it so the timeline can show
  *   "message deleted".
+ * - `mentionIds` (PR 5): the people mentioned with `<@userId>` in the body who
+ *   can see the channel; cleared on delete.
+ * - `via: "agent"` (PR 5): the AI agent wrote it and the author approved it.
+ *   A display label only: the author is still the user.
  */
 const reactionSchema = new Schema(
   {
@@ -30,6 +34,8 @@ const messageSchema = new Schema(
     body: { type: String, default: "", maxlength: MAX_MESSAGE_LENGTH },
     clientMessageId: { type: String, required: true, maxlength: 64 },
     reactions: { type: [reactionSchema], default: [] },
+    mentionIds: { type: [String], default: [] },
+    via: { type: String, enum: ["agent"], default: undefined },
     editedAt: { type: Date, default: null },
     deletedAt: { type: Date, default: null },
   },

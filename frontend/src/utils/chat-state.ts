@@ -2,6 +2,7 @@ import type {
   ChatActivity,
   ChatChannel,
   ChatConnectionState,
+  ChatMentionNotice,
   ChatMessage,
   ChatPageMeta,
   ChatReactionUpdate,
@@ -63,6 +64,10 @@ export interface ChatState {
   actionError: string | null;
   /** Unread messages per channel id (never for the open channel). */
   unread: Record<string, number>;
+  /** Of those, the ones that mention the user (PR 5). */
+  mentions: Record<string, number>;
+  /** "Ada mentioned you in #papers": the latest mention in another channel, until opened or dismissed. */
+  mentionNotice: ChatMentionNotice | null;
 }
 
 export type ChatAction =
@@ -96,7 +101,9 @@ export type ChatAction =
   | { type: "actionErrorSet"; error: string | null }
   | { type: "activityReceived"; activity: ChatActivity; selfId: string | null }
   | { type: "channelRead"; channelId: string }
-  | { type: "channelRemoved"; channelId: string; workspaceId: string };
+  | { type: "channelRemoved"; channelId: string; workspaceId: string }
+  | { type: "mentionReceived"; notice: ChatMentionNotice }
+  | { type: "mentionNoticeDismissed" };
 
 export const initialChatState = (workspaceId: string | null): ChatState => ({
   workspaceId,
@@ -117,6 +124,8 @@ export const initialChatState = (workspaceId: string | null): ChatState => ({
   notice: null,
   actionError: null,
   unread: {},
+  mentions: {},
+  mentionNotice: null,
 });
 
 /** Switch to a channel: its messages are loaded next. */
@@ -126,6 +135,8 @@ const openChannel = (state: ChatState, channelId: string | null): ChatState =>
     : {
         ...state,
         unread: channelId ? withCount(state.unread, channelId, 0) : state.unread,
+        mentions: channelId ? withCount(state.mentions, channelId, 0) : state.mentions,
+        mentionNotice: state.mentionNotice?.channelId === channelId ? null : state.mentionNotice,
         channelId,
         messages: [],
         messagesStatus: channelId ? "loading" : "idle",
@@ -147,8 +158,13 @@ export const chatReducer = (state: ChatState, action: ChatAction): ChatState => 
     case "channelsLoaded": {
       const channels = sortChannels(action.channels);
       const unread: Record<string, number> = {};
-      for (const c of channels) if (c.unreadCount && c._id !== state.channelId) unread[c._id] = c.unreadCount;
-      const next = { ...state, channels, unread, channelsStatus: "ready" as const, channelsError: null };
+      const mentions: Record<string, number> = {};
+      for (const c of channels) {
+        if (c._id === state.channelId) continue;
+        if (c.unreadCount) unread[c._id] = c.unreadCount;
+        if (c.mentionCount) mentions[c._id] = c.mentionCount;
+      }
+      const next = { ...state, channels, unread, mentions, channelsStatus: "ready" as const, channelsError: null };
       // Keep the open channel if it still exists; otherwise open the wanted one, #general or the first.
       const keep = state.channelId && channels.some((c) => c._id === state.channelId);
       return keep ? next : openChannel(next, pickChannel(channels, action.wanted)?._id ?? null);
@@ -271,16 +287,45 @@ export const chatReducer = (state: ChatState, action: ChatAction): ChatState => 
       // The open channel is read as it arrives; your own messages are never unread.
       if (activity.workspaceId !== state.workspaceId || activity.channelId === state.channelId) return state;
       if (activity.authorId === action.selfId) return state;
-      return { ...state, unread: withCount(state.unread, activity.channelId, (state.unread[activity.channelId] ?? 0) + 1) };
+      const mentioned = Boolean(action.selfId && activity.mentionIds?.includes(action.selfId));
+      return {
+        ...state,
+        unread: withCount(state.unread, activity.channelId, (state.unread[activity.channelId] ?? 0) + 1),
+        mentions: mentioned
+          ? withCount(state.mentions, activity.channelId, (state.mentions[activity.channelId] ?? 0) + 1)
+          : state.mentions,
+      };
     }
 
     case "channelRead":
-      return state.unread[action.channelId] ? { ...state, unread: withCount(state.unread, action.channelId, 0) } : state;
+      return state.unread[action.channelId] || state.mentions[action.channelId]
+        ? {
+            ...state,
+            unread: withCount(state.unread, action.channelId, 0),
+            mentions: withCount(state.mentions, action.channelId, 0),
+          }
+        : state;
+
+    case "mentionReceived": {
+      const { notice } = action;
+      // Already reading that channel, or about another workspace: nothing to say.
+      if (notice.workspaceId !== state.workspaceId || notice.channelId === state.channelId) return state;
+      return { ...state, mentionNotice: notice };
+    }
+
+    case "mentionNoticeDismissed":
+      return state.mentionNotice ? { ...state, mentionNotice: null } : state;
 
     case "channelRemoved": {
       if (action.workspaceId !== state.workspaceId) return state;
       const channels = state.channels.filter((c) => c._id !== action.channelId);
-      const next = { ...state, channels, unread: withCount(state.unread, action.channelId, 0) };
+      const next = {
+        ...state,
+        channels,
+        unread: withCount(state.unread, action.channelId, 0),
+        mentions: withCount(state.mentions, action.channelId, 0),
+        mentionNotice: state.mentionNotice?.channelId === action.channelId ? null : state.mentionNotice,
+      };
       if (state.channelId !== action.channelId) return next;
       // The open group is gone: go back to #general and say why.
       return {

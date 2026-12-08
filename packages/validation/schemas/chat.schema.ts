@@ -19,6 +19,8 @@ export const DEFAULT_CHANNEL_NAME = "general";
 export const MAX_GROUP_MEMBERS = 100;
 /** People added in one request. */
 export const MAX_MEMBERS_PER_REQUEST = 50;
+/** Different people mentioned in one message (no mass pinging). */
+export const MAX_MENTIONS_PER_MESSAGE = 20;
 
 /**
  * public: every workspace member sees it. private: a group of picked members.
@@ -36,6 +38,26 @@ export const CHANNEL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** A browser-generated id that makes a retried send safe (no double post). */
 export const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_:-]{8,64}$/;
+/** The AI agent's sends (after the user approved them) use this prefix; the message is shown "via AI Agent". */
+export const AGENT_CLIENT_MESSAGE_PREFIX = "agent:";
+
+/**
+ * A mention inside a message body is stored as `<@userId>`: ids, not names,
+ * because names are not unique and can change. The browser shows "@Name".
+ */
+const MENTION_TOKEN = /<@([a-fA-F0-9]{24})>/g;
+export const mentionToken = (userId: string) => `<@${userId.toLowerCase()}>`;
+
+/** The distinct user ids mentioned in a body, in order of first mention, lowercased. */
+export const extractMentionIds = (body: string): string[] => {
+  const ids = new Set<string>();
+  for (const match of body.matchAll(MENTION_TOKEN)) ids.add(match[1].toLowerCase());
+  return [...ids];
+};
+
+/** Replace each mention token (`<@id>`) with whatever `render` returns for that id. */
+export const replaceMentions = (body: string, render: (userId: string) => string): string =>
+  body.replace(MENTION_TOKEN, (_token, id: string) => render(id.toLowerCase()));
 
 /**
  * One emoji: pictographs plus their joiners, variation selectors, skin tones,
@@ -75,7 +97,11 @@ const messageBodySchema = z
   .string()
   .trim()
   .min(1, "Message cannot be empty")
-  .max(MAX_MESSAGE_LENGTH, `Message cannot exceed ${MAX_MESSAGE_LENGTH} characters`);
+  .max(MAX_MESSAGE_LENGTH, `Message cannot exceed ${MAX_MESSAGE_LENGTH} characters`)
+  .refine(
+    (body) => extractMentionIds(body).length <= MAX_MENTIONS_PER_MESSAGE,
+    `A message can mention at most ${MAX_MENTIONS_PER_MESSAGE} people`
+  );
 
 export const createChannelSchema = z
   .object({

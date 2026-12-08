@@ -6,6 +6,8 @@ import { CreateWorkspaceModal } from "../workspace/CreateWorkspaceModal";
 import { JoinWorkspaceModal } from "../workspace/JoinWorkspaceModal";
 import { useReviewRunStore } from "../../store/review-run.store";
 import { BrandLogo } from "../brand/BrandLogo";
+import { useChatUnreadTotals } from "../../hooks/useChatUnread";
+import { unreadBadge, unreadLabel } from "../../utils/chat";
 import {
   Bot,
   LayoutDashboard,
@@ -41,6 +43,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
   const isReviewRunning = useReviewRunStore((state) => state.isRunning);
   const reviewEndedUnseen = useReviewRunStore((state) => state.unseenResult && state.run !== null);
   const reviewCompleted = useReviewRunStore((state) => state.run?.view.status === "completed");
+  // Unread team chat messages; the Team Chat page keeps them live while it is open.
+  const onChatPage = location.pathname.startsWith("/dashboard/chat");
+  const chatTotals = useChatUnreadTotals(currentWorkspace?._id, { live: onChatPage }).data;
+  const chatBadge = unreadBadge(chatTotals?.unread);
+  const chatMentioned = (chatTotals?.mentions ?? 0) > 0;
+  const chatLabel = chatTotals ? unreadLabel("Team Chat", chatTotals.unread, chatTotals.mentions) : undefined;
 
   // Active workspace role lookup
   const userRole = React.useMemo(() => {
@@ -199,6 +207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
                 <Link
                   key={item.name}
                   to={item.path}
+                  aria-label={item.path === "/dashboard/chat" ? chatLabel : undefined}
                   className={`flex items-center rounded-lg transition-all group relative ${
                     isCollapsed ? "justify-center p-2" : "px-3 py-2 gap-3"
                   } ${
@@ -209,6 +218,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
                 >
                   <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-accent-primary" : "text-text-secondary group-hover:text-text-primary"}`} />
                   {!isCollapsed && <span className="text-[13px] font-medium">{item.name}</span>}
+                  {item.path === "/dashboard/chat" && chatBadge && (
+                    <span
+                      aria-hidden="true"
+                      title={chatLabel}
+                      className={`rounded-full text-white font-bold leading-none tabular-nums ${
+                        isCollapsed
+                          ? "absolute top-0.5 right-0.5 min-w-3.5 h-3.5 px-1 text-[9px] flex items-center justify-center"
+                          : "ml-auto min-w-5 h-5 px-1.5 text-[10px] flex items-center justify-center"
+                      } ${chatMentioned ? "bg-error" : "bg-accent-primary"}`}
+                    >
+                      {chatBadge}
+                    </span>
+                  )}
                   
                   {/* Tooltip for collapsed state */}
                   {isCollapsed && (

@@ -31,7 +31,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Task Service | `services/task-service` | 5004 | Implemented |
 | AI Service (+ embedding worker) | `services/ai-service` | 5006 | Implemented |
 | Notification Service | `services/notification-service` | — | Not implemented (empty placeholder) |
-| Chat Service | `services/chat-service` | 5007 | In progress (Phase 7): REST channels, private groups and direct messages, messages, edit/delete and reactions, unread counts, live updates over Socket.IO (typing, presence), and the Team Chat page (`/dashboard/chat`); @mentions and agent posting not yet |
+| Chat Service | `services/chat-service` | 5007 | Implemented (Phase 7): REST channels, private groups and direct messages, messages, edit/delete and reactions, @mentions, unread and mention counts, live updates over Socket.IO (typing, presence, mention notices), and the Team Chat page (`/dashboard/chat`); the AI agent posts approved messages. Mention notifications outside the app wait for Phase 8 |
 | Frontend | `frontend` | 5173 | Implemented |
 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
@@ -47,7 +47,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 - **Tasks**: boards, tasks, subtasks, activity log and a drag-and-drop Kanban board. The assignee must be a workspace member's user id (`400` otherwise). Bulk creation (`POST /api/tasks/workspaces/:workspaceId/tasks/bulk`) takes at most 50 tasks, is all-or-nothing through a compensating rollback (no database transaction; if the rollback itself fails, a partial import can remain and is only logged), and is idempotent with an optional `importKey`.
 - **Tests/CI**: `npm test` runs `tests/*.test.ts` and then, serialized, `tests/*.timing.ts` with Node's test runner via `tsx` (Wave 6 final local run: 794 unit tests including 1 opt-in skip, 57 timing tests) against a disposable MongoDB and Redis (`TEST_MONGO_URI`, `TEST_REDIS_URL`). GitHub Actions (`.github/workflows/ci.yml`, rewritten in Wave 6) has five required jobs: `static` (typecheck of services, frontend and tests, lint with at most 3 warnings), `build` (all seven builds), `test` (unit and timing stages against an authenticated MongoDB and a password-protected Redis started on loopback), `compose-runtime` and `audit`. It has not run on GitHub yet. See [docs/testing.md](docs/testing.md).
 
-**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no chat @mentions, no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
+**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no notifications for chat @mentions outside the app, no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
 
 **Verification status.** How far each feature is backed by evidence. "Automated tests" means `npm test` (with `TEST_MONGO_URI`); no test calls a live provider, and React components are not tested.
 
@@ -74,7 +74,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Workspace management | Partially implemented | Owner-only deletes and member removal (with invite rotation) exist; no other roles, rename/delete, leaving or expiring invites |
 | Deployment / DevOps (Phase 9) | Partially implemented | CI and infrastructure-only compose; no Dockerfiles or deployment |
 | Cloudinary storage, Voyage embeddings, Pinecone storage/search, Groq/xAI answers and summaries | Externally unverified (live providers) | Stubbed in every test; answer quality, citations and retrieval relevance unmeasured |
-| AI agent | Implemented (Phase 5) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks and notes; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The AI Agent page (`/dashboard/agent`) shows the steps live, the answer, approval cards and the user's own run history. Posting to a team channel waits for chat (Phase 7) |
+| AI agent | Implemented (Phase 5) | `POST /api/ai/agent` over SSE with read tools (search, list and read documents, list tasks, boards and team members) and write tools that only propose tasks, notes and (Phase 7) team chat messages; proposals are performed after approval (`POST /api/ai/agent/runs/:runId/approve`). The AI Agent page (`/dashboard/agent`) shows the steps live, the answer, approval cards and the user's own run history. Posting to a team channel was added with chat (Phase 7, PR 5) |
 | Notes | Implemented (Phase 5) | Markdown notes with four types, indexed for search, created in the app or proposed by the agent |
 | Literature review generator | Implemented (Phase 6) | `POST /api/ai/generate-review` over SSE reads each selected paper in full (in parts, merged into a paper card; a 20,000-character fallback), stores cards for reuse, groups the papers into themes, streams one section per theme, and builds the comparison table, citations and references on the server; private review history. The Literature Review page (`/dashboard/literature-review`) picks 2–8 uploaded papers and a focus, shows each paper's progress and the sections as they are written, reports skipped papers and citation problems, saves the review as a *Literature review* note, and exports it as PDF (browser print) or Markdown |
 | Report drafter, onboarding summary, notifications (chat @mentions included), progress tracker, caching / pub-sub, seed data | Not implemented | Roadmap |
@@ -179,7 +179,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 | 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Implemented (Phase 6): backend and Literature Review page |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created manually, from meeting action items (bulk creation), or by the AI agent after approval |
-| 💬 Project Chat | Real-time team messaging | REST writes + Socket.IO pushes | Implemented (Phase 7): channels, private groups, direct messages, unread badges, reactions, typing, presence; @mentions not yet |
+| 💬 Project Chat | Real-time team messaging | REST writes + Socket.IO pushes | Implemented (Phase 7): channels, private groups, direct messages, @mentions, unread and mention badges, reactions, typing, presence; mention notifications outside the app in Phase 8 |
 | 📊 Progress Tracker | Visual project timeline | Aggregation + AI insight | Roadmap / not yet implemented |
 | 🔔 Smart Notifications | Relevant alerts, not noise | Event-driven + AI filtering | Roadmap / not yet implemented |
 | 👥 Team Workspace | Isolated per project team | Multi-tenant architecture | Implemented (invite code join, no roles) |
@@ -211,7 +211,7 @@ This means:
 
 ### 🔜 AI Agent with Tool Calling (roadmap)
 
-> **Implemented (Phase 5).** `POST /api/ai/agent` exists with read tools and write tools that propose tasks and notes; nothing changes until the user approves (see `docs/reference/api.md` §5a and §5b). The AI Agent page (`/dashboard/agent`) runs instructions, shows each step live and collects the approval; posting to a team channel waits for chat (Phase 7). The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
+> **Implemented (Phase 5).** `POST /api/ai/agent` exists with read tools and write tools that propose tasks and notes; nothing changes until the user approves (see `docs/reference/api.md` §5a and §5b). The AI Agent page (`/dashboard/agent`) runs instructions, shows each step live and collects the approval; since Phase 7 it can also propose a team chat message (`post_channel_message`). The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
 
 The planned agent uses the LLM's **function calling API** with a ReAct (Reasoning + Acting) loop:
 
@@ -291,7 +291,7 @@ This is **system-level prompt engineering**, not ad-hoc prompting.
 
 ## 6. System Architecture
 
-> **Target design.** The diagram below is the planned architecture. The ports `3000–3006`, the Notification service, Redis pub/sub, request-ID tracing and the notification mailer are **not implemented**. The real services and ports are API Gateway `5000`, Auth `5001`, Workspace `5002`, Document `5003`, Task `5004`, AI `5006` and (Phase 7, in progress) Chat `5007` with Socket.IO; see [Current Implementation Status](#current-implementation-status) and `docs/architecture/system-architecture.md`.
+> **Target design.** The diagram below is the planned architecture. The ports `3000–3006`, the Notification service, Redis pub/sub, request-ID tracing and the notification mailer are **not implemented**. The real services and ports are API Gateway `5000`, Auth `5001`, Workspace `5002`, Document `5003`, Task `5004`, AI `5006` and (Phase 7) Chat `5007` with Socket.IO; see [Current Implementation Status](#current-implementation-status) and `docs/architecture/system-architecture.md`.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -555,9 +555,9 @@ Roadmap / not yet implemented: separate `/content`, `/file` and `/status` endpoi
 
 ---
 
-### 8.4 Chat Service — Port 5007 (Phase 7, in progress)
+### 8.4 Chat Service — Port 5007 (Phase 7)
 
-> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). The Team Chat page (`/dashboard/chat`, PR 3) uses both. PR 4 adds members-only private groups and 1:1 direct messages, and unread counts. No @mentions or agent posting exists yet. The rest of this subsection is the original design.
+> **As implemented (PR 1).** `services/chat-service` serves the REST API under `/api/chat` (channels, message history, send, edit, delete, reactions; see `docs/reference/api.md` §4.7). Every write goes through REST; Socket.IO only pushes events (PR 2, `docs/reference/api.md` §5d). The Team Chat page (`/dashboard/chat`, PR 3) uses both. PR 4 adds members-only private groups and 1:1 direct messages, and unread counts. PR 5 adds @mentions (`<@userId>` tokens, mention counts, a live notice to the mentioned person) and the agent's `post_channel_message`. Mentions do not go through Redis pub/sub yet: that comes with the notification service (Phase 8). The rest of this subsection is the original design.
 
 Real-time team messaging with WebSocket.
 
@@ -815,7 +815,7 @@ await pinecone.index(INDEX_NAME).namespace(workspaceId).deleteAll();
 
 ## 10. AI Agent System — Deep Dive
 
-> **Implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is the AI Agent page (`/dashboard/agent`); `post_channel_message` moves to Phase 7 (chat). The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
+> **Implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is the AI Agent page (`/dashboard/agent`); `post_channel_message` was added in Phase 7 (PR 5), with chat. The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
 
 ### 10.1 What the Agent Can Do
 
@@ -1547,7 +1547,7 @@ Embed Worker    → consumes   → "embed:queue" list
 
 ### 14.5 WebSocket Rooms (Socket.io) — Phase 7 (partly implemented)
 
-> **As implemented (PR 2, PR 4).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket), and since PR 4 every socket joins its personal `user:<id>` room: private groups and direct messages are announced only to their members' rooms. There is no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
+> **As implemented (PR 2, PR 4, PR 5).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket), and since PR 4 every socket joins its personal `user:<id>` room: private groups and direct messages are announced only to their members' rooms. Since PR 5, `mention:new` goes to each mentioned person's `user:<id>` room. There is no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
 
 ```javascript
 // User joins their personal room on connect
@@ -1829,7 +1829,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 **Goal:** Agent executes multi-step instructions.
 
 - [x] `/ai/agent` endpoint with ReAct loop (read-only tools; limits, timeouts, private run history)
-- [x] Agent tools wired to real services: 6 read tools (`search_knowledge_base`, `list_documents`, `read_document`, `list_tasks`, `list_boards`, `get_team_members`) and 2 write tools that propose changes (`create_task`, `create_document`); `post_channel_message` moved to Phase 7
+- [x] Agent tools wired to real services: 6 read tools (`search_knowledge_base`, `list_documents`, `read_document`, `list_tasks`, `list_boards`, `get_team_members`) and 2 write tools that propose changes (`create_task`, `create_document`); `post_channel_message` moved to Phase 7 (done there, PR 5)
 - [x] Approval flow: proposed changes run only after the user approves (single use, 10-minute expiry, user's own permissions)
 - [x] Notes: Markdown documents with types (note, meeting summary, literature review, report section), created in the app or by the agent
 - [x] Agent step streaming (SSE)
@@ -1855,7 +1855,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: in progress, PR 4 of 5]
+### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: complete (5 PRs); mention notifications move to Phase 8]
 **Goal:** Team can communicate in real time inside workspace.
 
 - [x] Chat Service with channel CRUD (PR 1; `#general` per workspace, archive instead of delete)
@@ -1864,11 +1864,12 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [x] Cursor-based message pagination (PR 1; plus `after=` catch-up)
 - [x] Typing indicators (PR 2)
 - [x] Emoji reactions (PR 1; pushed live since PR 2)
-- [ ] @mention detection → Redis pub/sub → notification
+- [x] @mention detection (PR 5; `<@userId>` tokens, only people who can see the channel, mention badges, a live notice to the mentioned person)
+- [ ] → Redis pub/sub → notification (moved to Phase 8, with the notification service)
 - [x] Online presence per workspace (PR 2; in memory, one chat process)
 - [x] Team Chat page (PR 3; `/dashboard/chat`: channels, live messages, edit/delete, reactions, typing, who is online, reconnect with catch-up)
 - [x] Private groups, 1:1 direct messages and unread badges (PR 4; members only, the workspace owner included; a group's admin removes, anyone leaves; per-user `user:<id>` rooms)
-- [ ] AI agent tool `post_channel_message` (moved here from Phase 5; needs channels)
+- [x] AI agent tool `post_channel_message` (PR 5; moved here from Phase 5; proposes, posts after approval as the user, shown "via AI Agent"; public channels and the user's private groups, never DMs)
 
 ✅ **Checkpoint:** Real-time messaging, @mentions trigger notifications.
 
@@ -1878,6 +1879,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 **Goal:** Smart notifications and progress visibility.
 
 - [ ] Notification Service with Redis pub/sub subscriber
+- [ ] Chat @mentions → notification (moved from Phase 7; chat-service already emits `mention:new` where the publish goes)
 - [ ] In-app notification bell + unread count
 - [ ] Real-time notification delivery via WebSocket
 - [ ] Email notifications (Resend / Nodemailer)
@@ -2522,7 +2524,7 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 
 ### AI Agent
 - [x] ReAct agent loop with tool calling
-- [x] 8 tools: search, read doc, list docs, create task, list tasks, create doc, get members, list boards (`post_channel_message` moved to Phase 7, with chat); write tools propose and run only after approval
+- [x] 8 tools: search, read doc, list docs, create task, list tasks, create doc, get members, list boards (`post_channel_message` moved to Phase 7, with chat, and added there in PR 5); write tools propose and run only after approval
 - [x] Agent step streaming to client (live step feed on the AI Agent page)
 - [x] Agent session logged to MongoDB (`agentruns`, private run history)
 

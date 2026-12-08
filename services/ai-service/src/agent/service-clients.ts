@@ -19,11 +19,16 @@ const urls = {
   workspace: () => trimUrl(process.env.WORKSPACE_SERVICE_URL || "http://127.0.0.1:5002"),
   document: () => trimUrl(process.env.DOCUMENT_SERVICE_URL || "http://localhost:5003"),
   task: () => trimUrl(process.env.TASK_SERVICE_URL || "http://127.0.0.1:5004"),
+  chat: () => trimUrl(process.env.CHAT_SERVICE_URL || "http://127.0.0.1:5007"),
 };
 
 export type ServiceName = keyof typeof urls;
 
 const statusError = (service: ServiceName, status: number): AgentToolError => {
+  if (service === "chat" && status === 404) {
+    return new AgentToolError("That channel no longer exists, or the user is no longer in it.");
+  }
+  if (service === "chat" && status === 409) return new AgentToolError("That channel is archived; nothing can be posted there.");
   if (status === 401) return new AgentToolError("The user's session is no longer valid.");
   if (status === 403) return new AgentToolError("Access denied for this workspace or item.");
   if (status === 404 || status === 410) return new AgentToolError("Not found (it may have been deleted).");
