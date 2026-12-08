@@ -46,6 +46,9 @@ document says so.
   job states, retries, recovery and troubleshooting.
 - **[API reference](reference/api.md)** — public routes through the API gateway,
   the SSE protocol, and internal service-to-service routes.
+- **[UI design: the notebook](design/notebook-ui.md)** — the frontend's look:
+  colour tokens for the light and dark themes, the highlighter colours and
+  what each means, type, controls and page layout.
 
 ## 4. Per-service notes
 

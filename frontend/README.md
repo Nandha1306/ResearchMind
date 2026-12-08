@@ -7,6 +7,8 @@ React + Vite single-page web application for the **ResearchMind** platform.
 ## 1. Purpose
 The frontend client provides the user interface for researchers to log in, register, create and join workspaces, upload and view documents, ask questions over them (AI Q&A), summarize meeting notes, and manage tasks on a Kanban board.
 
+**Look and feel.** The UI is a research notebook: tracing paper, sheets, blue-black ink, a red margin line, and highlighter colours with one meaning each (yellow evidence and "you are here", pink waiting on you, blue in progress, green done). Archivo (condensed for headings) and Literata (reading text) are bundled with `@fontsource-variable`. Light ("paper") is the default; dark is the same notebook at night, chosen with the moon/sun button and remembered in `localStorage` (`lib/theme.ts`, applied before the first render). Every colour, control and type style is a token or utility in `src/index.css`; see [docs/design/notebook-ui.md](../docs/design/notebook-ui.md) before adding UI.
+
 ---
 
 ## 2. Responsibilities
