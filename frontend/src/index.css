@@ -1,10 +1,24 @@
 @import "tailwindcss";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/literata/opsz.css";
+@import "@fontsource-variable/literata/opsz-italic.css";
+
+/*
+ * ResearchMind "notebook" design system (docs/design/notebook-ui.md).
+ * Paper and ink, one bold device: the highlighter. Each highlighter colour has
+ * one meaning everywhere: yellow = evidence / sources / where you are,
+ * pink = waiting on you / high priority, blue = in progress, green = done.
+ * The red margin line also marks danger. Light is the paper; .dark is the
+ * same notebook at night (ink-blue paper, cream ink, the same highlighters).
+ */
+
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Figtree Variable', sans-serif;
+    --font-sans: 'Archivo Variable', 'Helvetica Neue', Arial, sans-serif;
+    --font-read: 'Literata Variable', Georgia, 'Times New Roman', serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -41,129 +55,414 @@
     --color-bg-elevated: var(--bg-elevated);
     --color-border-default: var(--border-default);
     --color-border-subtle: var(--border-subtle);
+    --color-border-strong: var(--border-strong);
     --color-text-primary: var(--text-primary);
     --color-text-secondary: var(--text-secondary);
     --color-text-muted: var(--text-muted);
     --color-accent-primary: var(--accent-primary);
     --color-accent-hover: var(--accent-hover);
     --color-accent-bg: var(--accent-bg);
+    --color-on-accent: var(--on-accent);
     --color-success: var(--success);
     --color-warning: var(--warning);
     --color-error: var(--error);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+    --color-info: var(--info);
+    /* Notebook names, for the highlighter and the margin line. */
+    --color-paper: var(--bg-base);
+    --color-sheet: var(--bg-surface);
+    --color-ink: var(--text-primary);
+    --color-margin: var(--margin);
+    --color-hl-yellow: var(--hl-yellow);
+    --color-hl-pink: var(--hl-pink);
+    --color-hl-blue: var(--hl-blue);
+    --color-hl-green: var(--hl-green);
+    --color-on-hl: var(--on-hl);
+    --color-scrim: var(--scrim);
+    --shadow-sheet: var(--shadow-sheet);
+    /* Paper things (cards, sheets, panels) have nearly square corners; things you press are softer. */
+    --radius-sm: 3px;
+    --radius-md: 5px;
+    --radius-lg: 7px;
+    --radius-xl: 4px;
+    --radius-2xl: 4px;
+    --radius-3xl: 6px;
+    --radius-4xl: 8px;
 }
 
 :root {
-    /* Light Mode Design System */
-    --bg-base: #FFFFFF;
-    --bg-surface: #F5F5F7;
-    --bg-elevated: #EFEFF1;
-    --border-default: #E5E5E7;
-    --border-subtle: #F0F0F2;
-    --text-primary: #0A0A0A;
-    --text-secondary: #4A4A50;
-    --text-muted: #8B8B8F;
-    --accent-primary: #7C6AF7;
-    --accent-hover: #9B8DF9;
-    --accent-bg: rgba(124,106,247,0.08);
+    /* Paper and ink */
+    --bg-base: #EDEFEA;        /* tracing paper: the app background */
+    --bg-surface: #FBFBF8;     /* a sheet laid on top: cards, panels */
+    --bg-elevated: #F4F5F1;    /* a recessed sheet: inputs, wells, hovers */
+    --border-default: #D3D8D0; /* hairlines */
+    --border-subtle: #E3E6DF;
+    --border-strong: #B9C0B6;
+    --text-primary: #1B2640;   /* blue-black ink */
+    --text-secondary: #414B60;
+    --text-muted: #5C6473;     /* graphite, still 5:1 on paper */
+    --accent-primary: #1B2640; /* the ink is the accent: primary buttons are ink */
+    --accent-hover: #26345A;
+    --accent-bg: rgba(247, 232, 90, 0.42); /* a yellow highlighter wash: "you are here" */
+    --on-accent: #FBFBF8;
+    --margin: #D4495B;         /* the notebook margin line */
+
+    /* Highlighters: one meaning each, the text on them is always ink. */
+    --hl-yellow: #F7E85A;
+    --hl-pink: #F9B4CE;
+    --hl-blue: #AEDBF2;
+    --hl-green: #BDE8A0;
+    --on-hl: #1B2640;
+
+    /* Status text (readable on paper and sheets) */
+    --success: #2E7A43;
+    --warning: #8F5B00;
+    --error: #C23A4D;
+    --info: #2C6A8E;
+
+    --shadow-sheet: 0 1px 0 rgba(27, 38, 64, 0.06), 0 6px 18px -10px rgba(27, 38, 64, 0.28);
+    --scrim: rgba(27, 38, 64, 0.42); /* behind dialogs and drawers */
 
     --background: var(--bg-base);
     --foreground: var(--text-primary);
     --card: var(--bg-surface);
     --card-foreground: var(--text-primary);
-    --popover: var(--bg-base);
+    --popover: var(--bg-surface);
     --popover-foreground: var(--text-primary);
     --primary: var(--accent-primary);
-    --primary-foreground: #FFFFFF;
+    --primary-foreground: var(--on-accent);
     --secondary: var(--bg-elevated);
     --secondary-foreground: var(--text-secondary);
-    --muted: var(--bg-surface);
+    --muted: var(--bg-elevated);
     --muted-foreground: var(--text-muted);
-    --accent: var(--accent-primary);
-    --accent-foreground: var(--accent-hover);
-    --destructive: #EF4444;
+    --accent: var(--accent-bg);
+    --accent-foreground: var(--text-primary);
+    --destructive: var(--error);
     --border: var(--border-default);
-    --input: var(--bg-surface);
-    --ring: var(--accent-primary);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: var(--bg-surface);
+    --input: var(--border-strong);
+    --ring: var(--text-primary);
+    --chart-1: var(--hl-yellow);
+    --chart-2: var(--hl-blue);
+    --chart-3: var(--hl-green);
+    --chart-4: var(--hl-pink);
+    --chart-5: var(--text-muted);
+    --radius: 7px;
+    --sidebar: var(--bg-base);
     --sidebar-foreground: var(--text-primary);
     --sidebar-primary: var(--accent-primary);
-    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-primary-foreground: var(--on-accent);
     --sidebar-accent: var(--bg-elevated);
-    --sidebar-accent-foreground: var(--accent-hover);
+    --sidebar-accent-foreground: var(--text-primary);
     --sidebar-border: var(--border-default);
-    --sidebar-ring: var(--accent-primary);
-    --success: #22C55E;
-    --warning: #F59E0B;
-    --error: #EF4444;
+    --sidebar-ring: var(--text-primary);
 }
 
 .dark {
-    /* Dark Mode Design System */
-    --bg-base: #0A0A0A;
-    --bg-surface: #111111;
-    --bg-elevated: #1A1A1A;
-    --border-default: #2A2A2A;
-    --border-subtle: #1E1E1E;
-    --text-primary: #EDEDEE;
-    --text-secondary: #8B8B8F;
-    --text-muted: #4A4A50;
-    --accent-primary: #7C6AF7;
-    --accent-hover: #9B8DF9;
-    --accent-bg: rgba(124,106,247,0.12);
+    /* The notebook at night: ink-blue paper, cream ink. */
+    --bg-base: #121826;
+    --bg-surface: #1A2132;
+    --bg-elevated: #222B3E;
+    --border-default: #2C3548;
+    --border-subtle: #232C3E;
+    --border-strong: #3C475C;
+    --text-primary: #ECE7DA;
+    --text-secondary: #C4C0B4;
+    --text-muted: #959BA8;
+    --accent-primary: #ECE7DA;  /* primary buttons are cream on ink-blue */
+    --accent-hover: #FFFFFF;
+    --accent-bg: rgba(227, 210, 78, 0.16);
+    --on-accent: #121826;
+    --margin: #E46A7B;
 
-    --background: var(--bg-base);
-    --foreground: var(--text-primary);
-    --card: var(--bg-surface);
-    --card-foreground: var(--text-primary);
+    /* The same highlighters, a touch darker so they don't glare. */
+    --hl-yellow: #E3D24E;
+    --hl-pink: #E7A2BE;
+    --hl-blue: #97C6DE;
+    --hl-green: #A6D48C;
+    --on-hl: #1B2640;
+
+    --success: #82CB95;
+    --warning: #E5BA61;
+    --error: #F08595;
+    --info: #8FC4DF;
+
+    --shadow-sheet: 0 1px 0 rgba(0, 0, 0, 0.25), 0 8px 22px -12px rgba(0, 0, 0, 0.7);
+    --scrim: rgba(5, 8, 15, 0.66);
+
     --popover: var(--bg-elevated);
-    --popover-foreground: var(--text-primary);
-    --primary: var(--accent-primary);
-    --primary-foreground: #FFFFFF;
-    --secondary: var(--bg-elevated);
-    --secondary-foreground: var(--text-secondary);
-    --muted: var(--bg-surface);
-    --muted-foreground: var(--text-muted);
-    --accent: var(--accent-primary);
-    --accent-foreground: var(--accent-hover);
-    --destructive: #EF4444;
-    --border: var(--border-default);
-    --input: var(--bg-surface);
-    --ring: var(--accent-primary);
-    --sidebar: #0F0F0F;
-    --sidebar-foreground: var(--text-primary);
-    --sidebar-primary: var(--accent-primary);
-    --sidebar-primary-foreground: #FFFFFF;
-    --sidebar-accent: var(--bg-elevated);
-    --sidebar-accent-foreground: var(--accent-hover);
-    --sidebar-border: var(--border-default);
-    --sidebar-ring: var(--accent-primary);
-    --success: #22C55E;
-    --warning: #F59E0B;
-    --error: #EF4444;
+    --sidebar: var(--bg-base);
 }
 
 @layer base {
   * {
     border-color: var(--border-default);
   }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
   body {
     background-color: var(--bg-base);
     color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
     transition: background-color 0.2s ease, color 0.2s ease;
   }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  ::selection {
+    background: var(--hl-yellow);
+    color: var(--on-hl);
+  }
+  :focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 0.85;
+  }
+}
+
+/* ---------- Notebook devices ---------- */
+
+/* Condensed display type: page titles, section titles, the wordmark. */
+@utility font-display {
+  font-family: var(--font-sans);
+  font-weight: 750;
+  font-stretch: 68%;
+  letter-spacing: -0.015em;
+}
+@utility font-display-section {
+  font-family: var(--font-sans);
+  font-weight: 750;
+  font-stretch: 78%;
+  letter-spacing: -0.005em;
+}
+
+/* The ResearchMind wordmark. */
+@utility wordmark {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-stretch: 70%;
+  font-size: 25px;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+/* A sheet of paper laid on the tracing paper. */
+@utility sheet {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 3px;
+  box-shadow: var(--shadow-sheet);
+}
+
+/* The highlighter stroke behind a run of text (wraps line by line). */
+@utility hl {
+  --hl: var(--hl-yellow);
+  color: var(--on-hl);
+  background-image: linear-gradient(100deg, transparent 0.4em, var(--hl) 0.55em, var(--hl) calc(100% - 0.4em), transparent calc(100% - 0.2em));
+  background-repeat: no-repeat;
+  background-size: 100% 78%;
+  background-position: 0 70%;
+  padding: 0 0.35em;
+  margin: 0 -0.25em;
+  border-radius: 0.3em 0.55em 0.25em 0.6em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+@utility hl-pink { --hl: var(--hl-pink); }
+@utility hl-blue { --hl: var(--hl-blue); }
+@utility hl-green { --hl: var(--hl-green); }
+
+/* A status word with a highlighter stroke behind it. */
+@utility tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 0 0.5em;
+  border-radius: 0.3em 0.6em 0.3em 0.55em;
+  background: var(--tag, var(--bg-elevated));
+  color: var(--on-hl);
+  white-space: nowrap;
+}
+@utility tag-yellow { --tag: var(--hl-yellow); }
+@utility tag-pink { --tag: var(--hl-pink); }
+@utility tag-blue { --tag: var(--hl-blue); }
+@utility tag-green { --tag: var(--hl-green); }
+@utility tag-plain {
+  --tag: transparent;
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+@utility tag-red {
+  --tag: transparent;
+  color: var(--error);
+  box-shadow: inset 0 0 0 1px var(--error);
+}
+
+/* ---------- Controls ----------
+   Padding and size stay with the caller's Tailwind classes where they vary. */
+
+/* The primary button: ink on paper (cream on ink-blue at night). */
+@utility btn-ink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--on-accent);
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+  &:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  &:active:not(:disabled) { transform: translateY(1px); }
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}
+/* A quiet button: an outline in pencil. */
+@utility btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+  &:hover:not(:disabled) { background: var(--bg-surface); border-color: var(--text-secondary); }
+  &:active:not(:disabled) { transform: translateY(1px); }
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}
+/* A dangerous action: drawn in the margin's red. */
+@utility btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid var(--error);
+  background: transparent;
+  color: var(--error);
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  &:hover:not(:disabled) { background: color-mix(in srgb, var(--error) 10%, transparent); }
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}
+/* Smaller buttons: combine with btn-ink, btn-quiet or btn-danger. */
+@utility btn-sm {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  gap: 6px;
+}
+
+/* A text field: a recessed line on the sheet; focus draws a yellow highlighter ring. */
+@utility input-paper {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  border-radius: 7px;
+  color: var(--text-primary);
+  font-size: 15px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  &:hover:not(:disabled) { border-color: var(--text-secondary); }
+  &:focus, &:focus-visible {
+    outline: none;
+    border-color: var(--text-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--hl-yellow) 75%, transparent);
+  }
+  &[aria-invalid="true"] { border-color: var(--error); }
+  &:disabled { opacity: 0.6; cursor: not-allowed; }
+}
+@utility label-paper {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+/* An underlined link in ink. */
+@utility link-ink {
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+  cursor: pointer;
+  &:hover { text-decoration-color: var(--text-primary); }
+}
+
+/* Page titles: big condensed ink, with a reading-type lede under them. */
+@utility page-title {
+  font-family: var(--font-sans);
+  font-size: clamp(38px, 4.2vw, 56px);
+  font-weight: 750;
+  font-stretch: 68%;
+  line-height: 0.95;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+@utility page-lede {
+  font-family: var(--font-read);
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  max-width: 62ch;
+}
+@utility section-title {
+  font-family: var(--font-sans);
+  font-size: 21px;
+  font-weight: 750;
+  font-stretch: 78%;
+  letter-spacing: -0.005em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+/* The exercise-book double margin line, on the right edge of an element. */
+@utility margin-rule {
+  background-image: linear-gradient(var(--margin), var(--margin)), linear-gradient(var(--margin), var(--margin));
+  background-size: 1px 100%, 1px 100%;
+  background-position: right 4px top 0, right 0 top 0;
+  background-repeat: no-repeat;
+}
+
+/* A dark ink chip with a highlighter-yellow number: citation markers. */
+@utility cite {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 0.68em;
+  font-weight: 700;
+  vertical-align: 0.45em;
+  line-height: 1;
+  padding: 2px 4px;
+  margin: 0 1px;
+  border-radius: 3px;
+  background: var(--text-primary);
+  color: var(--bg-surface);
 }
 
 /* KaTeX Math Equations Container Styling */
@@ -172,10 +471,9 @@
   padding: 0.85rem 1.25rem !important;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 0.75rem;
+  border-radius: 3px;
   overflow-x: auto;
   overflow-y: hidden;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
 .katex {
@@ -188,7 +486,7 @@
   border-collapse: separate;
   border-spacing: 0;
   margin: 1rem 0;
-  border-radius: 0.75rem;
+  border-radius: 3px;
   overflow: hidden;
   border: 1px solid var(--border-default);
 }
@@ -212,16 +510,25 @@
   border-bottom: none;
 }
 
-/* Markdown block styling for AI answers (ARC-002; no typography plugin) */
+/* Markdown block styling for AI answers (ARC-002; no typography plugin).
+   Answers are reading text: Literata, like a printed page. */
+.prose-read {
+  font-family: var(--font-read);
+  font-size: 16px;
+  line-height: 1.65;
+}
 .prose h1,
 .prose h2,
 .prose h3,
 .prose h4 {
   color: var(--text-primary);
-  font-weight: 600;
-  line-height: 1.3;
-  margin: 1rem 0 0.5rem;
+  font-family: var(--font-sans);
+  font-weight: 750;
+  font-stretch: 78%;
+  line-height: 1.2;
+  margin: 1.1rem 0 0.5rem;
 }
+.prose strong { font-weight: 650; color: var(--text-primary); }
 .prose h1 { font-size: 1.25em; }
 .prose h2 { font-size: 1.15em; }
 .prose h3 { font-size: 1.05em; }
@@ -229,7 +536,14 @@
 .prose ul { list-style: disc; padding-left: 1.4rem; }
 .prose ol { list-style: decimal; padding-left: 1.4rem; }
 .prose li { margin: 0.2rem 0; }
-.prose a { color: var(--accent-primary); text-decoration: underline; }
+.prose a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+}
+.prose a:hover { text-decoration-color: var(--text-primary); }
 .prose code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9em;
@@ -240,13 +554,13 @@
 .prose pre {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 0.5rem;
+  border-radius: 3px;
   padding: 0.75rem 1rem;
   overflow-x: auto;
 }
 .prose pre code { background: none; padding: 0; }
 .prose blockquote {
-  border-left: 3px solid var(--border-default);
+  border-left: 2px solid var(--margin);
   padding-left: 0.75rem;
   color: var(--text-secondary);
 }
@@ -305,15 +619,34 @@
 }
 
 /* Team Chat @mentions (Phase 7, PR 5): chips made by remarkMentions (utils/chat-mentions.ts). */
+/* A mention is a yellow highlighter stroke; a mention of you is pink ("waiting on you"). */
 .chat-mention {
   display: inline;
-  padding: 0 0.2rem;
-  border-radius: 0.25rem;
+  padding: 0 0.25em;
+  border-radius: 0.3em 0.55em 0.25em 0.6em;
   font-weight: 600;
-  color: var(--accent-primary);
-  background: var(--accent-bg);
+  color: var(--on-hl);
+  background: var(--hl-yellow);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .chat-mention-self {
-  color: #fff;
-  background: var(--accent-primary);
+  background: var(--hl-pink);
+}
+
+/* Sign-in page: the highlighter draws itself across the answer, once. */
+.auth-swipe {
+  /* Until the stroke is drawn the text is ordinary ink for the theme (cream at night). */
+  color: var(--text-primary);
+  background-size: 0% 78%;
+  animation: auth-swipe 0.7s cubic-bezier(0.6, 0.05, 0.3, 1) 0.5s forwards;
+}
+.auth-swipe-late {
+  animation-delay: 1.25s;
+}
+@keyframes auth-swipe {
+  to { background-size: 100% 78%; color: var(--on-hl); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-swipe { animation: none; background-size: 100% 78%; color: var(--on-hl); }
 }
