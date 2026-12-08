@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useState, useMemo, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import type { Options as MarkdownOptions } from "react-markdown";
 import { readInitialQuery } from "../utils/navigation";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useWorkspaceDocuments } from "../hooks/useDocuments";
@@ -8,22 +9,7 @@ import type { DocumentItem } from "../types/document.types";
 import { downloadDocumentFile } from "../utils/document-file";
 import { documentApi } from "../api/document.api";
 import type { AISource } from "../utils/sse";
-import {
-  Sparkles,
-  Send,
-  Square,
-  RotateCcw,
-  FileText,
-  FileCode,
-  Clock,
-  Brain,
-  AlertCircle,
-  Loader2,
-  ExternalLink,
-  ChevronRight,
-  BookOpen,
-} from "lucide-react";
-import { Button } from "../components/ui/button";
+import { Send, Square, RotateCcw, AlertCircle, Loader2, ExternalLink } from "lucide-react";
 import { MathMarkdown } from "../components/ui/MathMarkdown";
 import { answerPreview, normalizeSourceMarkers } from "../utils/citations";
 
@@ -35,6 +21,96 @@ const PdfViewerModal = lazy(() =>
 const NoteViewerModal = lazy(() =>
   import("../components/documents/NoteViewerModal").then((m) => ({ default: m.NoteViewerModal }))
 );
+
+interface MdNode {
+  type: string;
+  value?: string;
+  data?: Record<string, unknown>;
+  children?: MdNode[];
+}
+
+const CITATION = /\[Source (\d{1,3})\]/g;
+/** Where a cited clause starts: after a sentence or clause mark. */
+const CLAUSE_BOUNDARY = /[.!?;:,()]\s+/g;
+const MAX_HIGHLIGHT = 90;
+
+/**
+ * remark plugin: each `[Source N]` in an answer becomes a small ink citation
+ * chip (`cite`), and the short clause it supports gets the yellow highlighter
+ * (evidence). Only spans are made, never HTML or links, so the hardened
+ * options of markdown-options.ts still apply. A number that was not part of
+ * the retrieved context is drawn as a red outline instead.
+ */
+const remarkCitations =
+  ({ unverified }: { unverified: number[] }) =>
+  (tree: MdNode) => {
+    const chip = (n: number): MdNode => ({
+      type: "citation",
+      data: {
+        hName: "span",
+        hProperties: {
+          className: unverified.includes(n)
+            ? ["cite", "bg-transparent!", "text-error!", "ring-1", "ring-error"]
+            : ["cite"],
+          title: unverified.includes(n) ? `Source ${n} (not in the retrieved context)` : `Source ${n}`,
+        },
+      },
+      children: [
+        { type: "citationLabel", data: { hName: "span", hProperties: { className: ["sr-only"] } }, children: [{ type: "text", value: "Source " }] },
+        { type: "text", value: String(n) },
+      ],
+    });
+    const highlight = (text: string): MdNode => ({
+      type: "citedClause",
+      data: { hName: "span", hProperties: { className: ["hl"] } },
+      children: [{ type: "text", value: text }],
+    });
+
+    const split = (value: string, startsBlock: boolean): MdNode[] => {
+      const out: MdNode[] = [];
+      let last = 0;
+      for (const match of value.matchAll(CITATION)) {
+        const index = match.index ?? 0;
+        const before = value.slice(last, index);
+        // The clause this marker closes: from the last clause mark (or the start of the paragraph).
+        let clauseStart = -1;
+        for (const boundary of before.matchAll(CLAUSE_BOUNDARY)) clauseStart = (boundary.index ?? 0) + boundary[0].length;
+        if (clauseStart < 0 && (last > 0 || startsBlock)) clauseStart = before.length - before.trimStart().length;
+        const clause = clauseStart >= 0 ? before.slice(clauseStart).trimEnd() : "";
+        if (clause.length >= 3 && clause.length <= MAX_HIGHLIGHT && /\p{L}/u.test(clause)) {
+          if (clauseStart > 0) out.push({ type: "text", value: before.slice(0, clauseStart) });
+          out.push(highlight(clause));
+        } else {
+          // The chip sits against the word it follows.
+          const kept = before.replace(/\s+$/, "");
+          if (kept) out.push({ type: "text", value: kept });
+        }
+        out.push(chip(Number(match[1])));
+        last = index + match[0].length;
+      }
+      if (last === 0) return [{ type: "text", value }];
+      if (last < value.length) out.push({ type: "text", value: value.slice(last) });
+      return out;
+    };
+
+    const walk = (node: MdNode) => {
+      if (!node.children) return;
+      node.children = node.children.flatMap((child, index): MdNode[] => {
+        if (child.type !== "text" || !child.value || !child.value.includes("[Source ")) {
+          walk(child);
+          return [child];
+        }
+        return split(child.value, index === 0);
+      });
+    };
+    walk(tree);
+  };
+
+const FILTERS: Array<{ id: "all" | "pdf" | "docx"; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "pdf", label: "PDF" },
+  { id: "docx", label: "DOCX" },
+];
 
 export const SemanticSearchPage: React.FC = () => {
   const { currentWorkspace } = useWorkspaceStore();
@@ -94,10 +170,17 @@ export const SemanticSearchPage: React.FC = () => {
   const [selectedPdf, setSelectedPdf] = useState<DocumentItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<DocumentItem | null>(null);
 
-  // Filter sources based on selected fileType filter
+  // Citation chips and highlighted cited clauses in the answer.
+  const citationPlugins = useMemo<MarkdownOptions["remarkPlugins"]>(
+    () => [[remarkCitations, { unverified: unverifiedCitations }]],
+    [unverifiedCitations]
+  );
+
+  // Filter sources based on selected fileType filter; keep each source's number ([Source N]).
   const filteredSources = useMemo(() => {
-    if (activeFilter === "all") return sources;
-    return sources.filter((s) => s.fileType === activeFilter);
+    const numbered = sources.map((source, index) => ({ source, number: index + 1 }));
+    if (activeFilter === "all") return numbered;
+    return numbered.filter(({ source }) => source.fileType === activeFilter);
   }, [sources, activeFilter]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -131,138 +214,131 @@ export const SemanticSearchPage: React.FC = () => {
     }
   };
 
-  return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto w-full min-h-[calc(100vh-3.5rem)] flex flex-col">
-      {/* 1. Header Section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border-default pb-5">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-bg text-accent-primary text-[10px] font-bold border border-accent-primary/20 select-none">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>AI Semantic Vector Search & RAG</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-text-primary tracking-tight">
-            AI Researcher Q&A
-          </h1>
-          <p className="text-[13px] text-text-secondary">
-            Ask grounded questions about documents in <strong className="text-text-primary">{currentWorkspace?.name || "active workspace"}</strong>.
-          </p>
-        </div>
+  const workspaceName = currentWorkspace?.name || "this workspace";
+  const showAnswer = isStreaming || Boolean(answer);
 
-        {/* Clear Current Query Button */}
-        {(activeQuery || answer || error) && (
-          <Button
-            onClick={clearCurrent}
-            variant="outline"
-            className="bg-bg-elevated hover:bg-bg-elevated/80 border-border-default text-text-secondary hover:text-text-primary text-[12px] h-9 px-3 rounded-lg flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+  const composer = (
+    <form onSubmit={handleSubmit} className={showAnswer ? "mt-10" : ""}>
+      <div className="flex items-end gap-2.5 bg-bg-surface border border-border-strong focus-within:border-text-primary rounded-[10px] pl-4 pr-2.5 py-2.5 shadow-sheet transition-colors">
+        <label htmlFor="ask-question" className="sr-only">
+          Your question
+        </label>
+        <textarea
+          id="ask-question"
+          value={inputQuery}
+          onChange={(e) => setInputQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={showAnswer ? "Ask a follow-up, or a new question" : "Ask a question about your workspace documents (e.g. 'Which exercise demonstrates encapsulation?')"}
+          rows={showAnswer ? 1 : 3}
+          disabled={isStreaming}
+          maxLength={1000}
+          className="flex-1 min-h-[26px] max-h-40 py-1.5 bg-transparent text-text-primary text-[15px] leading-normal placeholder:text-text-muted outline-none resize-none no-scrollbar"
+        />
+        {isStreaming ? (
+          <button type="button" onClick={cancelStream} className="btn-danger btn-sm">
+            <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+            Stop generating
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!inputQuery.trim() || inputQuery.trim().length > 1000}
+            className="btn-ink btn-sm"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>New Search</span>
-          </Button>
+            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+            Ask AI
+          </button>
         )}
       </div>
+      <p className="mt-2 text-[12px] text-text-muted">
+        Answers use only documents in {workspaceName}. Press Enter to ask, Shift+Enter for a new line ·{" "}
+        <span className="tabular-nums">{inputQuery.length}/1000</span>
+      </p>
+    </form>
+  );
 
-      {/* 2. Main Search Area & Sidebar Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 items-start">
-        
-        {/* Left Column: Search Input & Results (8 cols) */}
-        <div className="lg:col-span-8 space-y-6 flex flex-col">
-          
-          {/* Query Form Box */}
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <div className="relative bg-bg-surface border border-border-default focus-within:border-accent-primary rounded-xl p-3 shadow-sm transition-all">
-              <textarea
-                value={inputQuery}
-                onChange={(e) => setInputQuery(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask a question about your workspace documents (e.g. 'Which exercise demonstrates encapsulation?')..."
-                rows={3}
-                disabled={isStreaming}
-                maxLength={1000}
-                className="w-full bg-transparent text-text-primary text-[13.5px] placeholder:text-text-muted outline-none resize-none no-scrollbar font-sans"
-              />
-              
-              <div className="flex items-center justify-between pt-2 border-t border-border-subtle mt-1">
-                <span className="text-[11px] text-text-muted">
-                  {inputQuery.length}/1000 chars • Press <kbd className="px-1 py-0.5 rounded bg-bg-elevated text-text-secondary border border-border-subtle text-[10px]">Enter</kbd> to submit
-                </span>
+  return (
+    <div className="px-6 md:px-9 pt-10 pb-20 max-w-[1320px] w-full">
+      <header className="flex items-end justify-between gap-6 flex-wrap mb-9">
+        <div>
+          <h1 className="page-title">AI researcher</h1>
+          <p className="page-lede mt-3">
+            Ask a grounded question about the documents in {workspaceName}. Every answer cites the passages it comes
+            from.
+          </p>
+        </div>
+        {(activeQuery || answer || error) && (
+          <button type="button" onClick={clearCurrent} className="btn-ink">
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            New search
+          </button>
+        )}
+      </header>
 
-                <div className="flex items-center gap-2">
-                  {isStreaming ? (
-                    <Button
+      <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-9 items-start">
+        {/* Your questions (private to you, SEC-023) */}
+        <aside aria-labelledby="ask-history-heading" className="lg:sticky lg:top-20 order-2 lg:order-1">
+          <h2 id="ask-history-heading" className="text-[12px] font-medium text-text-muted px-2 pb-2">
+            Your questions
+          </h2>
+          {historyLoading ? (
+            <p className="flex items-center gap-2 px-2 py-3 text-[12px] text-text-muted">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              Loading history...
+            </p>
+          ) : history.length === 0 ? (
+            <div className="px-2 py-2 space-y-1">
+              {/* SEC-023: history is private to the asking user. */}
+              <p className="text-[13.5px] text-text-secondary">You have no previous Q&A sessions in this workspace.</p>
+              <p className="text-[12px] text-text-muted">Ask a question to start logging sessions.</p>
+            </div>
+          ) : (
+            <ul className="grid gap-0.5 max-h-[calc(100vh-14rem)] overflow-y-auto no-scrollbar">
+              {history.map((item) => {
+                const current = sessionId === item._id;
+                return (
+                  <li key={item._id}>
+                    <button
                       type="button"
-                      onClick={cancelStream}
-                      className="bg-destructive/10 hover:bg-destructive/20 text-destructive border border-destructive/30 text-[12px] h-8 px-3 rounded-lg flex items-center gap-1.5 cursor-pointer font-semibold"
+                      onClick={() => loadHistoryItem(item)}
+                      aria-current={current ? "true" : undefined}
+                      className={`w-full text-left p-2 rounded-[5px] transition-colors cursor-pointer ${
+                        current
+                          ? "bg-bg-surface shadow-sheet text-text-primary"
+                          : "text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.05]"
+                      }`}
                     >
-                      <Square className="w-3 h-3 fill-current" />
-                      <span>Stop generating</span>
-                    </Button>
-                  ) : (
-                    <Button
-                      type="submit"
-                      disabled={!inputQuery.trim() || inputQuery.trim().length > 1000}
-                      className="bg-accent-primary hover:bg-accent-hover disabled:bg-bg-elevated disabled:text-text-muted text-white text-[12px] h-8 px-4 rounded-lg flex items-center gap-1.5 font-semibold cursor-pointer transition-all shadow-sm"
-                    >
-                      <span>Ask AI</span>
-                      <Send className="w-3.5 h-3.5" />
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </form>
+                      <span className={`text-[13.5px] leading-snug line-clamp-2 ${current ? "font-semibold" : "font-medium"}`}>
+                        {item.query}
+                      </span>
+                      <span className="mt-1 text-[12px] leading-snug text-text-muted line-clamp-2">
+                        {answerPreview(item.answer, 160)}
+                      </span>
+                      <span className="block mt-1 text-[12px] text-text-muted">
+                        {new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} ·{" "}
+                        {item.sources?.length || 0} source{item.sources?.length === 1 ? "" : "s"}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </aside>
 
-          {/* Filter Bar */}
-          <div className="flex items-center justify-between bg-bg-surface border border-border-default px-3.5 py-2 rounded-lg shadow-sm">
-            <div className="flex items-center gap-2 text-[12px] text-text-secondary">
-              <span className="font-semibold text-text-primary">Source Filter:</span>
-              <div className="flex items-center gap-1 bg-bg-elevated p-0.5 rounded-md border border-border-subtle">
-                <button
-                  type="button"
-                  onClick={() => setActiveFilter("all")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
-                    activeFilter === "all" ? "bg-accent-primary text-white" : "text-text-secondary hover:text-text-primary"
-                  }`}
-                >
-                  All Sources ({sources.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveFilter("pdf")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
-                    activeFilter === "pdf" ? "bg-accent-primary text-white" : "text-text-secondary hover:text-text-primary"
-                  }`}
-                >
-                  PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveFilter("docx")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
-                    activeFilter === "docx" ? "bg-accent-primary text-white" : "text-text-secondary hover:text-text-primary"
-                  }`}
-                >
-                  DOCX
-                </button>
-              </div>
-            </div>
+        <div className="min-w-0 order-1 lg:order-2">
+          {!showAnswer && composer}
 
-            {sessionId && (
-              <span className="text-[11px] font-mono text-accent-primary bg-accent-bg px-2 py-0.5 rounded border border-accent-primary/20">
-                Session: {sessionId.slice(-8)}
-              </span>
-            )}
-          </div>
-
-          {/* Error Alert Box */}
           {error && (
-            <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/30 flex items-start gap-3 text-destructive animate-in fade-in duration-200">
-              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-              <div className="space-y-1 text-[13px]">
-                <h4 className="font-bold">Generation Error</h4>
-                <p className="text-destructive/90 leading-relaxed">{error}</p>
+            <div role="alert" className={`${showAnswer ? "mb-6" : "mt-6"} p-4 rounded-[3px] bg-error/10 border-l-[3px] border-error flex items-start gap-3`}>
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-error" aria-hidden="true" />
+              <div className="space-y-1 text-[13.5px]">
+                <h4 className="font-semibold text-text-primary">Generation error</h4>
+                <p className="text-text-secondary leading-relaxed">{error}</p>
                 <button
+                  type="button"
                   onClick={() => activeQuery && submitQuery(activeQuery)}
-                  className="mt-2 text-[12px] font-bold underline hover:opacity-80 cursor-pointer"
+                  className="link-ink text-[13.5px] mt-1"
                 >
                   Try request again
                 </button>
@@ -270,52 +346,48 @@ export const SemanticSearchPage: React.FC = () => {
             </div>
           )}
 
-          {/* 3. AI Answer Result Card */}
-          {(isStreaming || answer) && (
-            <div className="bg-bg-surface border border-border-default rounded-xl p-5 space-y-4 shadow-sm animate-in fade-in duration-200">
-              {/* Query Badge */}
-              <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-                <Brain className="w-4 h-4 text-accent-primary" />
-                <h3 className="text-sm font-semibold text-text-primary truncate">
-                  "{activeQuery}"
-                </h3>
-              </div>
-
-              {/* Streaming Content Display */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-text-muted">
-                  <span className={error ? "text-destructive" : undefined}>
-                    {error
-                      ? answerIsPartial
-                        ? "Incomplete response — generation failed"
-                        : "Response unavailable"
-                      : "AI Grounded Response"}
+          {showAnswer && (
+            <article aria-labelledby="ask-question-heading" aria-busy={isStreaming}>
+              <h2
+                id="ask-question-heading"
+                className="font-display text-[clamp(28px,3vw,40px)] leading-[1.02] text-text-primary max-w-[24ch] break-words"
+              >
+                {activeQuery}
+              </h2>
+              <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px] text-text-muted">
+                {error ? (
+                  <span className="tag tag-red">
+                    {answerIsPartial ? "Incomplete response — generation failed" : "Response unavailable"}
                   </span>
-                  {isStreaming && (
-                    <span className="flex items-center gap-1.5 text-accent-primary">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Streaming response...
-                    </span>
-                  )}
-                </div>
+                ) : isStreaming ? (
+                  <span className="tag tag-blue">
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    Streaming response...
+                  </span>
+                ) : (
+                  <span>
+                    AI grounded response · answered from {sources.length} source{sources.length === 1 ? "" : "s"} in your
+                    workspace
+                  </span>
+                )}
+                {sessionId && <span className="text-[12px] tabular-nums">Session {sessionId.slice(-8)}</span>}
+              </p>
 
-                <div className="text-[13.5px] text-text-primary leading-relaxed font-sans min-h-[60px]">
-                  {/* ARC-002: Markdown + KaTeX with the hardened options. */}
-                  {answer && <MathMarkdown content={normalizeSourceMarkers(answer)} className="text-[13.5px]" />}
-                  {isStreaming && (
-                    <span className="inline-block w-2 h-4 ml-1 bg-accent-primary animate-pulse rounded-sm align-middle" />
-                  )}
-                  {!answer && isStreaming && (
-                    <span className="text-text-muted italic">Initializing RAG context and querying LLM...</span>
-                  )}
-                </div>
+              <div className="mt-6 max-w-[68ch] min-h-[60px] text-text-primary">
+                {/* ARC-002: Markdown + KaTeX with the hardened options; [Source N] become citation chips. */}
+                {answer && <MathMarkdown content={normalizeSourceMarkers(answer)} className="prose-read" extraRemarkPlugins={citationPlugins} />}
+                {isStreaming && (
+                  <span className="inline-block w-2 h-[1.05em] ml-0.5 align-[-0.15em] bg-text-primary animate-pulse" aria-hidden="true" />
+                )}
+                {!answer && isStreaming && (
+                  <span className="font-read italic text-text-muted">Reading the workspace documents and writing an answer...</span>
+                )}
               </div>
 
-              {/* Citation integrity warning */}
               {unverifiedCitations.length > 0 && (
-                <div className="p-3 rounded-lg bg-warning/10 border border-warning/30 flex items-start gap-2.5 text-[12px]">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-warning" />
-                  <p className="text-warning leading-relaxed">
+                <div className="mt-6 max-w-[68ch] p-3.5 rounded-[3px] bg-error/10 border-l-[3px] border-error flex items-start gap-2.5 text-[13.5px]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-error" aria-hidden="true" />
+                  <p className="text-text-secondary leading-relaxed">
                     This answer referenced{" "}
                     {unverifiedCitations.map((n) => `[Source ${n}]`).join(", ")}, which
                     {unverifiedCitations.length === 1 ? " was" : " were"} not part of the
@@ -326,110 +398,69 @@ export const SemanticSearchPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Source Citations Section */}
               {sources.length > 0 && (
-                <div className="border-t border-border-subtle pt-4 space-y-3">
-                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-text-muted flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5 text-accent-primary" />
-                    <span>Retrieved Sources & Citations ({filteredSources.length})</span>
-                  </h4>
+                <section aria-labelledby="ask-sources-heading" className="mt-9">
+                  <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
+                    <h3 id="ask-sources-heading" className="text-[13.5px] font-semibold text-text-primary">
+                      Sources used ({filteredSources.length})
+                    </h3>
+                    <div className="flex items-center gap-1" role="group" aria-label="Source filter">
+                      {FILTERS.map(({ id, label }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setActiveFilter(id)}
+                          aria-pressed={activeFilter === id}
+                          className={`h-7 px-2.5 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+                            activeFilter === id
+                              ? "bg-accent-primary text-on-accent"
+                              : "text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06]"
+                          }`}
+                        >
+                          {id === "all" ? `${label} (${sources.length})` : label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {filteredSources.map((source, idx) => {
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {filteredSources.map(({ source, number }) => {
                       const doc = docMap.get(source.documentId);
                       const fileName = doc?.originalName || `Document ${source.documentId.slice(-6)}`;
                       const scorePercent = (source.score * 100).toFixed(1);
-
                       return (
-                        <div
-                          key={`${source.documentId}-${source.chunkIndex}-${idx}`}
-                          onClick={() => handleOpenSourceDoc(source)}
-                          className="p-3 rounded-lg bg-bg-elevated hover:bg-bg-elevated/80 border border-border-subtle hover:border-accent-primary/40 transition-all cursor-pointer group flex flex-col justify-between space-y-2"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {source.fileType === "pdf" ? (
-                                <FileText className="w-4 h-4 text-accent-primary shrink-0" />
-                              ) : (
-                                <FileCode className="w-4 h-4 text-blue-400 shrink-0" />
-                              )}
-                              <span className="text-[12px] font-semibold text-text-primary group-hover:text-accent-primary transition-colors truncate">
+                        <li key={`${source.documentId}-${source.chunkIndex}-${number}`}>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSourceDoc(source)}
+                            className="sheet w-full h-full text-left px-4 py-3.5 transition-colors hover:border-text-primary cursor-pointer group"
+                          >
+                            <span className="flex items-baseline gap-2.5">
+                              <span className="shrink-0 text-[12px] font-extrabold leading-[1.4] px-[5px] rounded-[3px] bg-text-primary text-hl-yellow dark:bg-hl-yellow dark:text-on-hl tabular-nums">
+                                {number}
+                              </span>
+                              <span className="min-w-0 flex-1 text-[13.5px] font-semibold text-text-primary leading-snug break-words">
                                 {fileName}
                               </span>
-                            </div>
-                            <ExternalLink className="w-3.5 h-3.5 text-text-muted group-hover:text-text-primary shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-                          </div>
-
-                          <div className="flex items-center justify-between text-[11px] text-text-secondary border-t border-border-subtle pt-2">
-                            <span>Chunk {source.chunkIndex}</span>
-                            <span className="font-mono text-accent-primary">Score: {scorePercent}%</span>
-                          </div>
-                        </div>
+                              <ExternalLink
+                                className="w-3.5 h-3.5 text-text-muted shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity"
+                                aria-hidden="true"
+                              />
+                            </span>
+                            <span className="block mt-1.5 pl-[30px] text-[12px] text-text-muted">
+                              {source.fileType.toUpperCase()} · passage {source.chunkIndex} · {scorePercent}% match
+                            </span>
+                          </button>
+                        </li>
                       );
                     })}
-                  </div>
-                </div>
+                  </ul>
+                </section>
               )}
-            </div>
+            </article>
           )}
-        </div>
 
-        {/* Right Column: Search History Sidebar (4 cols) */}
-        <div className="lg:col-span-4 bg-bg-surface border border-border-default rounded-xl p-4 space-y-4 shadow-sm sticky top-20">
-          <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-            <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-accent-primary" />
-              <h3 className="text-sm font-bold text-text-primary">
-                Your Q&A History
-              </h3>
-            </div>
-            <span className="text-[10px] text-text-muted bg-bg-elevated px-2 py-0.5 rounded border border-border-subtle font-semibold">
-              MongoDB
-            </span>
-          </div>
-
-          {historyLoading ? (
-            <div className="py-8 flex flex-col items-center justify-center gap-2 text-text-secondary">
-              <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
-              <span className="text-[11px]">Loading history...</span>
-            </div>
-          ) : history.length === 0 ? (
-            <div className="py-8 text-center space-y-2">
-              {/* SEC-023: history is private to the asking user. */}
-              <p className="text-[12px] text-text-secondary">You have no previous Q&A sessions in this workspace.</p>
-              <p className="text-[11px] text-text-muted">Ask a question above to start logging sessions.</p>
-            </div>
-          ) : (
-            <div className="space-y-2.5 max-h-[calc(100vh-16rem)] overflow-y-auto no-scrollbar pr-1">
-              {history.map((item) => (
-                <div
-                  key={item._id}
-                  onClick={() => loadHistoryItem(item)}
-                  className={`p-3 rounded-lg border transition-all cursor-pointer group text-left ${
-                    sessionId === item._id
-                      ? "bg-accent-bg border-accent-primary text-text-primary shadow-xs"
-                      : "bg-bg-elevated hover:bg-bg-elevated/80 border-border-subtle text-text-secondary hover:text-text-primary"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-[12px] font-semibold truncate text-text-primary group-hover:text-accent-primary transition-colors">
-                      {item.query}
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5 text-text-muted shrink-0" />
-                  </div>
-                  <p className="text-[11px] text-text-secondary line-clamp-2 leading-snug">
-                    {answerPreview(item.answer, 160)}
-                  </p>
-                  <div className="flex items-center justify-between text-[10px] text-text-muted mt-2 pt-1.5 border-t border-border-subtle">
-                    <span>{new Date(item.createdAt).toLocaleDateString()}</span>
-                    <span>
-                      {item.sources?.length || 0} source{item.sources?.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          {showAnswer && composer}
         </div>
       </div>
 

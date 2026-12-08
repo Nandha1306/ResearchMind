@@ -1,5 +1,5 @@
 import React from "react";
-import { ChevronRight, History, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { ReviewRecord } from "../../types/review.types";
 
 interface ReviewHistoryProps {
@@ -30,35 +30,30 @@ export const ReviewHistory: React.FC<ReviewHistoryProps> = ({
   onOpen,
   onLoadMore,
 }) => (
-  <aside
-    aria-labelledby="review-history-heading"
-    className="bg-bg-surface border border-border-default rounded-xl p-4 space-y-4 shadow-sm lg:sticky lg:top-20 print:hidden"
-  >
-    <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-      <History className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-      <h2 id="review-history-heading" className="text-sm font-bold text-text-primary">
-        Your reviews
-      </h2>
-    </div>
+  <aside aria-labelledby="review-history-heading" className="print:hidden">
+    <h2 id="review-history-heading" className="section-title mb-3">
+      Your reviews
+    </h2>
 
     {loading ? (
-      <div className="py-8 flex flex-col items-center gap-2 text-text-secondary">
-        <Loader2 className="w-5 h-5 animate-spin text-accent-primary" aria-hidden="true" />
-        <span className="text-[11px]">Loading reviews…</span>
-      </div>
+      <p className="flex items-center gap-2 py-4 text-[13.5px] text-text-muted">
+        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+        Loading reviews…
+      </p>
     ) : error ? (
-      <p className="py-6 text-center text-[12px] text-error">Your reviews could not be loaded. Please refresh the page.</p>
+      <p className="py-4 text-[13.5px] text-error">Your reviews could not be loaded. Please refresh the page.</p>
     ) : reviews.length === 0 ? (
-      <div className="py-8 text-center space-y-1">
-        <p className="text-[12px] text-text-secondary">You have no literature reviews in this workspace yet.</p>
-        <p className="text-[11px] text-text-muted">Only you can see your reviews.</p>
+      <div className="py-4 border-t border-border-default space-y-1">
+        <p className="text-[13.5px] text-text-secondary">You have no literature reviews in this workspace yet.</p>
+        <p className="text-[12px] text-text-muted">Only you can see your reviews.</p>
       </div>
     ) : (
-      <div className="space-y-2.5 max-h-[calc(100vh-16rem)] overflow-y-auto no-scrollbar pr-1">
-        <ul className="space-y-2.5">
+      <div className="max-h-[calc(100vh-14rem)] overflow-y-auto no-scrollbar">
+        <ul className="border-t border-border-default divide-y divide-border-default">
           {reviews.map((review) => {
             const read = review.papers?.length ?? 0;
             const total = review.documentIds?.length ?? read;
+            const current = activeReviewId === review._id;
             return (
               <li key={review._id}>
                 <button
@@ -66,31 +61,21 @@ export const ReviewHistory: React.FC<ReviewHistoryProps> = ({
                   onClick={() => onOpen(review)}
                   disabled={disabled || openingId !== null}
                   title={disabled ? "Available when the review being written has finished" : undefined}
-                  aria-current={activeReviewId === review._id ? "true" : undefined}
-                  className={`w-full p-3 rounded-lg border text-left transition-all cursor-pointer group ${disabled ? "disabled:cursor-not-allowed disabled:opacity-60" : "disabled:cursor-wait"} ${
-                    activeReviewId === review._id
-                      ? "bg-accent-bg border-accent-primary"
-                      : "bg-bg-elevated hover:bg-bg-elevated/80 border-border-subtle"
+                  aria-current={current ? "true" : undefined}
+                  className={`w-full text-left py-3 px-2 transition-colors cursor-pointer ${disabled ? "disabled:cursor-not-allowed disabled:opacity-60" : "disabled:cursor-wait"} ${
+                    current ? "bg-accent-bg" : "hover:bg-text-primary/[0.04]"
                   }`}
                 >
-                  <span className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[12px] font-semibold truncate text-text-primary group-hover:text-accent-primary">
+                  <span className="flex items-start justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold leading-snug text-text-primary line-clamp-2 break-words">
                       {review.title}
                     </span>
-                    {openingId === review._id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-primary shrink-0" aria-label="Opening" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-text-muted shrink-0" aria-hidden="true" />
+                    {openingId === review._id && (
+                      <Loader2 className="w-3.5 h-3.5 mt-0.5 animate-spin text-text-muted shrink-0" aria-label="Opening" />
                     )}
                   </span>
-                  <span className="flex items-center justify-between gap-2 text-[10px] text-text-muted">
-                    <span
-                      className={`px-1.5 py-0.5 rounded border font-semibold ${
-                        review.status === "completed"
-                          ? "text-success bg-success/10 border-success/30"
-                          : "text-error bg-error/10 border-error/30"
-                      }`}
-                    >
+                  <span className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-text-muted">
+                    <span className={review.status === "completed" ? "tag tag-green" : "tag tag-red"}>
                       {review.status === "completed" ? `${read} of ${total} papers` : "Failed"}
                     </span>
                     <span>{new Date(review.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
@@ -105,7 +90,7 @@ export const ReviewHistory: React.FC<ReviewHistoryProps> = ({
             type="button"
             onClick={onLoadMore}
             disabled={loadingMore}
-            className="w-full py-2 text-[12px] font-semibold text-accent-primary hover:underline disabled:opacity-60 cursor-pointer"
+            className="mt-2 w-full py-2 link-ink text-[13.5px] disabled:opacity-60"
           >
             {loadingMore ? "Loading…" : "Load more"}
           </button>

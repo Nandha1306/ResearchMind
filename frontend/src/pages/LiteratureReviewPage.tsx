@@ -1,9 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { AlertCircle, BookOpen, Loader2, Play, RotateCcw, Sparkles, Square } from "lucide-react";
+import { AlertCircle, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useWorkspaceDocuments } from "../hooks/useDocuments";
 import { useLiteratureReview } from "../hooks/useLiteratureReview";
-import { Button } from "../components/ui/button";
 import { MathMarkdown } from "../components/ui/MathMarkdown";
 import { ReviewPaperPicker } from "../components/review/ReviewPaperPicker";
 import { ReviewProgress } from "../components/review/ReviewProgress";
@@ -61,45 +60,43 @@ export const LiteratureReviewPage: React.FC = () => {
   const running = isRunning && view !== null && !view.finished;
   const live = view && !view.finished ? liveMarkdown(view) : "";
 
+  const papersRead = view ? view.papers.filter((p) => p.status === "done").length : 0;
+
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto w-full min-h-[calc(100vh-3.5rem)] flex flex-col">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border-default pb-5">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-bg text-accent-primary text-[10px] font-bold border border-accent-primary/20 select-none">
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Full-paper reading · checked citations</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-text-primary tracking-tight">Literature Review</h1>
-          <p className="text-[13px] text-text-secondary">
-            Select {MIN_REVIEW_PAPERS} to {MAX_REVIEW_PAPERS} papers from{" "}
-            <strong className="text-text-primary">{currentWorkspace?.name || "this workspace"}</strong>. Each paper is
-            read in full; you get themed sections with citations, a comparison table and references.
+    <div className="px-6 md:px-9 pt-10 pb-20 max-w-[1320px] w-full">
+      <header className="flex items-end justify-between gap-6 flex-wrap mb-9 print:hidden">
+        <div>
+          <h1 className="page-title">Literature review</h1>
+          <p className="page-lede mt-3">
+            Pick {MIN_REVIEW_PAPERS} to {MAX_REVIEW_PAPERS} papers from {currentWorkspace?.name || "this workspace"}. Each
+            one is read in full, grouped into themes and written up with checked citations, a comparison table and
+            references.
           </p>
         </div>
         {view && (
-          <Button
-            onClick={review.clear}
-            variant="outline"
-            disabled={running}
-            className="text-[12px] h-9 px-3 rounded-lg self-start sm:self-auto"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          <button type="button" onClick={review.clear} disabled={running} className="btn-ink">
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
             New review
-          </Button>
+          </button>
         )}
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 items-start">
-        <div className="lg:col-span-8 space-y-6">
+      {/* A review reads best wide: its list of reviews moves below it unless the screen is very wide. */}
+      <div
+        className={`grid grid-cols-1 gap-10 items-start ${
+          view ? "2xl:grid-cols-[minmax(0,1fr)_280px]" : "lg:grid-cols-[minmax(0,1fr)_280px]"
+        }`}
+      >
+        <div className="min-w-0 space-y-7">
           {!view && (
-            <form onSubmit={start} className="bg-bg-surface border border-border-default rounded-xl p-5 space-y-5 shadow-sm">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-text-primary">1. Papers</h2>
-                  <span className="text-[11px] text-text-muted" aria-live="polite">
-                    {liveSelection.length} of {MAX_REVIEW_PAPERS} selected
-                  </span>
-                </div>
+            <form onSubmit={start} className="sheet px-6 pt-5 pb-5">
+              <div className="flex items-baseline justify-between gap-3 flex-wrap">
+                <h2 className="section-title">Papers to review</h2>
+                <span className="text-[13.5px] text-text-muted" aria-live="polite">
+                  {liveSelection.length} of {MAX_REVIEW_PAPERS} selected
+                </span>
+              </div>
+              <div className="mt-4">
                 <ReviewPaperPicker
                   documents={papers}
                   loading={documentsQuery.isLoading}
@@ -112,9 +109,9 @@ export const LiteratureReviewPage: React.FC = () => {
                 />
               </div>
 
-              <div className="space-y-2">
-                <label htmlFor="review-focus" className="text-sm font-semibold text-text-primary block">
-                  2. Focus <span className="text-[11px] font-normal text-text-muted">(optional)</span>
+              <div className="mt-6">
+                <label htmlFor="review-focus" className="label-paper">
+                  Focus <span className="font-normal text-text-muted">(optional)</span>
                 </label>
                 <input
                   id="review-focus"
@@ -124,15 +121,15 @@ export const LiteratureReviewPage: React.FC = () => {
                   placeholder="e.g. evaluation methods for retrieval-augmented generation"
                   aria-invalid={focusProblem ? true : undefined}
                   aria-describedby="review-focus-help"
-                  className="w-full h-9 px-3 rounded-lg bg-bg-elevated border border-border-subtle focus:border-accent-primary text-[12.5px] text-text-primary placeholder:text-text-muted outline-none"
+                  className="input-paper mt-1.5 h-10 px-3"
                 />
-                <p id="review-focus-help" className={`text-[11px] ${focusProblem ? "text-error" : "text-text-muted"}`}>
+                <p id="review-focus-help" className={`mt-1.5 text-[12px] ${focusProblem ? "text-error" : "text-text-muted"}`}>
                   {focusProblem ?? `The angle the review should take; it also becomes the title. ${focus.length}/${MAX_REVIEW_FOCUS_LENGTH}`}
                 </p>
               </div>
 
               {review.backupProvider && (
-                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-bg-elevated border border-border-subtle">
+                <div className="mt-5 flex items-start gap-3 p-3.5 rounded-[3px] bg-bg-elevated border border-border-default">
                   <input
                     id="review-allow-backup"
                     type="checkbox"
@@ -141,11 +138,11 @@ export const LiteratureReviewPage: React.FC = () => {
                     aria-describedby="review-allow-backup-help"
                     className="mt-0.5 w-4 h-4 accent-[var(--color-accent-primary)] cursor-pointer shrink-0"
                   />
-                  <div className="space-y-0.5">
-                    <label htmlFor="review-allow-backup" className="text-[12.5px] font-semibold text-text-primary cursor-pointer">
+                  <div className="space-y-1">
+                    <label htmlFor="review-allow-backup" className="label-paper cursor-pointer">
                       These papers are public. If the main AI is busy, {review.backupProvider.label} may read them.
                     </label>
-                    <p id="review-allow-backup-help" className="text-[11px] text-text-muted">
+                    <p id="review-allow-backup-help" className="text-[12px] text-text-muted">
                       Makes long reviews much faster. {review.backupProvider.label} may use this text to improve its
                       products: leave it unticked for private or unpublished work.
                     </p>
@@ -153,84 +150,75 @@ export const LiteratureReviewPage: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-border-subtle">
-                <p className="text-[11px] text-text-muted">
+              <div className="mt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-border-default">
+                <p className="text-[12px] text-text-muted">
                   {selectionProblem && liveSelection.length > 0
                     ? selectionProblem
                     : "Long papers take a few minutes: each one is read in parts. Up to 5 reviews per hour."}
                 </p>
-                <Button
+                <button
                   type="submit"
                   disabled={Boolean(selectionProblem || focusProblem) || !workspaceId}
-                  className="bg-accent-primary hover:bg-accent-hover disabled:bg-bg-elevated disabled:text-text-muted text-white text-[12px] h-9 px-4 rounded-lg font-semibold shrink-0"
+                  className="btn-ink shrink-0"
                 >
+                  <Play className="w-4 h-4" aria-hidden="true" />
                   Write review
-                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                </Button>
+                </button>
               </div>
             </form>
           )}
 
           {review.openError && (
-            <div role="alert" className="p-3.5 rounded-lg bg-destructive/10 border border-destructive/30 flex items-start gap-2.5 text-destructive text-[12.5px]">
-              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <div role="alert" className="p-4 rounded-[3px] bg-error/10 border-l-[3px] border-error flex items-start gap-2.5 text-text-secondary text-[13.5px]">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-error" aria-hidden="true" />
               <p>{review.openError}</p>
             </div>
           )}
 
           {view && (
-            <section
-              aria-labelledby="review-heading"
-              aria-busy={running}
-              className="bg-bg-surface border border-border-default rounded-xl p-5 space-y-5 shadow-sm"
-            >
-              <div className="flex items-start justify-between gap-3 border-b border-border-subtle pb-3">
-                <div className="flex items-start gap-2 min-w-0">
-                  <BookOpen className="w-4 h-4 mt-0.5 text-accent-primary shrink-0" aria-hidden="true" />
+            <section aria-labelledby="review-heading" aria-busy={running} className="space-y-6">
+              <div className="sheet px-6 py-5">
+                <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
-                    <h2 id="review-heading" className="text-sm font-semibold text-text-primary break-words">
+                    <h2 id="review-heading" className="font-display-section text-[24px] leading-[1.15] text-text-primary break-words">
                       {view.title}
                     </h2>
                     {view.createdAt && (
-                      <p className="text-[11px] text-text-muted">
+                      <p className="mt-1 text-[13.5px] text-text-muted">
                         {new Date(view.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
                       </p>
                     )}
                   </div>
+                  {running ? (
+                    <button type="button" onClick={review.stop} className="btn-danger btn-sm shrink-0">
+                      <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                      Stop
+                    </button>
+                  ) : (
+                    view.status && (
+                      <span className={`shrink-0 ${view.status === "completed" ? "tag tag-green" : "tag tag-red"}`}>
+                        {view.status === "completed" ? "Completed" : "Failed"}
+                      </span>
+                    )
+                  )}
                 </div>
-                {running ? (
-                  <Button
-                    type="button"
-                    onClick={review.stop}
-                    className="bg-destructive/10 hover:bg-destructive/20 text-destructive border border-destructive/30 text-[12px] h-8 px-3 rounded-lg font-semibold shrink-0"
-                  >
-                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-                    Stop
-                  </Button>
-                ) : (
-                  view.status && (
-                    <span className="text-[11px] text-text-muted shrink-0">
-                      {view.status === "completed" ? "Completed" : "Failed"}
-                    </span>
-                  )
-                )}
+
+                <details open={!view.finished || view.status !== "completed"} className="group mt-4 pt-4 border-t border-border-default">
+                  <summary className="text-[13.5px] font-semibold text-text-primary cursor-pointer select-none">
+                    Papers ({papersRead} of {view.papers.length} read)
+                  </summary>
+                  <div className="pt-3">
+                    <ReviewProgress view={view} running={running} />
+                  </div>
+                </details>
               </div>
 
-              <details open={!view.finished || view.status !== "completed"} className="group">
-                <summary className="text-[11px] font-bold uppercase tracking-wider text-text-muted cursor-pointer select-none">
-                  Papers ({view.papers.filter((p) => p.status === "done").length} of {view.papers.length} read)
-                </summary>
-                <div className="pt-3">
-                  <ReviewProgress view={view} running={running} />
-                </div>
-              </details>
-
               {!view.finished && live && (
-                <div className="space-y-2 border-t border-border-subtle pt-4" aria-live="off">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Written so far</h3>
-                  <MathMarkdown content={live} math={false} className="text-[13.5px]" />
+                <div className="sheet px-8 sm:px-12 py-9" aria-live="off">
+                  <h3 className="text-[12px] font-medium text-text-muted mb-2">Written so far</h3>
+                  <MathMarkdown content={live} math={false} className="prose-read" />
                   {running && (
-                    <p className="flex items-center gap-2 text-[11.5px] text-text-muted">
+                    <p className="mt-5 flex items-center gap-2 text-[13px] text-text-muted">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       The introduction, comparison table, research gaps and references are added at the end.
                     </p>
@@ -241,9 +229,9 @@ export const LiteratureReviewPage: React.FC = () => {
               {view.error && (
                 <div
                   role="alert"
-                  className="p-3.5 rounded-lg bg-destructive/10 border border-destructive/30 flex items-start gap-2.5 text-destructive text-[12.5px]"
+                  className="p-4 rounded-[3px] bg-error/10 border-l-[3px] border-error flex items-start gap-2.5 text-text-secondary text-[13.5px]"
                 >
-                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-error" aria-hidden="true" />
                   <p>{view.error.message}</p>
                 </div>
               )}
@@ -255,7 +243,7 @@ export const LiteratureReviewPage: React.FC = () => {
           )}
         </div>
 
-        <div className="lg:col-span-4">
+        <div className={view ? "max-w-2xl 2xl:max-w-none 2xl:sticky 2xl:top-20" : "lg:sticky lg:top-20"}>
           <ReviewHistory
             reviews={review.reviews}
             loading={review.historyLoading}
