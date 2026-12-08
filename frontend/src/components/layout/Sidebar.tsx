@@ -24,6 +24,7 @@ import {
   ChevronsUpDown,
   LogIn,
   MessagesSquare,
+  type LucideIcon,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -31,9 +32,40 @@ interface SidebarProps {
   onToggleCollapse: () => void;
 }
 
+interface NavItem {
+  name: string;
+  icon: LucideIcon;
+  path: string;
+}
+
+const MAIN_ITEMS: NavItem[] = [
+  { name: "Overview", icon: LayoutDashboard, path: "/dashboard" },
+  { name: "Tasks", icon: CheckSquare, path: "/dashboard/tasks" },
+  { name: "Documents", icon: FileText, path: "/dashboard/documents" },
+  { name: "Team Chat", icon: MessagesSquare, path: "/dashboard/chat" },
+  { name: "Sources", icon: Database, path: "/dashboard/sources" },
+  { name: "Analytics", icon: BarChart3, path: "/dashboard/analytics" },
+];
+
+const AI_ITEMS: NavItem[] = [
+  { name: "AI Researcher", icon: Cpu, path: "/dashboard/ai-researcher" },
+  { name: "AI Agent", icon: Bot, path: "/dashboard/agent" },
+  { name: "Literature Review", icon: BookOpen, path: "/dashboard/literature-review" },
+  { name: "Meeting Notes", icon: FileCode, path: "/dashboard/meeting-notes" },
+  { name: "Report Drafter", icon: PenTool, path: "/dashboard/report-drafter" },
+];
+
+const initialsOf = (name: string | undefined, fallback: string) =>
+  name ? name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase() : fallback;
+
+/*
+ * The notebook's left page: tracing paper with the exercise book's red double
+ * margin line on its right edge. The current page is marked with a yellow
+ * highlighter stroke; counts that need you are pink, work in progress is blue.
+ */
 export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse }) => {
   const location = useLocation();
-  
+
   const { user } = useAuthStore();
   const { workspaces, currentWorkspace, setCurrentWorkspace } = useWorkspaceStore();
   const [showWorkspaceDropdown, setShowWorkspaceDropdown] = useState(false);
@@ -50,68 +82,113 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
   const chatMentioned = (chatTotals?.mentions ?? 0) > 0;
   const chatLabel = chatTotals ? unreadLabel("Team Chat", chatTotals.unread, chatTotals.mentions) : undefined;
 
-  // Active workspace role lookup
   const userRole = React.useMemo(() => {
     if (!currentWorkspace || !user) return "Member";
     return currentWorkspace.ownerId === user.id ? "Owner" : "Member";
   }, [currentWorkspace, user]);
 
-  const initials = user?.name
-    ? user.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()
-    : "RM";
+  const initials = initialsOf(user?.name, "RM");
+  const workspaceInitials = initialsOf(currentWorkspace?.name, "W");
 
-  const workspaceInitials = currentWorkspace?.name
-    ? currentWorkspace.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()
-    : "W";
+  const isLinkActive = (path: string) => location.pathname === path;
 
-  const menuItems = {
-    main: [
-      { name: "Overview", icon: LayoutDashboard, path: "/dashboard" },
-      { name: "Tasks", icon: CheckSquare, path: "/dashboard/tasks" },
-      { name: "Documents", icon: FileText, path: "/dashboard/documents" },
-      { name: "Team Chat", icon: MessagesSquare, path: "/dashboard/chat" },
-      { name: "Sources", icon: Database, path: "/dashboard/sources" },
-      { name: "Analytics", icon: BarChart3, path: "/dashboard/analytics" },
-    ],
-    aiTools: [
-      { name: "AI Researcher", icon: Cpu, path: "/dashboard/ai-researcher" },
-      { name: "AI Agent", icon: Bot, path: "/dashboard/agent" },
-      { name: "Literature Review", icon: BookOpen, path: "/dashboard/literature-review" },
-      { name: "Meeting Notes", icon: FileCode, path: "/dashboard/meeting-notes" },
-      { name: "Report Drafter", icon: PenTool, path: "/dashboard/report-drafter" },
-    ],
+  /** What a nav row shows after its name: the chat count or the review status. */
+  const trailing = (item: NavItem) => {
+    if (item.path === "/dashboard/chat" && chatBadge) {
+      return (
+        <span
+          aria-hidden="true"
+          title={chatLabel}
+          className={
+            isCollapsed
+              ? `absolute top-0.5 right-0.5 min-w-3.5 h-3.5 px-1 rounded-full text-[9px] font-bold leading-none flex items-center justify-center tabular-nums ${
+                  chatMentioned ? "bg-hl-pink text-on-hl" : "bg-accent-primary text-on-accent"
+                }`
+              : chatMentioned
+                ? "ml-auto tag tag-pink tabular-nums"
+                : "ml-auto text-[12px] font-semibold text-text-muted tabular-nums"
+          }
+        >
+          {chatBadge}
+        </span>
+      );
+    }
+    if (item.path === "/dashboard/literature-review" && (isReviewRunning || reviewEndedUnseen)) {
+      return (
+        <>
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full shrink-0 ${isCollapsed ? "absolute top-1.5 right-1.5" : "ml-auto"} ${
+              isReviewRunning
+                ? "bg-hl-blue shadow-[0_0_0_3px_color-mix(in_srgb,var(--hl-blue)_45%,transparent)] animate-pulse"
+                : reviewCompleted
+                  ? "bg-hl-green shadow-[0_0_0_3px_color-mix(in_srgb,var(--hl-green)_45%,transparent)]"
+                  : "bg-margin"
+            }`}
+          />
+          <span className="sr-only">
+            {isReviewRunning ? "(review in progress)" : reviewCompleted ? "(review ready)" : "(review ended without a result)"}
+          </span>
+        </>
+      );
+    }
+    return null;
   };
 
-  const isLinkActive = (path: string) => {
-    return location.pathname === path;
+  const navLink = (item: NavItem) => {
+    const active = isLinkActive(item.path);
+    return (
+      <Link
+        key={item.name}
+        to={item.path}
+        aria-current={active ? "page" : undefined}
+        aria-label={item.path === "/dashboard/chat" ? chatLabel : undefined}
+        className={`flex items-center rounded-[5px] transition-colors group relative ${
+          isCollapsed ? "justify-center p-2" : "px-2 py-[7px] gap-[11px]"
+        } ${
+          active
+            ? "text-text-primary font-[650]"
+            : "text-text-secondary font-medium hover:text-text-primary hover:bg-text-primary/[0.045]"
+        }`}
+      >
+        <item.icon
+          className={`w-[17px] h-[17px] shrink-0 ${active ? "text-text-primary" : "text-text-muted group-hover:text-text-primary"}`}
+          aria-hidden="true"
+        />
+        {!isCollapsed && <span className={`text-[15px] leading-tight py-px ${active ? "hl" : ""}`}>{item.name}</span>}
+        {trailing(item)}
+
+        {/* Tooltip for the collapsed rail */}
+        {isCollapsed && (
+          <div className="absolute left-full ml-2.5 px-2 py-1 sheet text-[12px] text-text-primary font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50">
+            {item.name}
+          </div>
+        )}
+      </Link>
+    );
   };
 
   return (
     <aside
-      className={`fixed left-0 top-0 bottom-0 h-full bg-bg-surface border-r border-border-default flex flex-col justify-between z-30 transition-all duration-300 ${
+      className={`fixed left-0 top-0 bottom-0 h-full bg-bg-base margin-rule flex flex-col justify-between z-30 transition-all duration-300 ${
         isCollapsed ? "w-12" : "w-60"
       }`}
     >
-      {/* Top Part */}
-      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto no-scrollbar">
-        {/* ResearchMind Logo Header */}
-        <div className={`h-14 flex items-center border-b border-border-subtle ${isCollapsed ? "justify-center" : "px-4 justify-between"}`}>
-          <Link to="/dashboard" className="flex items-center gap-2 select-none">
-            <BrandLogo size={32} alt={isCollapsed ? "ResearchMind" : ""} />
-            {!isCollapsed && (
-              <span className="font-extrabold text-[15px] tracking-wider text-text-primary uppercase">
-                ResearchMind
-              </span>
-            )}
+      <div className={`flex flex-col flex-1 min-h-0 overflow-y-auto no-scrollbar ${isCollapsed ? "px-1.5 pr-2.5" : "pl-[18px] pr-[22px]"}`}>
+        {/* Wordmark */}
+        <div className={`h-16 flex items-center shrink-0 ${isCollapsed ? "justify-center" : ""}`}>
+          <Link to="/dashboard" className="flex items-center gap-2 select-none text-text-primary no-underline">
+            <BrandLogo size={isCollapsed ? 26 : 28} alt={isCollapsed ? "ResearchMind" : ""} />
+            {!isCollapsed && <span className="wordmark">ResearchMind</span>}
           </Link>
         </div>
 
-        {/* Workspace Switcher */}
-        <div className="border-b border-border-subtle p-2 relative">
+        {/* Workspace switcher: a sheet of paper with an ink stamp */}
+        <div className="relative mt-1">
           {isCollapsed ? (
             <button
               onClick={() => onToggleCollapse()}
-              className="w-8 h-8 rounded-lg bg-bg-elevated hover:bg-accent-bg border border-border-default text-text-primary text-[11px] font-bold flex items-center justify-center mx-auto"
+              className="w-8 h-8 rounded-[3px] bg-accent-primary text-hl-yellow dark:text-on-accent font-display text-[13px] flex items-center justify-center mx-auto cursor-pointer"
               title={currentWorkspace?.name || "Workspace"}
             >
               {workspaceInitials}
@@ -120,70 +197,65 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
             <div>
               <button
                 onClick={() => setShowWorkspaceDropdown(!showWorkspaceDropdown)}
-                className="w-full flex items-center justify-between p-2 rounded-lg bg-bg-elevated hover:bg-bg-elevated/70 border border-border-default transition-colors text-left"
+                aria-expanded={showWorkspaceDropdown}
+                className="w-full flex items-center gap-2.5 p-2.5 sheet text-left cursor-pointer hover:border-border-strong transition-colors"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-md bg-accent-primary text-white font-bold text-[11px] flex items-center justify-center shrink-0">
-                    {workspaceInitials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="block text-[12px] font-semibold text-text-primary truncate">
-                      {currentWorkspace?.name || "Select Workspace"}
-                    </span>
-                    <span className="block text-[10px] text-text-secondary truncate mt-0.5">
-                      Invite Code: {currentWorkspace?.inviteCode || "None"}
-                    </span>
-                  </div>
-                </div>
-                <ChevronsUpDown className="w-3.5 h-3.5 text-text-muted shrink-0 ml-1" />
+                <span className="w-8 h-8 rounded-[3px] bg-accent-primary text-hl-yellow dark:text-on-accent font-display text-[15px] flex items-center justify-center shrink-0">
+                  {workspaceInitials}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-bold text-text-primary leading-tight truncate">
+                    {currentWorkspace?.name || "Select a workspace"}
+                  </span>
+                  <span className="block text-[12px] text-text-muted truncate mt-0.5">
+                    Invite code {currentWorkspace?.inviteCode || "none"}
+                  </span>
+                </span>
+                <ChevronsUpDown className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
               </button>
 
-              {/* Workspace Selection Dropdown */}
               {showWorkspaceDropdown && (
-                <div className="absolute left-2 right-2 top-full mt-1.5 bg-bg-elevated border border-border-default rounded-lg shadow-xl py-1.5 z-40 max-h-60 overflow-y-auto">
-                  <span className="block px-3 py-1 text-[10px] font-bold text-text-muted uppercase tracking-wider">
-                    Workspaces
-                  </span>
-                  {workspaces.map((ws) => (
-                    <button
-                      key={ws._id}
-                      onClick={() => {
-                        setCurrentWorkspace(ws);
-                        setShowWorkspaceDropdown(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 text-[12px] font-medium flex items-center justify-between transition-colors ${
-                        currentWorkspace?._id === ws._id
-                          ? "bg-accent-bg text-accent-primary"
-                          : "text-text-secondary hover:bg-bg-surface hover:text-text-primary"
-                      }`}
-                    >
-                      <span className="truncate">{ws.name}</span>
-                      {currentWorkspace?._id === ws._id && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-accent-primary" />
-                      )}
-                    </button>
-                  ))}
-                  
-                  <div className="border-t border-border-subtle mt-1.5 pt-1.5 px-2 space-y-1">
+                <div className="absolute left-0 right-0 top-full mt-1.5 sheet py-1.5 z-40 max-h-72 overflow-y-auto">
+                  <span className="block px-3 py-1 text-[12px] text-text-muted">Workspaces</span>
+                  {workspaces.map((ws) => {
+                    const current = currentWorkspace?._id === ws._id;
+                    return (
+                      <button
+                        key={ws._id}
+                        onClick={() => {
+                          setCurrentWorkspace(ws);
+                          setShowWorkspaceDropdown(false);
+                        }}
+                        aria-current={current ? "true" : undefined}
+                        className={`w-full text-left px-3 py-2 text-[14px] flex items-center justify-between transition-colors cursor-pointer ${
+                          current ? "text-text-primary font-semibold" : "text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+                        }`}
+                      >
+                        <span className={`truncate ${current ? "hl" : ""}`}>{ws.name}</span>
+                      </button>
+                    );
+                  })}
+
+                  <div className="border-t border-border-subtle mt-1.5 pt-2 px-2 grid gap-1.5">
                     <button
                       onClick={() => {
                         setShowWorkspaceDropdown(false);
                         setIsCreateWorkspaceModalOpen(true);
                       }}
-                      className="w-full h-8 flex items-center justify-center gap-1.5 rounded bg-accent-primary hover:bg-accent-hover text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                      className="w-full h-8 flex items-center justify-center gap-1.5 rounded-lg bg-accent-primary hover:bg-accent-hover text-on-accent text-[13px] font-semibold transition-colors cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>New Workspace</span>
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>New workspace</span>
                     </button>
                     <button
                       onClick={() => {
                         setShowWorkspaceDropdown(false);
                         setIsJoinWorkspaceModalOpen(true);
                       }}
-                      className="w-full h-8 flex items-center justify-center gap-1.5 rounded bg-bg-surface hover:bg-bg-elevated/80 border border-border-default text-text-primary text-[11px] font-semibold transition-colors cursor-pointer"
+                      className="w-full h-8 flex items-center justify-center gap-1.5 rounded-lg border border-border-strong hover:border-text-secondary text-text-primary text-[13px] font-semibold transition-colors cursor-pointer"
                     >
-                      <LogIn className="w-3.5 h-3.5" />
-                      <span>Join Workspace</span>
+                      <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Join a workspace</span>
                     </button>
                   </div>
                 </div>
@@ -192,165 +264,60 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
           )}
         </div>
 
-        {/* Menu Navigation Sections */}
-        <nav className="flex-1 p-2 space-y-4 mt-2">
-          {/* MAIN Section */}
-          <div className="space-y-1">
-            {!isCollapsed && (
-              <span className="block px-3 text-[10px] font-bold text-text-muted uppercase tracking-wider mb-2">
-                Main
-              </span>
-            )}
-            {menuItems.main.map((item) => {
-              const active = isLinkActive(item.path);
-              return (
-                <Link
-                  key={item.name}
-                  to={item.path}
-                  aria-label={item.path === "/dashboard/chat" ? chatLabel : undefined}
-                  className={`flex items-center rounded-lg transition-all group relative ${
-                    isCollapsed ? "justify-center p-2" : "px-3 py-2 gap-3"
-                  } ${
-                    active
-                      ? "bg-bg-elevated border-l-2 border-accent-primary text-accent-primary"
-                      : "text-text-secondary hover:bg-bg-elevated/45 hover:text-text-primary"
-                  }`}
-                >
-                  <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-accent-primary" : "text-text-secondary group-hover:text-text-primary"}`} />
-                  {!isCollapsed && <span className="text-[13px] font-medium">{item.name}</span>}
-                  {item.path === "/dashboard/chat" && chatBadge && (
-                    <span
-                      aria-hidden="true"
-                      title={chatLabel}
-                      className={`rounded-full text-white font-bold leading-none tabular-nums ${
-                        isCollapsed
-                          ? "absolute top-0.5 right-0.5 min-w-3.5 h-3.5 px-1 text-[9px] flex items-center justify-center"
-                          : "ml-auto min-w-5 h-5 px-1.5 text-[10px] flex items-center justify-center"
-                      } ${chatMentioned ? "bg-error" : "bg-accent-primary"}`}
-                    >
-                      {chatBadge}
-                    </span>
-                  )}
-                  
-                  {/* Tooltip for collapsed state */}
-                  {isCollapsed && (
-                    <div className="absolute left-full ml-2.5 px-2 py-1 bg-bg-elevated border border-border-default rounded text-[11px] text-text-primary font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50 shadow-md">
-                      {item.name}
-                    </div>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-
-          {/* AI TOOLS Section */}
-          <div className="space-y-1">
-            {!isCollapsed && (
-              <span className="block px-3 text-[10px] font-bold text-text-muted uppercase tracking-wider mb-2 mt-2">
-                AI Tools
-              </span>
-            )}
-            {menuItems.aiTools.map((item) => {
-              const active = isLinkActive(item.path);
-              return (
-                <Link
-                  key={item.name}
-                  to={item.path}
-                  className={`flex items-center rounded-lg transition-all group relative ${
-                    isCollapsed ? "justify-center p-2" : "px-3 py-2 gap-3"
-                  } ${
-                    active
-                      ? "bg-bg-elevated border-l-2 border-accent-primary text-accent-primary"
-                      : "text-text-secondary hover:bg-bg-elevated/45 hover:text-text-primary"
-                  }`}
-                >
-                  <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-accent-primary" : "text-text-secondary group-hover:text-text-primary"}`} />
-                  {!isCollapsed && <span className="text-[13px] font-medium">{item.name}</span>}
-                  {item.path === "/dashboard/literature-review" && (isReviewRunning || reviewEndedUnseen) && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isCollapsed ? "absolute top-1.5 right-1.5" : "ml-auto"
-                        } ${isReviewRunning ? "bg-accent-primary animate-pulse" : reviewCompleted ? "bg-emerald-500" : "bg-destructive"}`}
-                      />
-                      <span className="sr-only">
-                        {isReviewRunning ? "(review in progress)" : reviewCompleted ? "(review ready)" : "(review ended without a result)"}
-                      </span>
-                    </>
-                  )}
-
-                  {/* Tooltip for collapsed state */}
-                  {isCollapsed && (
-                    <div className="absolute left-full ml-2.5 px-2 py-1 bg-bg-elevated border border-border-default rounded text-[11px] text-text-primary font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50 shadow-md">
-                      {item.name}
-                    </div>
-                  )}
-                </Link>
-              );
-            })}
+        {/* Navigation */}
+        <nav aria-label="Main" className="flex-1 mt-6 grid content-start gap-[22px] pb-4">
+          <div className="grid gap-px">{MAIN_ITEMS.map(navLink)}</div>
+          <div className="grid gap-px">
+            {!isCollapsed && <span className="block px-2 pb-1.5 text-[12px] font-medium text-text-muted">AI tools</span>}
+            {AI_ITEMS.map(navLink)}
           </div>
         </nav>
       </div>
 
-      {/* Bottom Settings & Profile */}
-      <div className="border-t border-border-subtle p-2 space-y-2 shrink-0 bg-bg-surface">
-        {/* Settings link */}
+      {/* Foot: settings and who is signed in */}
+      <div className={`shrink-0 pb-3 grid gap-1 ${isCollapsed ? "px-1.5 pr-2.5" : "pl-[18px] pr-[22px]"}`}>
         <Link
           to="/dashboard/settings"
-          className={`flex items-center rounded-lg transition-all group relative ${
-            isCollapsed ? "justify-center p-2" : "px-3 py-2 gap-3"
+          aria-current={isLinkActive("/dashboard/settings") ? "page" : undefined}
+          className={`flex items-center rounded-[5px] transition-colors group relative ${
+            isCollapsed ? "justify-center p-2" : "px-2 py-[7px] gap-[11px]"
           } ${
             isLinkActive("/dashboard/settings")
-              ? "bg-bg-elevated border-l-2 border-accent-primary text-accent-primary"
-              : "text-text-secondary hover:bg-bg-elevated/45 hover:text-text-primary"
+              ? "text-text-primary font-[650]"
+              : "text-text-secondary font-medium hover:text-text-primary hover:bg-text-primary/[0.045]"
           }`}
         >
-          <Settings className="w-4 h-4 text-text-secondary group-hover:text-text-primary shrink-0" />
-          {!isCollapsed && <span className="text-[13px] font-medium">Settings</span>}
-
+          <Settings className="w-[17px] h-[17px] text-text-muted group-hover:text-text-primary shrink-0" aria-hidden="true" />
+          {!isCollapsed && (
+            <span className={`text-[15px] ${isLinkActive("/dashboard/settings") ? "hl" : ""}`}>Workspace settings</span>
+          )}
           {isCollapsed && (
-            <div className="absolute left-full ml-2.5 px-2 py-1 bg-bg-elevated border border-border-default rounded text-[11px] text-text-primary font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50 shadow-md">
-              Settings
+            <div className="absolute left-full ml-2.5 px-2 py-1 sheet text-[12px] text-text-primary font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-50">
+              Workspace settings
             </div>
           )}
         </Link>
 
-        {/* User Profile */}
-        <div className={`flex items-center ${isCollapsed ? "justify-center p-1" : "p-2 rounded-lg bg-bg-elevated border border-border-subtle gap-2.5"}`}>
-          {isCollapsed ? (
-            <div className="w-8 h-8 rounded-full bg-accent-bg text-accent-primary border border-accent-primary/20 text-[11px] font-bold flex items-center justify-center" title={`${user?.name || "User"} - ${userRole}`}>
-              {initials}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div className="w-8 h-8 rounded-full bg-accent-bg text-accent-primary border border-accent-primary/20 text-[11px] font-bold flex items-center justify-center shrink-0">
-                {initials}
-              </div>
-              <div className="min-w-0 flex-1">
-                <span className="block text-[12px] font-bold text-text-primary truncate">
-                  {user?.name || "Researcher Name"}
-                </span>
-                <span className="block text-[10px] text-text-muted truncate mt-0.5">
-                  {userRole}
-                </span>
-              </div>
-            </div>
+        <div
+          className={`flex items-center border-t border-border-default mt-2 ${isCollapsed ? "justify-center pt-2.5" : "gap-2.5 px-2 pt-2.5"}`}
+          title={isCollapsed ? `${user?.name || "User"}, ${userRole}` : undefined}
+        >
+          <span className="w-[30px] h-[30px] rounded-full bg-hl-yellow text-on-hl text-[11px] font-bold tracking-[0.02em] flex items-center justify-center shrink-0">
+            {initials}
+          </span>
+          {!isCollapsed && (
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-[650] text-text-primary leading-tight truncate">
+                {user?.name || "Researcher"}
+              </span>
+              <span className="block text-[12px] text-text-muted truncate">{userRole}</span>
+            </span>
           )}
         </div>
       </div>
 
-      {/* Create Workspace Modal */}
-      <CreateWorkspaceModal
-        isOpen={isCreateWorkspaceModalOpen}
-        onClose={() => setIsCreateWorkspaceModalOpen(false)}
-      />
-
-      {/* Join Workspace Modal */}
-      <JoinWorkspaceModal
-        isOpen={isJoinWorkspaceModalOpen}
-        onClose={() => setIsJoinWorkspaceModalOpen(false)}
-      />
+      <CreateWorkspaceModal isOpen={isCreateWorkspaceModalOpen} onClose={() => setIsCreateWorkspaceModalOpen(false)} />
+      <JoinWorkspaceModal isOpen={isJoinWorkspaceModalOpen} onClose={() => setIsJoinWorkspaceModalOpen(false)} />
     </aside>
   );
 };

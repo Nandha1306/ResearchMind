@@ -5,24 +5,17 @@ import { useWorkspaceStore } from "../../store/workspace.store";
 import { useAuthStore } from "../../store/auth.store";
 import { useWorkspaceDocuments } from "../../hooks/useDocuments";
 import { WorkspaceMembersList } from "../workspace/WorkspaceMembersList";
-import {
-  Sparkles,
-  SearchCode,
-  FileCheck,
-  Send,
-  ArrowRight,
-  BookOpen,
-  FileText,
-  CheckCircle2,
-  Users,
-  Layers,
-} from "lucide-react";
+import { Send, ArrowRight } from "lucide-react";
 
 interface RightContextPanelProps {
   isVisible: boolean;
   onClose?: () => void;
 }
 
+/*
+ * The workspace panel: tracing paper beside the page, with the project's
+ * figures, its members, a few shortcuts and a line to ask a question on.
+ */
 export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -56,19 +49,21 @@ export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible 
     return currentWorkspace.ownerId === user.id ? "Owner" : "Member";
   }, [currentWorkspace, user]);
 
-  // Dynamic page context label
+  // Where you are, marked in yellow
   const pageContextLabel = useMemo(() => {
     const path = location.pathname;
-    if (path.startsWith("/dashboard/documents")) return "Document Base";
-    if (path.startsWith("/dashboard/ai-researcher")) return "Vector Search";
+    if (path.startsWith("/dashboard/documents")) return "Documents";
+    if (path.startsWith("/dashboard/ai-researcher")) return "AI Researcher";
     if (path.startsWith("/dashboard/agent")) return "AI Agent";
-    if (path.startsWith("/dashboard/tasks")) return "Task Board";
-    if (path.startsWith("/dashboard/sources")) return "Knowledge Sources";
-    if (path.startsWith("/dashboard/analytics")) return "Workspace Insights";
-    if (path.startsWith("/dashboard/literature-review")) return "Literature Review";
-    if (path.startsWith("/dashboard/meeting-notes")) return "Meeting AI";
-    if (path.startsWith("/dashboard/report-drafter")) return "Report Engine";
-    return "Active Project";
+    if (path.startsWith("/dashboard/tasks")) return "Tasks";
+    if (path.startsWith("/dashboard/chat")) return "Team Chat";
+    if (path.startsWith("/dashboard/sources")) return "Sources";
+    if (path.startsWith("/dashboard/analytics")) return "Analytics";
+    if (path.startsWith("/dashboard/literature-review")) return "Literature review";
+    if (path.startsWith("/dashboard/meeting-notes")) return "Meeting notes";
+    if (path.startsWith("/dashboard/report-drafter")) return "Report drafter";
+    if (path.startsWith("/dashboard/settings")) return "Settings";
+    return "Overview";
   }, [location.pathname]);
 
   // Dynamic auto-grow height for chat textarea
@@ -95,137 +90,92 @@ export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible 
 
   if (!isVisible) return null;
 
+  const memberCount = currentWorkspace?.members?.length || 1;
+
+  const shortcut = (label: string, onClick: () => void) => (
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        className="w-full py-2.5 flex items-center justify-between gap-2 text-left text-[13.5px] font-medium text-text-primary cursor-pointer group"
+      >
+        <span className="group-hover:underline underline-offset-2">{label}</span>
+        <ArrowRight className="w-3.5 h-3.5 text-text-muted group-hover:text-text-primary transition-colors" aria-hidden="true" />
+      </button>
+    </li>
+  );
+
   return (
-    <aside className="w-80 shrink-0 bg-bg-surface flex flex-col h-full select-none z-15 overflow-hidden">
-      
-      {/* 1. STATIC TOP HEADER: Workspace Context (Fixed, Never Scrolls Away) */}
-      <div className="p-4 pb-3 border-b border-border-subtle bg-bg-surface shrink-0 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-accent-primary" />
-            <span>Workspace Context</span>
-          </h3>
-          <span className="bg-accent-bg border border-accent-primary/20 text-accent-primary text-[10px] font-bold px-2.5 py-0.5 rounded-full truncate max-w-[120px]">
-            {pageContextLabel}
-          </span>
+    <aside className="w-80 shrink-0 bg-bg-base flex flex-col h-full select-none z-15 overflow-hidden">
+      {/* 1. The project at a glance (stays put) */}
+      <div className="px-5 pt-5 pb-4 border-b border-border-default shrink-0">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[12px] font-medium text-text-muted">This workspace</span>
+          <span className="tag tag-yellow truncate max-w-[150px]">{pageContextLabel}</span>
         </div>
 
-        <div className="p-3 bg-bg-elevated border border-border-subtle rounded-xl space-y-2.5 shadow-xs">
+        <p className="font-display-section text-[22px] leading-tight text-text-primary mt-2 truncate">
+          {currentWorkspace?.name || "No active project"}
+        </p>
+
+        <dl className="grid grid-cols-2 gap-3 mt-4">
           <div>
-            <span className="block text-[10px] font-bold uppercase tracking-wider text-text-muted">
-              PROJECT NAME
-            </span>
-            <span className="block text-[14px] font-extrabold text-text-primary mt-0.5 truncate">
-              {currentWorkspace?.name || "No active project"}
-            </span>
+            <dt className="text-[12px] font-medium text-text-muted">Searchable</dt>
+            <dd className="text-[14px] font-semibold text-text-primary mt-0.5 tabular-nums">
+              {indexedCount} of {documents.length}
+            </dd>
           </div>
+          <div>
+            <dt className="text-[12px] font-medium text-text-muted">Members</dt>
+            <dd className="text-[14px] font-semibold text-text-primary mt-0.5">
+              {memberCount} <span className="font-normal text-text-muted">(you: {activeRole.toLowerCase()})</span>
+            </dd>
+          </div>
+        </dl>
 
-          {/* Grid Metrics */}
-          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border-subtle">
-            <div>
-              <span className="block text-[10px] font-semibold text-text-muted flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 text-success" />
-                INDEXED
-              </span>
-              <span className="block text-[13px] font-bold text-text-primary mt-0.5">
-                {indexedCount} / {documents.length} Sources
-              </span>
-            </div>
-            <div>
-              <span className="block text-[10px] font-semibold text-text-muted flex items-center gap-1">
-                <Users className="w-3 h-3 text-accent-primary" />
-                MEMBERS
-              </span>
-              <span className="block text-[13px] font-bold text-text-primary mt-0.5">
-                {currentWorkspace?.members?.length || 1} ({activeRole})
-              </span>
-            </div>
-          </div>
-
-          {/* Dynamic File Format Chips */}
-          <div className="pt-2 border-t border-border-subtle flex items-center gap-2 text-[10px] text-text-secondary">
-            <span className="px-2 py-0.5 rounded bg-bg-surface border border-border-subtle font-semibold flex items-center gap-1">
-              <FileText className="w-3 h-3 text-red-400" />
-              {pdfCount} PDF
+        {/* What the documents are */}
+        <div className="flex flex-wrap items-center gap-1.5 mt-3.5">
+          <span className="tag tag-plain tabular-nums">{pdfCount} PDF</span>
+          <span className="tag tag-plain tabular-nums">{docxCount} DOCX</span>
+          {noteCount > 0 && (
+            <span className="tag tag-plain tabular-nums">
+              {noteCount} {noteCount === 1 ? "note" : "notes"}
             </span>
-            <span className="px-2 py-0.5 rounded bg-bg-surface border border-border-subtle font-semibold flex items-center gap-1">
-              <FileText className="w-3 h-3 text-blue-400" />
-              {docxCount} DOCX
-            </span>
-            {noteCount > 0 && (
-              <span className="px-2 py-0.5 rounded bg-bg-surface border border-border-subtle font-semibold flex items-center gap-1">
-                <FileText className="w-3 h-3 text-emerald-400" />
-                {noteCount} {noteCount === 1 ? "Note" : "Notes"}
-              </span>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
-      {/* 2. MIDDLE SECTION: Quick Actions + RAG System Status (Fills all remaining height) */}
-      <div className="p-4 flex-1 min-h-0 overflow-y-auto space-y-4 no-scrollbar">
+      {/* 2. Members and shortcuts (scrolls) */}
+      <div className="px-5 py-4 flex-1 min-h-0 overflow-y-auto space-y-6 no-scrollbar">
         {/* Members, with a Remove action for the owner (SEC-010). */}
         <WorkspaceMembersList />
 
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary mb-2.5">
-            Quick Actions
-          </h3>
-          <div className="space-y-2">
-            <button
-              onClick={() => navigate("/dashboard/ai-researcher")}
-              className="w-full h-9 flex items-center justify-between px-3 text-[12px] font-medium text-text-primary bg-bg-elevated border border-border-subtle hover:border-accent-primary/40 rounded-lg text-left transition-all cursor-pointer shadow-xs"
-            >
-              <span className="flex items-center gap-2">
-                <SearchCode className="w-4 h-4 text-accent-primary" />
-                <span>AI Researcher Q&A</span>
-              </span>
-              <ArrowRight className="w-3.5 h-3.5 text-text-muted" />
-            </button>
-
-            <button
-              onClick={() => navigate("/dashboard/documents")}
-              className="w-full h-9 flex items-center justify-between px-3 text-[12px] font-medium text-text-primary bg-bg-elevated border border-border-subtle hover:border-accent-primary/40 rounded-lg text-left transition-all cursor-pointer shadow-xs"
-            >
-              <span className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-blue-400" />
-                <span>Browse Documents</span>
-              </span>
-              <ArrowRight className="w-3.5 h-3.5 text-text-muted" />
-            </button>
-
-            <button
-              onClick={() => navigate("/dashboard/documents")}
-              className="w-full h-9 flex items-center justify-between px-3 text-[12px] font-medium text-text-primary bg-bg-elevated border border-border-subtle hover:border-accent-primary/40 rounded-lg text-left transition-all cursor-pointer shadow-xs"
-            >
-              <span className="flex items-center gap-2">
-                <FileCheck className="w-4 h-4 text-success" />
-                <span>Upload New Document</span>
-              </span>
-              <ArrowRight className="w-3.5 h-3.5 text-text-muted" />
-            </button>
-          </div>
+          <h3 className="text-[12px] font-medium text-text-muted pb-1.5 border-b border-border-default">Shortcuts</h3>
+          <ul className="divide-y divide-border-default">
+            {shortcut("Ask the AI Researcher", () => navigate("/dashboard/ai-researcher"))}
+            {shortcut("Browse documents", () => navigate("/dashboard/documents"))}
+            {shortcut("Upload a document", () => navigate("/dashboard/documents"))}
+          </ul>
         </div>
 
         {/* The former "RAG Engine Status: Operational" card was hard-coded and
             never reflected real service health, so it was removed (P1-A25). */}
       </div>
 
-      {/* 3. STATIC BOTTOM FOOTER: Ask ResearchMind Chat Box (Anchored to bottom edge) */}
-      <div className="p-3.5 border-t border-border-default bg-bg-surface shrink-0 mt-auto shadow-lg">
+      {/* 3. Ask ResearchMind (anchored to the bottom) */}
+      <div className="px-4 py-3.5 border-t border-border-default bg-bg-base shrink-0 mt-auto">
         <form onSubmit={handleSendChat} className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-text-muted uppercase tracking-wider flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-accent-primary" />
-              <span>Ask ResearchMind</span>
-            </span>
-            <span className="text-[9px] text-text-muted font-mono">
-              Press Enter ↵
-            </span>
+            <label htmlFor="context-panel-ask" className="text-[12px] font-medium text-text-muted">
+              Ask ResearchMind
+            </label>
+            <span className="text-[12px] text-text-muted">Enter to send</span>
           </div>
 
-          <div className="relative flex items-center bg-bg-elevated border border-border-subtle focus-within:border-accent-primary/70 rounded-xl transition-all shadow-xs overflow-hidden">
+          <div className="relative">
             <textarea
+              id="context-panel-ask"
               ref={textareaRef}
               rows={1}
               value={chatMessage}
@@ -233,12 +183,12 @@ export const RightContextPanel: React.FC<RightContextPanelProps> = ({ isVisible 
               onChange={(e) => setChatMessage(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ask about your project..."
-              className="w-full py-2.5 pl-3 pr-10 text-[12px] text-text-primary bg-transparent placeholder:text-text-muted outline-none resize-none max-h-28 no-scrollbar leading-snug font-sans"
+              className="input-paper block py-2.5 pl-3 pr-10 text-[13.5px] resize-none max-h-28 no-scrollbar leading-snug"
             />
             <button
               type="submit"
               disabled={!chatMessage.trim()}
-              className="absolute right-2 bottom-2 p-1.5 rounded-lg text-accent-primary hover:text-white hover:bg-accent-primary disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-accent-primary transition-all cursor-pointer"
+              className="absolute right-1.5 bottom-1.5 w-7 h-7 grid place-items-center rounded-md bg-accent-primary text-on-accent hover:bg-accent-hover disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
               title="Submit prompt"
             >
               <Send className="w-3.5 h-3.5" />
