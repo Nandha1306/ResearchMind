@@ -13,9 +13,9 @@ import { Loader2, AlertCircle, RotateCcw, LogOut } from "lucide-react";
 // Full-screen state shown while the workspace list is being resolved for the
 // first time in this session.
 const WorkspaceResolvingScreen: React.FC = () => (
-  <div className="min-h-screen bg-[#0A0A0A] flex flex-col items-center justify-center gap-3">
-    <Loader2 className="w-8 h-8 animate-spin text-[#7C6AF7]" />
-    <span className="text-muted-foreground text-[13px]">Verifying workspaces...</span>
+  <div className="min-h-screen bg-bg-base flex flex-col items-center justify-center gap-3" role="status">
+    <Loader2 className="w-7 h-7 animate-spin text-text-primary" />
+    <span className="text-text-muted text-[13.5px]">Verifying workspaces...</span>
   </div>
 );
 
@@ -32,36 +32,30 @@ const WorkspaceUnavailableScreen: React.FC<{
   const { signOut, isSigningOut } = useSignOut();
 
   return (
-    <div className="min-h-screen bg-[#0A0A0A] flex flex-col items-center justify-center gap-4 p-6 text-center">
-      <div className="w-12 h-12 rounded-2xl bg-destructive/10 border border-destructive/30 flex items-center justify-center">
-        <AlertCircle className="w-6 h-6 text-destructive" />
-      </div>
-      <div className="space-y-1.5 max-w-sm">
-        <h2 className="text-base font-bold text-[#EDEDEE]">Couldn't load your workspaces</h2>
-        <p className="text-[13px] text-muted-foreground leading-relaxed">
+    <div className="min-h-screen bg-bg-base flex flex-col items-center justify-center p-6">
+      <div className="sheet w-full max-w-md p-7">
+        <p className="flex items-center gap-2 text-[13.5px] font-semibold text-error">
+          <AlertCircle className="w-4 h-4" aria-hidden="true" />
+          <span>Something went wrong</span>
+        </p>
+        <h2 className="section-title mt-2">Couldn't load your workspaces</h2>
+        <p className="font-read text-[15px] leading-relaxed text-text-secondary mt-2">
           {message || "We couldn't reach the workspace service. Check your connection and try again."}
         </p>
-      </div>
-      <div className="flex items-center gap-2">
-        <button
-          onClick={onRetry}
-          className="h-9 px-4 rounded-lg bg-[#7C6AF7] hover:bg-[#6b58f6] text-white text-[13px] font-semibold flex items-center gap-2 cursor-pointer transition-colors"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Try again</span>
-        </button>
-        <button
-          onClick={signOut}
-          disabled={isSigningOut}
-          className="h-9 px-4 rounded-lg border border-[#2A2A2A] hover:border-destructive hover:bg-destructive/10 text-muted-foreground hover:text-destructive text-[13px] font-semibold flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-        >
-          {isSigningOut ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <LogOut className="w-3.5 h-3.5" />
-          )}
-          <span>{isSigningOut ? "Signing out..." : "Sign Out"}</span>
-        </button>
+        <div className="flex items-center gap-2.5 mt-6">
+          <button onClick={onRetry} className="btn-ink">
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Try again</span>
+          </button>
+          <button onClick={signOut} disabled={isSigningOut} className="btn-quiet">
+            {isSigningOut ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <LogOut className="w-3.5 h-3.5" />
+            )}
+            <span>{isSigningOut ? "Signing out..." : "Sign Out"}</span>
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -139,19 +133,24 @@ const LiteratureReviewPage = lazy(() =>
   import("../pages/LiteratureReviewPage").then((m) => ({ default: m.LiteratureReviewPage }))
 );
 
-// Generic placeholder page to render for sub-routes under development
-const PlaceholderPage: React.FC<{ title: string }> = ({ title }) => {
+/*
+ * A page that is not built yet: the page's title and what it will be for,
+ * over a blank ruled sheet. No sample data.
+ */
+const PlaceholderPage: React.FC<{ title: string; lede: string }> = ({ title, lede }) => {
   return (
-    <div className="p-6 flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] text-center bg-bg-base text-text-primary">
-      <div className="max-w-md space-y-4 p-8 bg-bg-surface border border-border-default rounded-xl shadow-lg">
-        <div className="w-12 h-12 rounded-xl bg-accent-bg flex items-center justify-center text-accent-primary font-bold text-lg mx-auto">
-          RM
-        </div>
-        <h2 className="text-xl font-bold text-text-primary mt-4">{title}</h2>
-        <p className="text-[13px] text-text-secondary leading-relaxed">
-          The <strong>{title}</strong> module is currently in development. It will soon connect to the ResearchMind AI backend infrastructure to provide full research automation workflows.
-        </p>
+    <div className="px-6 md:px-9 pt-10 pb-20 max-w-[1320px] w-full">
+      <header className="mb-8">
+        <h1 className="page-title">{title}</h1>
+        <p className="page-lede mt-3">{lede}</p>
+      </header>
+      <div
+        className="sheet max-w-[720px] h-64 relative overflow-hidden bg-[repeating-linear-gradient(to_bottom,transparent_0,transparent_31px,var(--border-subtle)_31px,var(--border-subtle)_32px)]"
+        aria-hidden="true"
+      >
+        <span className="absolute inset-y-0 left-14 w-px bg-margin/70" />
       </div>
+      <p className="mt-4 text-[13.5px] text-text-muted">This page is not built yet.</p>
     </div>
   );
 };
@@ -220,15 +219,15 @@ export const AppRouter: React.FC = () => {
               <Route path="/dashboard/tasks" element={<KanbanPage />} />
               <Route path="/dashboard/documents" element={<DocumentsPage />} />
               <Route path="/dashboard/chat" element={<ChatPage />} />
-              <Route path="/dashboard/sources" element={<PlaceholderPage title="Data Sources" />} />
-              <Route path="/dashboard/analytics" element={<PlaceholderPage title="Analytics Insight" />} />
+              <Route path="/dashboard/sources" element={<PlaceholderPage title="Sources" lede="This page will list every paper your team has cited, as a reference list you can copy into the report." />} />
+              <Route path="/dashboard/analytics" element={<PlaceholderPage title="Analytics" lede="This page will show how the project moves over time: questions asked, documents added and tasks finished." />} />
               <Route path="/dashboard/ai-researcher" element={<SemanticSearchPage />} />
               <Route path="/dashboard/agent" element={<AgentPage />} />
               <Route path="/app/workspace/:id/search" element={<WorkspaceSearchDeepLink />} />
               <Route path="/dashboard/literature-review" element={<LiteratureReviewPage />} />
               <Route path="/dashboard/meeting-notes" element={<MeetingSummarizerPage />} />
-              <Route path="/dashboard/report-drafter" element={<PlaceholderPage title="Report Drafter Copilot" />} />
-              <Route path="/dashboard/settings" element={<PlaceholderPage title="Workspace Settings" />} />
+              <Route path="/dashboard/report-drafter" element={<PlaceholderPage title="Report drafter" lede="This page will help you draft report sections from your team's notes and sources." />} />
+              <Route path="/dashboard/settings" element={<PlaceholderPage title="Workspace settings" lede="This page will let you rename the workspace, change its invite code and manage its members. For now, members are listed in the workspace panel on the right." />} />
             </Route>
           </Route>
 
