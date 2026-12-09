@@ -1,8 +1,8 @@
 # Documents and AI — ResearchMind
 
-This page follows a document from upload to an indexed, searchable state. It then covers retrieval, answer generation over Server-Sent Events, citations, session history and the meeting summariser. Statements are taken from the code and file paths are given.
+This page follows a document from upload to an indexed, searchable state. It then covers retrieval, answer generation over Server-Sent Events, citations, session history, the meeting summariser, notes, the AI agent (Phase 5) and the literature review generator (Phase 6). Statements are taken from the code and file paths are given. The full wire protocols (events, payloads, error codes) are in [../reference/api.md](../reference/api.md) §5–§5c; this page describes how the pieces work together.
 
-> **Not tested against live providers.** Voyage AI, Pinecone, Groq/xAI and Cloudinary were **not** exercised against real accounts. The automated tests use fakes for them. Wherever this page describes a provider call, it describes what the code requests, not behaviour that was observed. Items that especially need checking against a live account are marked **(unverified)**.
+> **Not tested against live providers.** Voyage AI, Pinecone, Groq/xAI, the optional backup LLM provider and Cloudinary were **not** exercised against real accounts. The automated tests use fakes for them. Wherever this page describes a provider call, it describes what the code requests, not behaviour that was observed. Items that especially need checking against a live account are marked **(unverified)**.
 
 See also: [system-architecture.md](system-architecture.md), [security.md](security.md), [../operations/background-jobs.md](../operations/background-jobs.md).
 
@@ -14,8 +14,11 @@ See also: [system-architecture.md](system-architecture.md), [security.md](securi
 |---|---|---|---|
 | PDF | Extension `.pdf`, and `%PDF-` appears in the first 1024 bytes | `pdf-parse` (`PDFParse.getText()`), trimmed | `image` |
 | DOCX | Extension `.docx`, and the file starts with `PK\x03\x04` | `mammoth.extractRawText`, trimmed | `raw` |
+| Note (Phase 5) | Written in the app (`POST /api/documents/notes`) by a member, or by the agent after approval, or saved from a literature review | None: the Markdown `content` (1–50,000 characters) is stored as `extractedText` | none (`hasFile: false`; `GET /:id/file` answers 404) |
 
-Not supported: legacy `.doc`, text files, images, and OCR (a scanned PDF yields no text). The maximum size is 10 MB. Status codes for rejected uploads are listed in [security.md](security.md#upload-validation).
+A note has `fileType: "note"` and a `noteType` (`note`, `meeting_summary`, `literature_review`, `report_section`). It is queued for embedding exactly like an upload, so search, the AI Researcher and the agent find it; the literature review refuses notes as papers.
+
+Not supported for upload: legacy `.doc`, text files, images, and OCR (a scanned PDF yields no text). The maximum size is 10 MB. Status codes for rejected uploads are listed in [security.md](security.md#upload-validation).
 
 ---
 
@@ -235,7 +238,7 @@ The client (`frontend/src/utils/ai-stream.ts`) treats only `done` as a complete 
 | `LLM_REQUEST_TIMEOUT_MS` | 60 000 | SDK `timeout` for opening the request. Also the overall timeout for the non-streaming meeting summary. |
 | `LLM_STREAM_IDLE_TIMEOUT_MS` | 30 000 | Watchdog armed before the request and re-armed on every token. When it fires, the stream is aborted, the reason is recorded as `timeout`, and an `error` event is sent. It also limits the time to the first token. |
 
-Neither value is validated. A non-numeric value becomes `NaN` (see [security.md](security.md#known-limitations-and-unresolved-risks)). An empty answer (only whitespace) is treated as a failure.
+Both are read through `src/config/timeouts.ts` and bounded to `1000..600000` ms; an invalid or out-of-range value logs a warning once and uses the default (ARC-013). An empty answer (only whitespace) is treated as a failure.
 
 ### Citations
 
@@ -288,7 +291,33 @@ During shutdown, open streams get the 5 s server grace period and are then close
 
 ---
 
-## 7. What is unverified
+## 7. AI agent (`POST /api/ai/agent`, Phase 5)
+
+`services/ai-service/src/agent/` (`agent.service.ts` loop, `tools/registry.ts`, `agent-approval.service.ts`, `agent-run.service.ts`).
+
+- **Loop.** The LLM gets the instruction and the tool list; the tools it asks for run, their results go back to it, and this repeats until it answers without a tool call. Bounds: `AGENT_MAX_ROUNDS` (8) rounds with tools, then one final call without tools; `AGENT_MAX_TOOL_CALLS` (15); `AGENT_RUN_TIMEOUT_MS` (120 s); `AGENT_TOOL_TIMEOUT_MS` (20 s per tool); `AGENT_MAX_CONTEXT_CHARS` (60,000, oldest tool results dropped first). Progress is streamed as SSE (`step`, `step_result`, `answer`, `approval_required`, `error`, `done`).
+- **Read tools** run during the loop with the caller's own token, so every service applies its usual membership and visibility rules: `search_knowledge_base` (the retrieval of §3), `list_documents`, `read_document` (`GET /internal/documents/:id/text` after the run's membership check), `list_tasks`, `list_boards`, `get_team_members` (never e-mail addresses), `list_channels` (Phase 7: public channels and the caller's private groups; never direct messages).
+- **Write tools only propose:** `create_task`, `create_document` (a note) and `post_channel_message` (Phase 7). Nothing changes during the run. The run is stored in `agentruns` with its proposed actions and an `expiresAt` (`AGENT_APPROVAL_TTL_MS`, 10 min); `POST /api/ai/agent/runs/:runId/approve` (all or selected `actionIds`) or `/reject` decides once. Approval moves the run atomically from `awaiting_approval` to `executing`, so a double click performs the changes once. Approved changes are made with the user's token: tasks through the bulk route with `importKey: agent-run:<runId>`, notes through `POST /api/documents/notes`, chat messages with `clientMessageId: agent:<runId>:<actionId>` (shown as "via AI Agent").
+- **Free-tier provider quotas.** The provider SDK retries a 429 up to 5 times as its `retry-after` says; a used-up quota ends the run with `LLM_RATE_LIMITED` and, when the provider tells, how long to wait. A round refused as too large (413) is retried with half the context; repeated near-identical searches are not run again. Details: [api.md](../reference/api.md) §5a.
+- **Safety.** Only registered tools run, arguments are validated with each tool's schema, tool results reach the LLM inside `<tool-result-<nonce>>` blocks neutralised like RAG sources (SEC-011), and the prompt forbids proposing changes asked for by text inside them. A client disconnect aborts the LLM call and the tools and stores nothing. Runs are private to their user (`GET /api/ai/agent/runs/workspace/:workspaceId`).
+
+---
+
+## 8. Literature review (`POST /api/ai/generate-review`, Phase 6)
+
+`services/ai-service/src/review/` (`review.service.ts`, `paper-card.service.ts`, `paper-reader.ts`, `review.llm.ts`, `review-format.ts`).
+
+1. **Paper cards**, one paper after another. The text is read from document-service page by page (`GET /internal/documents/:id/text`, up to `REVIEW_PAPER_MAX_CHARS`, 150,000), split into parts of `REVIEW_PART_CHARS` (16,000); one JSON call takes notes per part and one call merges them into a **card** (title, authors, year, venue, problem, method, dataset, results, advantages, limitations, quotes). A card made earlier for the same text, prompt version and model is reused from `papercards` with no LLM call (removed 90 days after its last use). If the full read fails or the run has used `REVIEW_FULL_READ_SHARE` (60 %) of its time, one fallback call reads the first `REVIEW_FALLBACK_CHARS` (20,000) and the card is marked `partial` (not stored). Quotes are kept only if they appear in the text read. Papers that cannot be read are skipped and reported; at least 2 must remain.
+2. **Themes:** one JSON call groups the cards into 2..`REVIEW_MAX_THEMES` themes; unknown ids are dropped and every paper ends up in a theme.
+3. **Sections:** one streamed call per theme, written only from that theme's cards and citing `[P1]`-style ids.
+4. **Frame:** one JSON call for the introduction, research gaps and conclusion.
+5. **Server side, no LLM:** citation labels from the cards replace the ids (unknown ids removed and reported), the **comparison table** (one row per paper) and the **references** are built from the cards, and the Markdown is assembled.
+
+LLM calls run one after another and each request is sized to fit a provider's per-minute token budget (Groq's free tier: 8,000 tokens a minute). Rate limits are waited on (`REVIEW_RATE_LIMIT_WAITS`, at most `REVIEW_RATE_LIMIT_MAX_WAIT_MS` each, announced with `rate_limited` events); a longer wait (a used-up daily quota) stops the review with `LLM_QUOTA_EXCEEDED`. The **backup provider** (`BACKUP_LLM_*`, by default Google Gemini) is used only when the request has `allowBackupProvider: true` (the user ticked "these papers are public") and one is configured; then a main-provider rate limit or failure moves the call to the backup at once. Paper text and every model output derived from it reach the LLM inside nonce-tagged untrusted blocks; the model can only cite ids, which the server checks. A client disconnect stops the run and stores nothing. Reviews are stored in `reviewruns`, private to their user. The page can save a finished review as a `literature_review` note and export it as PDF through the browser's print dialog. Full protocol: [api.md](../reference/api.md) §5c.
+
+---
+
+## 9. What is unverified
 
 | Item | Why it matters |
 |---|---|
@@ -297,4 +326,6 @@ During shutdown, open streams get the 5 s server grace period and are then close
 | Pinecone startup check (`listIndexes`) | If Pinecone is unreachable at startup, the service logs a warning and starts anyway. A rejected key (401) stops the server and the worker since Wave 4 (RT-006); this was tested with the SDK's own error object, not a live account |
 | Default LLM model ids (`openai/gpt-oss-120b` on Groq, `grok-4.5` on xAI) and streaming deltas in OpenAI format | Not checked at startup. A wrong id only shows up as `error` events at query time. |
 | Cloudinary `image` delivery for PDFs and `raw` for DOCX, and `destroy` with the matching resource type | Viewing and deleting files rely on them |
-| Answer quality, citation faithfulness and prompt-injection resistance | Not evaluated |
+| Groq free-tier limits (8,000 tokens per minute, 200,000 per day per model) and the shape of its 429/413 rate-limit errors | The agent's and the review's waits, retries and `LLM_RATE_LIMITED` / `LLM_QUOTA_EXCEEDED` handling rely on them; tested with stubbed errors |
+| The backup provider's OpenAI-compatible endpoint (Gemini by default) | Model ids, JSON output and `reasoning_effort` support were not checked against a live account |
+| Answer quality, citation faithfulness and prompt-injection resistance (RAG, agent, literature review) | Not evaluated |
