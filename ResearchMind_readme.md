@@ -32,7 +32,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | AI Service (+ embedding worker) | `services/ai-service` | 5006 | Implemented |
 | Notification Service | `services/notification-service` | — | Not implemented (empty placeholder) |
 | Chat Service | `services/chat-service` | 5007 | Implemented (Phase 7): REST channels, private groups and direct messages, messages, edit/delete and reactions, @mentions, unread and mention counts, live updates over Socket.IO (typing, presence, mention notices), and the Team Chat page (`/dashboard/chat`); the AI agent posts approved messages. Mention notifications outside the app wait for Phase 8 |
-| Frontend | `frontend` | 5173 | Implemented |
+| Frontend | `frontend` | 5173 | Implemented. Notebook UI redesign (paper and ink, highlighter colours, Archivo and Literata fonts, light and dark themes, the "Folded R" logo) across every screen; see [docs/design/notebook-ui.md](docs/design/notebook-ui.md) |
 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
 
@@ -45,9 +45,9 @@ This README describes the full product design. Much of it is **not built yet**. 
 - **AI Q&A**: `POST /api/ai/query` streams Server-Sent Events: `start`, `sources`, `token`, then `done` (`sessionId`, `unverifiedCitations`), or `error` (`message`, `partial`). The query is trimmed and must be 1–2000 characters; `topK` is 1–10. `GET /api/ai/sessions/workspace/:workspaceId` lists past sessions, and `POST /api/ai/search` returns raw retrieval results. The frontend Q&A page streams from `/api/ai/query`.
 - **Meeting summarizer**: `POST /api/ai/summarize-meeting` returns structured JSON (not streamed). The page can create tasks from action items.
 - **Tasks**: boards, tasks, subtasks, activity log and a drag-and-drop Kanban board. The assignee must be a workspace member's user id (`400` otherwise). Bulk creation (`POST /api/tasks/workspaces/:workspaceId/tasks/bulk`) takes at most 50 tasks, is all-or-nothing through a compensating rollback (no database transaction; if the rollback itself fails, a partial import can remain and is only logged), and is idempotent with an optional `importKey`.
-- **Tests/CI**: `npm test` runs `tests/*.test.ts` and then, serialized, `tests/*.timing.ts` with Node's test runner via `tsx` (Wave 6 final local run: 794 unit tests including 1 opt-in skip, 57 timing tests) against a disposable MongoDB and Redis (`TEST_MONGO_URI`, `TEST_REDIS_URL`). GitHub Actions (`.github/workflows/ci.yml`, rewritten in Wave 6) has five required jobs: `static` (typecheck of services, frontend and tests, lint with at most 3 warnings), `build` (all seven builds), `test` (unit and timing stages against an authenticated MongoDB and a password-protected Redis started on loopback), `compose-runtime` and `audit`. It has not run on GitHub yet. See [docs/testing.md](docs/testing.md).
+- **Tests/CI**: `npm test` runs `tests/*.test.ts` and then, serialized, `tests/*.timing.ts` with Node's test runner via `tsx` against a disposable MongoDB and Redis (`TEST_MONGO_URI`, `TEST_REDIS_URL`); there are 100 test files, and CI requires at least 794 unit tests (1 opt-in skip allowed) and 57 timing tests. GitHub Actions (`.github/workflows/ci.yml`, rewritten in Wave 6) runs on pushes and pull requests to `develop` and `main` and has five required jobs: `static` (typecheck of services, frontend and tests, lint at zero warnings), `build` (every service and the frontend), `test` (unit and timing stages against an authenticated MongoDB and a password-protected Redis started on loopback), `compose-runtime` and `audit`. The project runs on Node 22 (`.nvmrc`); the pinned actions use the Node 24 runtime. See [docs/testing.md](docs/testing.md).
 
-**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no notifications for chat @mentions outside the app, no report drafter or onboarding summary, no progress dashboard (the Overview page only shows indexed-document, Q&A-session and member counts plus the latest session), no caching layer or Redis pub/sub, no Dockerfiles or deployment, no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
+**Known limitations / not yet implemented.** No notifications of any kind, no Google sign-in (button shows "coming soon"), no password reset, no profile editing, no notifications for chat @mentions outside the app, no report drafter or onboarding summary, no progress dashboard (the Overview page shows a summary of indexing, open tasks and questions asked, the latest Q&A answer, tasks due this week, recent documents and open tasks per member, but no charts or AI usage stats), no caching layer or Redis pub/sub, no Dockerfiles or deployment (a free-tier hosting plan is written up in [docs/deployment/free-tier-plan.md](docs/deployment/free-tier-plan.md) but not carried out), no demo seed script. The Sources, Analytics, Report Drafter and Settings pages are placeholders.
 
 **Verification status.** How far each feature is backed by evidence. "Automated tests" means `npm test` (with `TEST_MONGO_URI`); no test calls a live provider, and React components are not tested.
 
@@ -67,7 +67,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Boards, task CRUD, activity log | Implemented but partially verified | Tested through assignee and bulk paths only |
 | Gateway proxying, Redis rate limits (including the per-IP auth limiter for refresh, `/me` and logout), CORS allow-list, JSON 404 | Implemented & verified (automated tests) | Path guard, stream proxy, CORS and 404 tests; rate limits with a real disposable Redis (`gateway-rate-limit.timing.ts`, `gateway-trust-proxy.timing.ts`) |
 | AI session history (private to the asking member, paged), `POST /api/ai/search` results | Implemented but partially verified | History privacy and paging tested with real MongoDB (`ai-session-privacy.integration.test.ts`); search error mapping tested; result content only with stubbed providers |
-| Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, AI Agent, Overview, Team Chat) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
+| Frontend pages (Documents, AI Q&A, Meeting Notes, Kanban drag and drop, AI Agent, Literature Review, Overview, Team Chat) | Implemented but partially verified | Built and typechecked in CI; helpers unit-tested; pages checked manually only, no browser tests |
 | Document ingestion formats | Partially implemented | Uploads: PDF and DOCX; Markdown notes are written in the app; Markdown/TXT file upload planned |
 | AI task creation | Implemented (Phase 5) | From meeting action items (bulk creation), or proposed by the AI agent and created after the user approves |
 | Auth account features | Partially implemented | No password reset, Google sign-in or profile editing |
@@ -94,6 +94,8 @@ This README describes the full product design. Much of it is **not built yet**. 
 | Background jobs (embedding queue, worker, recovery sweep) | [docs/operations/background-jobs.md](docs/operations/background-jobs.md) |
 | Testing and CI | [docs/testing.md](docs/testing.md) |
 | Deployment and operations (infrastructure only; not production-ready) | [docs/deployment/docker-process.md](docs/deployment/docker-process.md) |
+| Free-tier deployment plan (planned, not carried out) | [docs/deployment/free-tier-plan.md](docs/deployment/free-tier-plan.md) |
+| UI design guide (the notebook: tokens, highlighter colours, type, controls) | [docs/design/notebook-ui.md](docs/design/notebook-ui.md) |
 | Architecture decision records | [docs/adr/](docs/adr/) |
 | Per-component notes | [frontend](frontend/README.md), [packages/shared](packages/shared/README.md), [api-gateway](services/api-gateway/README.md), [auth-service](services/auth-service/README.md), [workspace-service](services/workspace-service/README.md), [document-service](services/document-service/README.md), [task-service](services/task-service/README.md), [ai-service](services/ai-service/README.md), [notification-service](services/notification-service/README.md) |
 
@@ -175,7 +177,7 @@ Beyond answering questions, AI agents **actively work** alongside the team:
 |--------|---------|-------------|--------|
 | 📄 Document Ingestion | Upload PDF, DOCX (MD, TXT planned) | Chunking + Embedding pipeline | Implemented for PDF and DOCX only |
 | 🔍 Semantic Search | Natural language Q&A over all documents | RAG — vector similarity search | Implemented |
-| 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | In progress: backend done (read tools, task and note proposals, approval flow); no UI yet |
+| 🤖 AI Agent | Multi-step task automation | Tool calling + ReAct loop | Implemented (Phase 5): read tools, approval-gated task, note and (Phase 7) chat message proposals, AI Agent page with live steps and run history |
 | 📚 Literature Review Generator | Auto-generate review from papers | Multi-pass structured generation over the full paper text | Implemented (Phase 6): backend and Literature Review page |
 | 📝 Meeting Summarizer | Paste notes → decisions + tasks | Structured output prompting | Implemented |
 | ✅ Task Manager | Kanban board + AI task creation | Agent tool execution | Kanban board implemented; tasks are created manually, from meeting action items (bulk creation), or by the AI agent after approval |
@@ -209,11 +211,11 @@ This means:
 - Cost-efficient — only relevant context hits the LLM
 - Scalable — works with hundreds of documents
 
-### 🔜 AI Agent with Tool Calling (roadmap)
+### ✅ AI Agent with Tool Calling (implemented, Phase 5)
 
 > **Implemented (Phase 5).** `POST /api/ai/agent` exists with read tools and write tools that propose tasks and notes; nothing changes until the user approves (see `docs/reference/api.md` §5a and §5b). The AI Agent page (`/dashboard/agent`) runs instructions, shows each step live and collects the approval; since Phase 7 it can also propose a team chat message (`post_channel_message`). The project's LLM is Groq/xAI through the OpenAI SDK, not Claude.
 
-The planned agent uses the LLM's **function calling API** with a ReAct (Reasoning + Acting) loop:
+The agent uses the LLM's **function calling API** with a ReAct (Reasoning + Acting) loop:
 
 - Agent receives a natural language instruction
 - Reasons about what steps are needed
@@ -234,7 +236,7 @@ A real background data pipeline:
 
 ### ✅ Structured Output Generation
 
-> **Status:** the meeting summarizer and the literature review generator (Phase 6, backend) use schema-guided prompting with zod-validated JSON. The review is multi-pass (paper cards, themes, sections, frame) and every citation is tracked to a source **document**; page-level citations are not implemented (extracted text keeps no page numbers).
+> **Status:** the meeting summarizer and the literature review generator (Phase 6) use schema-guided prompting with zod-validated JSON. The review is multi-pass (paper cards, themes, sections, frame) and every citation is tracked to a source **document**; page-level citations are not implemented (extracted text keeps no page numbers).
 
 For literature reviews and meeting summaries, the system uses:
 - Schema-guided prompting to force structured JSON output
@@ -377,7 +379,7 @@ User: "Summarize today's meeting and create tasks"
 |---------|-----------|-----|
 | Framework | React 19 + Vite + TypeScript | Fast dev server, modern tooling |
 | State Management | Zustand (+ TanStack React Query for server state) | Lightweight, no boilerplate |
-| Styling | Tailwind CSS + shadcn/ui | Fast, consistent UI |
+| Styling | Tailwind CSS 4 with the notebook design tokens (`frontend/src/index.css`), Archivo + Literata fonts, light and dark themes | One consistent look on every screen ([docs/design/notebook-ui.md](docs/design/notebook-ui.md)); the shadcn Button and Card were replaced by notebook controls |
 | File Upload | react-dropzone *(planned)* | PDF/DOCX drag-and-drop |
 | Rich Text Editor | TipTap *(planned)* | Extensible, supports collaboration |
 | Real-time | socket.io-client 4 (Team Chat page, Phase 7) | Chat live updates, WebSocket only |
@@ -385,7 +387,7 @@ User: "Summarize today's meeting and create tasks"
 | Routing | React Router v7 | Standard SPA routing |
 | Drag and Drop | @dnd-kit/core | Kanban board |
 | AI Streaming | `fetch` + `ReadableStream` SSE parser | Token-by-token output from `POST /api/ai/query` (EventSource cannot send a POST body) |
-| Charts | Recharts *(installed; no page uses it yet)* | Progress dashboard |
+| Charts | Recharts *(planned; not installed)* | Progress dashboard |
 | PDF Viewer | react-pdf | View uploaded papers in-app |
 
 ### Backend (per microservice)
@@ -406,9 +408,9 @@ User: "Summarize today's meeting and create tasks"
 | Tool | Purpose |
 |------|---------|
 | MongoDB + Mongoose | Primary data store — documents, tasks, users |
-| Redis (ioredis) | Gateway rate limiting and the embedding job queue (caching, pub/sub and presence are planned) |
+| Redis (ioredis) | Gateway rate limiting and the embedding job queue (caching and pub/sub are planned; chat presence is kept in chat-service's memory) |
 | Pinecone | Vector database for semantic search |
-| Groq / xAI via the OpenAI SDK | LLM for Q&A and meeting summaries (Anthropic Claude is not used) |
+| Groq / xAI via the OpenAI SDK | LLM for Q&A, meeting summaries, the AI agent and the literature review (Anthropic Claude is not used); an optional OpenAI-compatible backup (Google Gemini by default) for the literature review only |
 | Voyage AI embeddings (`voyage-3` by default) | Generate document + query embeddings |
 | Docker + Compose | Local infrastructure only (MongoDB, Redis, Mongo Express) |
 
@@ -416,7 +418,7 @@ User: "Summarize today's meeting and create tasks"
 | Tool | Purpose |
 |------|---------|
 | Docker Compose | Local infrastructure (the Node services are not containerized) |
-| GitHub Actions | CI — five jobs (`static`: typecheck services/frontend/tests and lint with at most 3 warnings; `build`; `test` against an authenticated `mongo:7.0` and a password `redis:7.4` started with `docker run` on loopback; `compose-runtime`; `audit`); no deploy step |
+| GitHub Actions | CI — five jobs (`static`: typecheck services/frontend/tests and lint at zero warnings; `build`; `test` against an authenticated `mongo:7.0` and a password `redis:7.4` started with `docker run` on loopback; `compose-runtime`; `audit`); no deploy step |
 | Railway *(planned)* | Deploy all backend services |
 | Vercel *(planned)* | Deploy React frontend |
 | MongoDB Atlas *(planned)* | Production DB |
@@ -637,7 +639,7 @@ DELETE /internal/vectors/workspaces/:workspaceId/documents/:documentId   Interna
 ```
 The embedding worker runs inside this service's process (a standalone worker is optional: `npm run dev:worker`).
 
-**In progress:** `/api/ai/agent` (SSE; read tools and approval-gated task and note proposals; `docs/reference/api.md` §5a, §5b). **Implemented (Phase 6, backend):** `/api/ai/generate-review` (SSE) and the review history (`docs/reference/api.md` §5c). **Roadmap / not yet implemented:** `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query`, `/api/ai/agent` and `/api/ai/generate-review` stream.
+**Implemented (Phase 5):** `/api/ai/agent` (SSE; read tools and approval-gated task, note and chat message proposals), `GET /api/ai/agent/runs/workspace/:workspaceId`, `POST /api/ai/agent/runs/:runId/approve` and `/reject` (`docs/reference/api.md` §5a, §5b). **Implemented (Phase 6):** `/api/ai/generate-review` (SSE), `GET /api/ai/review-options` and the review history `GET /api/ai/reviews/workspace/:workspaceId`, `GET /api/ai/reviews/:reviewId` (`docs/reference/api.md` §5c). **Roadmap / not yet implemented:** `/ai/draft-section`, `/ai/explain-document`, `/ai/suggest-tasks`, `/ai/onboard`, `/ai/embed`. `/api/ai/query`, `/api/ai/agent` and `/api/ai/generate-review` stream.
 
 ---
 
@@ -815,7 +817,7 @@ await pinecone.index(INDEX_NAME).namespace(workspaceId).deleteAll();
 
 ## 10. AI Agent System — Deep Dive
 
-> **Implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is the AI Agent page (`/dashboard/agent`); `post_channel_message` was added in Phase 7 (PR 5), with chat. The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
+> **Implemented (Phase 5).** The agent endpoint, loop, read tools and the approval-gated write tools (`create_task`, `create_document` as a note) exist in `services/ai-service/src/agent/` (OpenAI-compatible tool calling, not the sketch below). Unlike the sketch, write tools never act directly: they propose, and `POST /api/ai/agent/runs/:runId/approve` performs the changes with the user's own permissions. Task statuses are `todo | in_progress | done` and priorities `low | medium | high`. The agent UI is the AI Agent page (`/dashboard/agent`); the chat tools `list_channels` (read) and `post_channel_message` (approval-gated) were added in Phase 7 (PR 5), with chat. On a small provider quota (Groq's free tier) a run waits as the provider asks and, when the quota is used up, ends with `LLM_RATE_LIMITED` and how long to wait. The code samples below are the original design sketches; they reference the Anthropic SDK, which this project does not use (the LLM is Groq/xAI through the OpenAI SDK).
 
 ### 10.1 What the Agent Can Do
 
@@ -1240,10 +1242,11 @@ function useAIStream() {
 > **Design vs. implementation.** The schemas below are the original design. What exists today (each service has its own database, named by its connection string):
 > - `users` (name, email, hashed password, avatar) and `refreshtokens` (userId, SHA-256 token hash, expiresAt, rotatedAt) — auth-service.
 > - `workspaces` (name, description, ownerId, `inviteCode`, `members` as a plain array of user ids; no roles, slug, domain or invite tokens) — workspace-service.
-> - `documents` (workspaceId, uploadedBy, originalName, fileType `pdf|docx`, fileSize, cloudinaryUrl, cloudinaryPublicId, extractedText, `embeddingStatus` `pending|indexing|indexed|failed`, embeddingAttempts, embeddingError, indexingStartedAt, deletedAt) — document-service.
+> - `documents` (workspaceId, uploadedBy, originalName, fileType `pdf|docx|note` (notes since Phase 5, with `noteType`), fileSize, cloudinaryUrl, cloudinaryPublicId, extractedText, `embeddingStatus` `pending|indexing|indexed|failed`, embeddingAttempts, embeddingError, indexingStartedAt, deletedAt) — document-service.
 > - `boards` (workspaceId, name), `tasks` (status `todo|in_progress|done`, priority `low|medium|high`, assigneeId, dueDate, parentTaskId, createdBy, importKey/importIndex) and `taskactivities` — task-service.
-> - `aisessions` (workspaceId, userId, query, answer, sources, aiModel) — ai-service.
-> - `channels`, `messages` and `notifications` do not exist (roadmap).
+> - `aisessions` (workspaceId, userId, query, answer, sources, aiModel), `agentruns` (Phase 5: steps, proposed actions, approval state), `reviewruns` and `papercards` (Phase 6: literature reviews and stored paper cards) — ai-service.
+> - `channels` (type `public|private|dm`, memberIds for groups and DMs, archivedAt), `messages` (body, mentionIds, reactions, `via: "agent"`, editedAt, deletedAt) and `channelreads` (per-user read position) — chat-service (Phase 7).
+> - `notifications` does not exist (roadmap).
 
 ### MongoDB Collections
 
@@ -1545,7 +1548,7 @@ Notif Service   → subscribes → "workspace:events" channel
 Embed Worker    → consumes   → "embed:queue" list
 ```
 
-### 14.5 WebSocket Rooms (Socket.io) — Phase 7 (partly implemented)
+### 14.5 WebSocket Rooms (Socket.io) — Phase 7 (implemented, without the Redis adapter)
 
 > **As implemented (PR 2, PR 4, PR 5).** The `workspace:<id>` and `channel:<id>` rooms exist (one of each per socket), and since PR 4 every socket joins its personal `user:<id>` room: private groups and direct messages are announced only to their members' rooms. Since PR 5, `mention:new` goes to each mentioned person's `user:<id>` room. There is no Redis adapter: chat runs as one process. See `docs/reference/api.md` §5d.
 
@@ -1825,7 +1828,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ---
 
-### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: implemented; manual check against the live LLM pending]
+### 🟦 Phase 5 — AI Agent (Week 6) — [STATUS: implemented (PRs #2–#4, free-tier fixes in #14); manual check against the live LLM pending]
 **Goal:** Agent executes multi-step instructions.
 
 - [x] `/ai/agent` endpoint with ReAct loop (read-only tools; limits, timeouts, private run history)
@@ -1834,13 +1837,14 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [x] Notes: Markdown documents with types (note, meeting summary, literature review, report section), created in the app or by the agent
 - [x] Agent step streaming (SSE)
 - [x] Agent UI (`/dashboard/agent`): instruction input + live step feed + final answer, approval cards (select, approve, reject, expiry countdown) and private run history
+- [x] Free-tier provider quotas (PR #14): waits as `retry-after` says, halves an oversized round, skips repeated searches, accepts `null` optional arguments, and ends a run with `LLM_RATE_LIMITED` and how long to wait; past runs reopen from the history
 - [ ] Test with: "Find all tasks due this week and summarize them"
 
 ✅ **Checkpoint:** Agent reads tasks, searches docs, creates new doc — all from one instruction.
 
 ---
 
-### 🟦 Phase 6 — Literature Review Generator (Week 7) — [STATUS: implemented]
+### 🟦 Phase 6 — Literature Review Generator (Week 7) — [STATUS: implemented (PRs #5–#8)]
 **Goal:** Auto-generate a literature review from uploaded papers.
 
 - [x] `/ai/generate-review` endpoint (`POST /api/ai/generate-review`, SSE; private review history)
@@ -1850,12 +1854,14 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [x] Literature Review page with paper selection + streaming preview (per-paper progress, sections as they are written, private history)
 - [x] Save output as new document (a *Literature review* note, indexed for search like any note)
 - [x] Export to PDF (browser print of the review only, light colours; no html2pdf or puppeteer), plus Copy and Download Markdown
+- [x] Groq rate and daily limits (PR #7): every request sized to 8,000 tokens a minute, rate limits waited out (`rate_limited` events), a used-up daily quota ends the review with `LLM_QUOTA_EXCEEDED` and keeps the cards already made; the review keeps running while the user is on another page
+- [x] Optional backup provider (PR #8): `BACKUP_LLM_*` (Google Gemini's OpenAI-compatible endpoint by default), used only when configured and the user ticks "these papers are public"
 
 ✅ **Checkpoint:** Select 5 papers, generate a formatted literature review with citations, export as PDF.
 
 ---
 
-### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: complete (5 PRs); mention notifications move to Phase 8]
+### 🟦 Phase 7 — Real-Time Chat (Week 8) — [STATUS: complete (PRs #12, #13, #15, #16 and the mentions PR); mention notifications move to Phase 8]
 **Goal:** Team can communicate in real time inside workspace.
 
 - [x] Chat Service with channel CRUD (PR 1; `#general` per workspace, archive instead of delete)
@@ -1869,7 +1875,9 @@ useUIStore           // sidebarOpen, activeModal, theme
 - [x] Online presence per workspace (PR 2; in memory, one chat process)
 - [x] Team Chat page (PR 3; `/dashboard/chat`: channels, live messages, edit/delete, reactions, typing, who is online, reconnect with catch-up)
 - [x] Private groups, 1:1 direct messages and unread badges (PR 4; members only, the workspace owner included; a group's admin removes, anyone leaves; per-user `user:<id>` rooms)
-- [x] AI agent tool `post_channel_message` (PR 5; moved here from Phase 5; proposes, posts after approval as the user, shown "via AI Agent"; public channels and the user's private groups, never DMs)
+- [x] AI agent tools `list_channels` and `post_channel_message` (PR 5; moved here from Phase 5; proposes, posts after approval as the user, shown "via AI Agent"; public channels and the user's private groups, never DMs)
+- [x] Total unread badge on the sidebar's Team Chat link (red when someone mentioned you; live on the chat page, otherwise refreshed every 30 s and on tab focus)
+- [x] Gateway: `/api/chat` proxy, 30 messages a minute per user, WebSocket proxy on `/socket.io/` with an origin check; workspace-service closes a removed member's sockets
 
 ✅ **Checkpoint:** Real-time messaging, @mentions trigger notifications.
 
@@ -1895,12 +1903,15 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 - [ ] Loading states, error states, empty states throughout
 - [ ] Mobile responsive layout
-- [x] Dark mode toggle
+- [x] Dark mode toggle (light "paper" and dark themes, remembered per browser)
+- [x] UI redesign: the notebook look on every screen (design tokens, highlighter colours, Archivo and Literata fonts, the "Folded R" logo; [docs/design/notebook-ui.md](docs/design/notebook-ui.md))
+- [x] CI housekeeping (PR #10): actions on the Node 24 runtime, frontend lint at zero warnings
 - [x] GitHub Actions CI (five jobs: `static` with typechecks and the lint gate, `build`, `test`, `compose-runtime`, `audit`; green on GitHub since PR #1, 2026-12-01)
 - [ ] Deploy all services to Railway
 - [ ] Deploy React to Vercel
 - [ ] MongoDB Atlas + Upstash Redis + Pinecone Starter
-- [ ] Write final README with architecture diagram
+- [x] Free-tier deployment plan written ([docs/deployment/free-tier-plan.md](docs/deployment/free-tier-plan.md), PR #11); not carried out yet, so the three items above stay open
+- [x] Write final README with architecture diagram ([README.md](README.md), Mermaid diagrams)
 - [ ] Record 3-minute demo video
 - [ ] Create demo workspace with sample data
 
@@ -1910,7 +1921,7 @@ useUIStore           // sidebarOpen, activeModal, theme
 
 ## 17. Folder Structure
 
-Actual layout (npm workspaces: `frontend`, `services/*`, `packages/*`). The original design used an `apps/` directory, a `chat-service`, a `doc-service` with an embedded worker, and workspaces inside auth-service; none of those exist.
+Actual layout (npm workspaces: `frontend`, `services/*`, `packages/*`). The original design used an `apps/` directory, a `doc-service` with an embedded worker, and workspaces inside auth-service; none of those exist. `chat-service` exists since Phase 7.
 
 ```
 ReserchMind/
@@ -1918,13 +1929,13 @@ ReserchMind/
 ├── frontend/                               ← React 19 + Vite + TypeScript (port 5173)
 │   └── src/
 │       ├── api/                            ← axios client, auth interceptors, API modules
-│       ├── components/                     ← auth, dashboard, documents, kanban, layout, ui, workspace
+│       ├── components/                     ← agent, auth, brand, chat, dashboard, documents, kanban, layout, review, ui, workspace
 │       ├── hooks/                          ← React Query hooks (useDocuments, useAiQuery, ...)
 │       ├── layouts/                        ← AppShell
-│       ├── lib/                            ← query client, session, token refresh
-│       ├── pages/                          ← Overview, Documents, SemanticSearch, MeetingSummarizer, Kanban, ...
+│       ├── lib/                            ← query client, session, token refresh, chat socket, theme
+│       ├── pages/                          ← Overview, Documents, SemanticSearch, Agent, LiteratureReview, MeetingSummarizer, Kanban, Chat, ...
 │       ├── routes/                         ← AppRouter, ProtectedRoute
-│       ├── store/                          ← Zustand: auth.store, workspace.store
+│       ├── store/                          ← Zustand: auth.store, workspace.store, review-run.store
 │       ├── types/
 │       └── utils/                          ← SSE parser, document status, meeting tasks, ...
 │
@@ -1934,26 +1945,26 @@ ReserchMind/
 │   ├── workspace-service/                  ← Port 5002 (workspaces, invite codes, membership)
 │   ├── document-service/                   ← Port 5003 (upload, extraction, Cloudinary, embedding queue)
 │   ├── task-service/                       ← Port 5004 (boards, tasks, activity, bulk import)
-│   ├── ai-service/                         ← Port 5006 (embedding worker, RAG SSE, meeting summarizer)
-│   │   └── src/{config,controllers,errors,middlewares,models,prompts,routes,scripts,services,types,utils,workers}
-│   ├── chat-service/                       ← Port 5007 (Phase 7: channels, messages, reactions)
+│   ├── ai-service/                         ← Port 5006 (embedding worker, RAG SSE, meeting summarizer, agent, literature review)
+│   │   └── src/{agent,config,controllers,errors,middlewares,models,prompts,review,routes,scripts,services,types,utils,workers}
+│   ├── chat-service/                       ← Port 5007 (Phase 7: channels, groups, DMs, messages, reactions, mentions, Socket.IO)
 │   └── notification-service/               ← Empty placeholder (not implemented)
 │   (each service: src/{config,controllers,middlewares,models,routes,services,...}, app.ts, server.ts)
 │
 ├── packages/
 │   ├── shared/                             ← auth (JWT, internal token, workspace membership), errors,
 │   │                                         secrets check, health check, Mongo/Redis lifecycle, shutdown
-│   └── validation/                         ← zod schemas (auth, workspace, document, task, ai) + validate()
+│   └── validation/                         ← zod schemas (auth, workspace, note, task, ai, chat) + validate()
 │
 ├── tests/                                  ← node:test suites (`npm test`), integration tests need TEST_MONGO_URI
-├── docs/                                   ← onboarding, architecture, docker notes
+├── docs/                                   ← onboarding, architecture, reference, design guide, deployment plan, ADRs
 ├── postman/                                ← Postman collections
-├── docker-compose.yml                      ← MongoDB, Redis, Mongo Express (infrastructure only)
+├── docker-compose.yml                      ← MongoDB, Redis (infrastructure only; Mongo Express in docker-compose.tools.yml)
 ├── .github/workflows/ci.yml
 └── ResearchMind_readme.md
 ```
 
-Each service and `frontend/` has its own `.env.example`; there is no root `.env.example`.
+Each service and `frontend/` has its own `.env.example`; the root `.env.example` holds the Docker Compose credentials (MongoDB root and per-service users, Redis password).
 
 ---
 
@@ -1964,17 +1975,17 @@ Create each service's `.env` from its own `.env.example` in the same directory (
 ```env
 # ── Every backend service except notification-service ─────────────
 PORT=                       # defaults: gateway 5000, auth 5001, workspace 5002,
-                            #           document 5003, task 5004, ai 5006
+                            #           document 5003, task 5004, ai 5006, chat 5007
 JWT_ACCESS_SECRET=          # required, >= 32 chars, IDENTICAL in every service
 
 # ── MongoDB ───────────────────────────────────────────────────────
 MONGO_URI=                  # auth-service and workspace-service read only MONGO_URI;
-                            # document-, task- and ai-service read MONGODB_URI first, then MONGO_URI
+                            # document-, task-, ai- and chat-service read MONGODB_URI first, then MONGO_URI
                             # docker-compose enables auth, one user per service: mongodb://<service-user>:<password>@127.0.0.1:27017/<db>?authSource=admin
                             # Redis needs its password: REDIS_URL=redis://:<REDIS_PASSWORD>@127.0.0.1:6379
 
 # ── API Gateway ───────────────────────────────────────────────────
-AUTH_SERVICE_URL=  WORKSPACE_SERVICE_URL=  DOCUMENT_SERVICE_URL=  TASK_SERVICE_URL=  AI_SERVICE_URL=
+AUTH_SERVICE_URL=  WORKSPACE_SERVICE_URL=  DOCUMENT_SERVICE_URL=  TASK_SERVICE_URL=  AI_SERVICE_URL=  CHAT_SERVICE_URL=
 REDIS_URL=                  # rate-limit store
 
 # ── Auth Service ──────────────────────────────────────────────────
@@ -1985,7 +1996,8 @@ REFRESH_REUSE_GRACE_MS=     # optional, default 10000
 INTERNAL_SERVICE_TOKEN=     # for /internal/users/bulk (same value as workspace-service)
 
 # ── Workspace Service ─────────────────────────────────────────────
-AUTH_SERVICE_URL=  INTERNAL_SERVICE_TOKEN=   # optional, resolves member names
+AUTH_SERVICE_URL=  TASK_SERVICE_URL=  CHAT_SERVICE_URL=
+INTERNAL_SERVICE_TOKEN=     # required: member names, unassigning and disconnecting removed members
 
 # ── Document Service ──────────────────────────────────────────────
 REDIS_URL=                  # embedding queue
@@ -2008,19 +2020,26 @@ VOYAGE_EMBEDDING_DIMENSION=1024
 PINECONE_API_KEY=
 PINECONE_INDEX=researchmind
 LLM_REQUEST_TIMEOUT_MS=  LLM_STREAM_IDLE_TIMEOUT_MS=   # optional, defaults 60000 / 30000
+TASK_SERVICE_URL=  CHAT_SERVICE_URL=   # optional, used by the agent's tools (defaults :5004, :5007)
+AGENT_*=  REVIEW_*=         # optional agent and literature review limits
+BACKUP_LLM_API_KEY=  BACKUP_LLM_MODEL=   # optional backup provider for the literature review (Gemini by default)
+
+# ── Chat Service ──────────────────────────────────────────────────
+WORKSPACE_SERVICE_URL=
+INTERNAL_SERVICE_TOKEN=     # required (workspace-service disconnects removed members)
 
 # ── Frontend ──────────────────────────────────────────────────────
 VITE_API_URL=http://localhost:5000/api   # must include /api
 ```
 
-Not used by the code (design only): `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_SECRET`, `BCRYPT_ROUNDS`, SMTP/Resend variables, `ANTHROPIC_API_KEY`, `PINECONE_INDEX_NAME`, `PINECONE_ENVIRONMENT`, `DOC_SERVICE_URL`, `CHAT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `CLIENT_URL`, `MAX_FILE_SIZE_MB`. Optional `CORS_ORIGIN` (comma-separated) is read by document- and task-service.
+Not used by the code (design only): `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_SECRET`, `BCRYPT_ROUNDS`, SMTP/Resend variables, `ANTHROPIC_API_KEY`, `PINECONE_INDEX_NAME`, `PINECONE_ENVIRONMENT`, `DOC_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `CLIENT_URL`, `MAX_FILE_SIZE_MB`. Optional `CORS_ORIGIN` (comma-separated) is read by document- and task-service.
 
 ---
 
 ## 19. Local Development Setup
 
 ### Prerequisites
-- Node.js 22 (CI uses Node 22; several dependencies require `node >= 22`)
+- Node.js 22 (`.nvmrc` 22.14.0, which CI reads; several dependencies require `node >= 22`)
 - Docker Desktop (for MongoDB + Redis)
 - Pinecone account, with an index of dimension 1024 (cosine)
 - Groq or xAI API key
@@ -2056,14 +2075,15 @@ This starts MongoDB (`27017`, authentication enabled, one user per service) and 
 ```bash
 # Each service has its own example file; cp -n never overwrites an existing .env
 for dir in services/api-gateway services/auth-service services/workspace-service \
-           services/document-service services/task-service services/ai-service frontend; do
+           services/document-service services/task-service services/ai-service \
+           services/chat-service frontend; do
   cp -n "$dir/.env.example" "$dir/.env"
 done
 ```
 
 ```powershell
 # PowerShell: Copy-Item has no no-clobber switch, so check first
-foreach ($d in "services/api-gateway","services/auth-service","services/workspace-service","services/document-service","services/task-service","services/ai-service","frontend") { if (-not (Test-Path "$d/.env")) { Copy-Item "$d/.env.example" "$d/.env" } }
+foreach ($d in "services/api-gateway","services/auth-service","services/workspace-service","services/document-service","services/task-service","services/ai-service","services/chat-service","frontend") { if (-not (Test-Path "$d/.env")) { Copy-Item "$d/.env.example" "$d/.env" } }
 ```
 
 Edit each `.env` file with your actual keys and credentials (see [docs/reference/environment-variables.md](docs/reference/environment-variables.md) and [docs/onboarding.md](docs/onboarding.md)).
@@ -2075,7 +2095,7 @@ No setup script exists in the repository. Create the index yourself (Pinecone co
 ### Step 6 — Start all services
 
 ```bash
-# From the repository root: gateway, auth, workspace, document, task, ai and frontend
+# From the repository root: gateway, auth, workspace, document, task, ai, chat and frontend
 npm run dev
 
 # Backend only
@@ -2095,6 +2115,7 @@ The AI service starts the embedding worker in-process; `npm run dev:worker --wor
 | Document Service | http://localhost:5003 |
 | Task Service | http://localhost:5004 |
 | AI Service | http://localhost:5006 |
+| Chat Service | http://localhost:5007 (Socket.IO reached through the gateway at `/socket.io/`) |
 
 ### Step 8 — Seed demo data
 
@@ -2245,7 +2266,7 @@ docker-compose up --build ai-service
 
 ## 21. Testing Strategy
 
-> **As implemented:** tests use Node's built-in test runner (`node:test`) via `tsx`, not Jest/Supertest. `npm test` runs `tests/*.test.ts`, covering auth flow and refresh rotation, workspace membership/isolation and join, upload and model validation, document extraction errors and lifecycle, the embedding worker, AI validation and streaming, client helpers, error middleware and service lifecycle. Integration tests (`*.integration.test.ts`) need `TEST_MONGO_URI` pointing at a disposable MongoDB; without it they are skipped. CI runs them against an authenticated `mongo:7.0` and a password-protected `redis:7.4` that the `test` job starts with `docker run` on loopback. See [docs/testing.md](docs/testing.md) for how to run them and what is not covered (no browser end-to-end, component or live-provider tests). The Jest, Supertest and k6 examples below are design sketches (the `/docs/...` routes and `embed:queue` they use do not exist).
+> **As implemented:** tests use Node's built-in test runner (`node:test`) via `tsx`, not Jest/Supertest. `npm test` runs `tests/*.test.ts`, covering auth flow and refresh rotation, workspace membership/isolation and join, upload and model validation, document extraction errors and lifecycle, the embedding worker, AI validation and streaming, the AI agent (tool loop, tools, approvals, quota handling), the literature review (reading in parts, cards, citations, rate limits), team chat (REST, private channels, mentions, Socket.IO through the gateway), client helpers, error middleware and service lifecycle; `tests/*.timing.ts` run afterwards, one at a time. Integration tests (`*.integration.test.ts`) need `TEST_MONGO_URI` pointing at a disposable MongoDB; without it they are skipped. CI runs them against an authenticated `mongo:7.0` and a password-protected `redis:7.4` that the `test` job starts with `docker run` on loopback. See [docs/testing.md](docs/testing.md) for how to run them and what is not covered (no browser end-to-end, component or live-provider tests). The Jest, Supertest and k6 examples below are design sketches (the `/docs/...` routes and `embed:queue` they use do not exist).
 
 ### Unit Tests (Jest)
 
@@ -2330,7 +2351,7 @@ k6 run k6/search-load.js
 
 ## 22. Deployment Plan
 
-> **Roadmap / not yet implemented.** Nothing is deployed, and there are no Dockerfiles, Railway or Vercel configuration. The real CI workflow (`.github/workflows/ci.yml`) runs on pushes and pull requests to `develop` and `main`: it installs with `npm ci` on Node 22 (`.nvmrc`) and has five jobs: `static` (typecheck of the six services, the frontend and the tests; lint with at most 3 warnings; lockfile checks), `build` (all seven builds), `test` (unit and timing stages against an authenticated `mongo:7.0` and a password `redis:7.4` started with `docker run` on loopback), `compose-runtime` and `audit`. It has no deploy step, unlike the sample below. If the frontend is deployed, `VITE_API_URL` must include the `/api` suffix.
+> **Roadmap / not yet implemented.** Nothing is deployed, and there are no Dockerfiles, Railway or Vercel configuration. The real CI workflow (`.github/workflows/ci.yml`) runs on pushes and pull requests to `develop` and `main`: it installs with `npm ci` on Node 22 (`.nvmrc`) and has five jobs: `static` (typecheck of the services, the frontend and the tests; lint at zero warnings; lockfile checks), `build` (every service and the frontend), `test` (unit and timing stages against an authenticated `mongo:7.0` and a password `redis:7.4` started with `docker run` on loopback), `compose-runtime` and `audit`. It has no deploy step, unlike the sample below. If the frontend is deployed, `VITE_API_URL` must include the `/api` suffix. The current hosting plan for a $0 live demo is [docs/deployment/free-tier-plan.md](docs/deployment/free-tier-plan.md); the stack below is the original design.
 
 ### Production Stack
 
@@ -2427,14 +2448,14 @@ vercel --prod
 
 # Set env vars in Vercel dashboard:
 # VITE_API_URL=https://your-gateway.example.com/api   # must include /api
-# (VITE_SOCKET_URL is roadmap only: no chat service exists and nothing reads it)
+# (there is no VITE_SOCKET_URL: the chat socket goes through the gateway, at the origin of VITE_API_URL)
 ```
 
 ---
 
 ## 23. Portfolio & Presentation Guide
 
-> This guide describes the **target** product. Several claims below are not true of the current code: no chat, WebSockets or Redis pub/sub; no deployment, demo account or seed data; and five implemented backend services plus the gateway (not 7 microservices). The AI agent exists (Phase 5), but it does not write literature reviews: in the demo flow, generate the review on the Literature Review page (Phase 6), and give the agent an instruction such as "Find all tasks due this week and summarize them". Check [Current Implementation Status](#current-implementation-status) before presenting.
+> This guide describes the **target** product. Several claims below are not true of the current code: no Redis pub/sub or Socket.IO Redis adapter; no deployment, demo account or seed data; and six implemented backend services plus the gateway (the notification service is an empty placeholder). Team chat over WebSockets exists (Phase 7). The AI agent exists (Phase 5), but it does not write literature reviews: in the demo flow, generate the review on the Literature Review page (Phase 6), and give the agent an instruction such as "Find all tasks due this week and summarize them". Check [Current Implementation Status](#current-implementation-status) before presenting.
 
 ### Live Demo Checklist
 
@@ -2506,9 +2527,9 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 
 ### Core Infrastructure
 - [x] API Gateway with JWT middleware and Redis rate limiting
-- [ ] 6 microservices independently deployable (5 services + gateway run separately; no deployment)
+- [ ] 7 microservices independently deployable (6 services + gateway run separately; no deployment)
 - [ ] Redis pub/sub event bus for cross-service communication
-- [ ] Socket.io with Redis adapter for real-time
+- [ ] Socket.io with Redis adapter for real-time (Socket.IO is implemented in chat-service, in one process; no Redis adapter)
 - [x] MongoDB indexes declared in the Mongoose models
 - [x] Docker Compose local orchestration (infrastructure only)
 
@@ -2524,7 +2545,7 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 
 ### AI Agent
 - [x] ReAct agent loop with tool calling
-- [x] 8 tools: search, read doc, list docs, create task, list tasks, create doc, get members, list boards (`post_channel_message` moved to Phase 7, with chat, and added there in PR 5); write tools propose and run only after approval
+- [x] 10 tools: search, read doc, list docs, create task, list tasks, create doc, get members, list boards, plus `list_channels` and `post_channel_message` (added with chat in Phase 7, PR 5); write tools propose and run only after approval
 - [x] Agent step streaming to client (live step feed on the AI Agent page)
 - [x] Agent session logged to MongoDB (`agentruns`, private run history)
 
@@ -2533,13 +2554,13 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 - [x] Literature review generator (multi-pass; Literature Review page, save as note, PDF export)
 - [ ] Report section drafter
 - [ ] New member onboarding summary
-- [ ] SSE streaming on all AI endpoints
+- [ ] SSE streaming on all AI endpoints (Q&A, agent and literature review stream; the meeting summarizer does not)
 
 ### Application Features
 - [x] JWT auth with refresh token rotation
 - [x] Workspace creation and invite-code join (no email invites)
 - [x] Document library with embedding status
-- [ ] Real-time team chat with channels
+- [x] Real-time team chat with channels (plus private groups, DMs, @mentions, unread badges)
 - [x] Kanban task board with drag-and-drop
 - [ ] Progress dashboard
 - [ ] In-app + email notifications
@@ -2549,7 +2570,7 @@ Add this to your GitHub README. Draw it in [Excalidraw](https://excalidraw.com) 
 - [x] GitHub Actions CI pipeline
 - [ ] Deployed and accessible via public URL
 - [ ] Demo credentials and seeded workspace
-- [ ] Architecture diagram in README
+- [x] Architecture diagram in README ([README.md](README.md))
 
 ---
 

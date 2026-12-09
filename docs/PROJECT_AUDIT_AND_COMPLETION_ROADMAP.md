@@ -9,6 +9,8 @@
 | **Audit type** | Audit only. The only repository change is this file. It replaces the audit of 2026-11-10, whose issues ISS-001 to ISS-052 are reconciled in section 6. The previous version remains in git history (`git show e6d68ad:docs/PROJECT_AUDIT_AND_COMPLETION_ROADMAP.md`). |
 | **Final decision** | **B. READY FOR DEVELOPMENT WITH CONDITIONS**, with strict prerequisites that must be completed before any new feature development begins (section 27) |
 
+> **Status note (2026-12-08).** This report is a dated snapshot and its findings, matrices and roadmap are kept as written. Since then, product development started and the following scope items (section 25.6) have code: **S1** AI agent (Phase 5: tool loop, approval-gated writes, AI Agent page, run history), **S2** literature review generator (Phase 6: full-paper reading, comparison table, Literature Review page; references come from the paper cards, there are no page-level citations), **S4** real-time collaboration (Phase 7: chat-service with channels, private groups, DMs, reactions, typing, presence and @mentions over Socket.IO, without threads, attachments or a Redis adapter), and part of **S11** (Markdown notes written in the app). CI has run on GitHub Actions since PR #1. S3, S5 to S10, S12 to S15 remain open. Requirement rows in section 19 (for example REQ-073 to 080, 087 to 089 and 108 to 116) still show their 2026-11-12 status. For the current state see the [README](../README.md) and the *Current Implementation Status* and phase plan in the [project README](../ResearchMind_readme.md).
+
 ## How to read this report
 
 - **Severity scale (current findings):**
@@ -1697,6 +1699,8 @@ ARC-008 (ai-service liveness), ARC-009 (dead code), ARC-010 (deprecated Mongoose
 | S13 | Task-model completeness (review column, urgent, ordering, estimates, links, tags, comments, stats, board UI) | M | REQ-094, 097 to 100, 105, 106 | — |
 | S14 | Sources and Analytics pages | ? | REQ-124, 125 | Product definition (the spec does not define "Sources") |
 | S15 | Delivery (Dockerfiles, full compose, cloud deployment, seed/demo data, CI matrix, load and limiter tests, browser E2E) | L | REQ-135 to 139, 142, 143, 146, 148, 149 | Gate 6 items |
+
+> **Progress since this audit (2026-12-08):** S1 built (Phase 5), S2 built (Phase 6), S4 built without threads, attachments or the Redis adapter (Phase 7), S11 partly built (in-app Markdown notes; no MD/TXT upload or editing). The others are open. See the status note at the top.
 
 Foundations to build first when product work starts: event bus (REQ-024), role model (S7), generated-document support (S11), task-model extensions (S13), e-mail provider, WebSocket infrastructure, and a browser E2E harness with provider sandbox or contract tests (needed to move any journey from NOT VERIFIED to COMPLETE).
 

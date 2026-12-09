@@ -1,6 +1,6 @@
 # ResearchMind: Implemented System Documentation
 
-> **Historical snapshot (status note 2026-11-11):** this analysis describes the tree as of 2026-11-02 (HEAD `5f4be4f` plus uncommitted changes). Later fix waves changed much of the behaviour it describes, and it is not maintained. For current behaviour see the [documentation index](docs/README.md) and the *Current Implementation Status* section of the [project README](ResearchMind_readme.md).
+> **Historical snapshot (status note 2026-11-11, updated 2026-12-08):** the analysis below describes the tree as of 2026-11-02 (HEAD `5f4be4f` plus uncommitted changes). Later fix waves changed much of the behaviour it describes, and its body is not maintained. What was built after it (Phases 5, 6 and 7, CI housekeeping and the notebook UI redesign) is recorded in [Update: implemented since the snapshot](#update-implemented-since-the-snapshot-2026-12-08) just below. For current behaviour see the [README](README.md), the [documentation index](docs/README.md) and the *Current Implementation Status* section of the [project README](ResearchMind_readme.md).
 
 A reverse-engineered description of what ResearchMind is meant to be (`ResearchMind_readme.md`) and what the code actually does today, connected section by section.
 
@@ -10,6 +10,66 @@ A reverse-engineered description of what ResearchMind is meant to be (`ResearchM
 | **Analysis date** | 2026-11-02 |
 | **Reference document** | `ResearchMind_readme.md` (2,509 lines), called "the spec" below |
 | **Source of truth** | Source code, configuration and Mongoose schemas. The spec, `docs/`, service READMEs and `BUGFIXING.md` were treated as claims to check |
+
+## Update: implemented since the snapshot (2026-12-08)
+
+This section is maintained; the rest of the document is the 2026-11-02 snapshot. Where they disagree (for example "Phases 5 to 9 do not exist" in §1, the phase table in §2, "five active services", "no chat"), this section is correct. Sources: the merged pull requests #1 to #16 and the later commits on `develop` and `feature/ui-notebook-redesign`, checked against the code.
+
+**Phase status today**
+
+| Phase | Spec goal | State |
+|---|---|---|
+| 1–4 | Foundation, ingestion, RAG, meeting summariser and tasks | Built, then hardened in fix waves 0–6 |
+| 5 | AI agent | **Built** (PRs #2, #3, #4; free-tier fixes #14) |
+| 6 | Literature review | **Built** (PRs #5, #6, #7, #8) |
+| 7 | Real-time chat | **Built** (PRs #12, #13, #15, #16, then @mentions, agent chat tools and the sidebar unread badge) |
+| 8 | Notifications and dashboard | Not started (`notification-service` is still an empty stub) |
+| 9 | Polish and deploy | Partial: CI on GitHub Actions, light and dark themes, a written free-tier deployment plan; nothing deployed, no Dockerfiles |
+
+**Services today.** An API gateway plus **six** active services: auth (5001), workspace (5002), document (5003), task (5004), ai (5006) and **chat (5007, new)**. The notification service is still an empty placeholder.
+
+### Phase 5: AI agent (`services/ai-service/src/agent/`)
+
+- `POST /api/ai/agent` streams a tool-calling (ReAct) loop over SSE through the OpenAI-compatible Groq/xAI API: events `step`, `step_result`, `answer`, `approval_required`, `done`, `error`. Limits (env `AGENT_*`): 8 rounds with tools then one final call, 15 tool calls, 2 minutes per run, 20 s per tool, 20 proposed actions.
+- Tools (`agent/tools/`): read tools `search_knowledge_base`, `list_documents`, `read_document`, `list_tasks`, `list_boards`, `get_team_members`, and (Phase 7) `list_channels`; write tools `create_task`, `create_document` (a note) and (Phase 7) `post_channel_message`. Write tools only **propose**; arguments are validated with zod, tool output is wrapped as untrusted data with a per-run nonce.
+- Approval: `POST /api/ai/agent/runs/:runId/approve` (all or some actions) and `/reject`. Single use (atomic status change), owned by the run's user, expires after 10 minutes (`AGENT_APPROVAL_TTL_MS`). Approved tasks are created in one idempotent bulk request with the user's own token; notes through document-service; chat messages through chat-service, tagged `via: "agent"`.
+- Run history: `agentruns` collection, `GET /api/ai/agent/runs/workspace/:workspaceId`, private to each user. Gateway limit: 15 runs per hour per user.
+- Notes: `POST /api/documents/notes` creates Markdown notes (`fileType: "note"`, `noteType` `note | meeting_summary | literature_review | report_section`, up to 50,000 characters), indexed and citable like uploads.
+- Free-tier quotas (PR #14): the SDK retries a 429 as `retry-after` says; a round refused as too large is retried with half the context; repeated searches are skipped; `null` optional arguments are accepted; a used-up quota ends the run with `LLM_RATE_LIMITED` and how long to wait. Past runs reopen from the history.
+- Frontend: the AI Agent page (`/dashboard/agent`) with a live step feed, the answer as hardened Markdown, approval cards with warnings and a countdown, and the run history (`components/agent/`, `utils/agent-stream.ts`).
+
+### Phase 6: Literature review (`services/ai-service/src/review/`)
+
+- `POST /api/ai/generate-review` (SSE) takes 2 to `REVIEW_MAX_PAPERS` (default 8) uploaded papers and an optional focus (≤ 300 characters). Read → group → write → verify: each paper is read in full in parts and merged into a paper card (a 20,000-character fallback card if that fails); cards are stored in `papercards` and reused; papers are grouped into themes; one section per theme streams as it is written, then the introduction, research gaps and conclusion; the server turns paper ids into `[Author et al., Year]` citations, removes invented ones, checks quotes, and builds the comparison table and references from the cards.
+- History: `reviewruns`, `GET /api/ai/reviews/workspace/:workspaceId` and `GET /api/ai/reviews/:reviewId`, private to each user. Gateway limit: 5 reviews per hour per user.
+- Provider limits (PR #7): every request is sized to Groq's free tier (8,000 tokens a minute, input plus `max_tokens`); rate limits are waited out and announced with `rate_limited` events; a used-up daily quota ends the review with `LLM_QUOTA_EXCEEDED` and keeps the cards already made.
+- Backup provider (PR #8, opt-in): `BACKUP_LLM_API_KEY`, `BACKUP_LLM_MODEL` (and optional `BACKUP_LLM_BASE_URL`, `BACKUP_LLM_LABEL`, `BACKUP_LLM_REASONING_EFFORT`); Google Gemini's OpenAI-compatible endpoint by default. Used only when configured **and** the request has `allowBackupProvider: true` (the user ticked "these papers are public"). `GET /api/ai/review-options` tells the page whether to offer it.
+- Frontend: the Literature Review page (`/dashboard/literature-review`): paper picker, per-paper progress, sections as they are written, skipped papers and citation problems, save as a *Literature review* note, PDF export (browser print), copy and download Markdown, private history. The run lives in a store (`store/review-run.store.ts`), so it keeps running on other pages; the sidebar shows a dot while it runs.
+
+### Phase 7: Team chat (`services/chat-service/`)
+
+- REST under `/api/chat/workspaces/:workspaceId/...`: channels (list, create, rename, describe, archive and restore; `#general` is created first and never archived), private groups and their members, `POST /dms` for 1:1 direct messages, `POST /channels/:id/read`, message history (cursor pages plus `after=` catch-up), send (idempotent with `clientMessageId`), edit, delete and emoji reactions. Every route checks workspace membership; private groups and DMs answer 404 to non-members, the workspace owner included.
+- Collections: `channels` (type `public | private | dm`, `memberIds`), `messages` (`mentionIds`, `reactions`, `via`), `channelreads` (per-user read positions for unread counts). Limits from `packages/validation/schemas/chat.schema.ts`: 4,000 characters a message, 20 mentions a message, 50 channels a workspace, 100 members a group.
+- Live updates (PR #13): Socket.IO on chat-service's port (path `/socket.io`), WebSocket transport only, access token in the handshake. Rooms `workspace:<id>`, `channel:<id>` and `user:<id>`; typing, presence (in memory, one process, no Redis adapter), new, edited and deleted messages, reactions, channel changes and `mention:new`. The gateway proxies only `/socket.io/`, checks the origin, and closes WebSockets first on shutdown (`beforeServerClose` in `packages/shared`). When the owner removes a member, workspace-service calls `POST /internal/workspaces/:workspaceId/members/:userId/disconnect` on chat-service.
+- Gateway: `/api/chat` proxy; sending is limited to 30 messages a minute per user.
+- @mentions: `<@userId>` tokens, only for people who can see the conversation; per-channel mention counts and a live notice to the person mentioned. The AI agent's `list_channels` and approval-gated `post_channel_message` (public channels and the user's private groups, never DMs).
+- Frontend: the Team Chat page (`/dashboard/chat`): channels, groups and DMs with unread and "@" badges, mention picker and chips, edit and delete, reactions, typing and presence, reconnect with catch-up; a total unread badge on the sidebar's Team Chat link (`hooks/useChatUnread.ts`).
+
+### Housekeeping
+
+- PR #9: RAG citation markers, the Overview layout and document opening fixed.
+- PR #10: GitHub Actions on the Node 24 action runtime (the project stays on Node 22 via `.nvmrc`); frontend lint at zero warnings (`--max-warnings 0`).
+- PR #11: [docs/deployment/free-tier-plan.md](docs/deployment/free-tier-plan.md), a plan for a $0 live demo. Not carried out.
+- Tests: 100 files under `tests/` (93 `*.test.ts`, 7 `*.timing.ts`); CI requires at least 794 unit and 57 timing tests.
+
+### Notebook UI redesign (branch `feature/ui-notebook-redesign`)
+
+- Every screen ported to the "research notebook" look: paper and ink, sheets, a red margin line, and highlighter colours with one meaning each (yellow evidence and "you are here", pink waiting on you, blue in progress, green done).
+- Archivo (interface, condensed headings) and Literata (reading text), bundled with `@fontsource-variable`. Light ("paper") and dark themes with a toggle remembered in `localStorage` (`lib/theme.ts`). The "Folded R" logo for the tab icon, sidebar and sign-in page.
+- Tokens and utilities live in `frontend/src/index.css`; the shadcn Button and Card were removed in favour of the notebook controls. The guide is [docs/design/notebook-ui.md](docs/design/notebook-ui.md).
+- Sources, Analytics, Report Drafter and Workspace settings are still placeholder pages.
+
+---
 
 ## How to read this document
 
@@ -43,6 +103,7 @@ A reverse-engineered description of what ResearchMind is meant to be (`ResearchM
 
 | Part | Sections |
 |---|---|
+| Update | [Implemented since the snapshot (2026-12-08)](#update-implemented-since-the-snapshot-2026-12-08) |
 | I. Vision and scope | [1 Overview](#1-project-overview) · [2 Reference vision](#2-reference-document-and-original-project-vision) · [3 Objectives](#3-project-objectives-and-scope) |
 | II. Technology | [4 Stack](#4-technology-stack) |
 | III. Architecture | [5 Intended](#5-intended-architecture) · [6 Actual](#6-actual-system-architecture) · [7 Directory structure](#7-project-directory-structure) · [8 Entry points](#8-application-entry-points) |
@@ -67,7 +128,7 @@ Today it consists of:
 - a **background embedding worker** that runs inside the AI service process by default
 - **MongoDB** (one logical database per service), **Redis** (rate limits and a job queue), **Pinecone** (vectors), **Voyage AI** (embeddings), an **OpenAI-compatible LLM endpoint** (Groq or xAI), and **Cloudinary** (file storage)
 
-**In one sentence of honest status:** Phases 1 to 4 of the spec's 9-phase plan are substantially built and connected, with a handful of real defects. Phases 5 to 9 (AI agent, literature review, chat, notifications, deployment) do not exist.
+**In one sentence of honest status:** Phases 1 to 4 of the spec's 9-phase plan are substantially built and connected, with a handful of real defects. Phases 5 to 9 (AI agent, literature review, chat, notifications, deployment) do not exist. *(Superseded: Phases 5 to 7 are now built; see the [update](#update-implemented-since-the-snapshot-2026-12-08).)*
 
 ## 2. Reference Document and Original Project Vision
 
