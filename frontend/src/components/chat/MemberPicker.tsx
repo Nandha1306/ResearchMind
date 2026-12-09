@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Check, Search } from "lucide-react";
 import type { WorkspaceMember } from "../../types/workspace.types";
+import { ChatAvatar } from "./ChatAvatar";
 
 interface MemberPickerProps {
   /** The people who can be picked (already filtered by the caller). */
@@ -32,20 +33,20 @@ export const MemberPicker: React.FC<MemberPickerProps> = ({
   return (
     <div className="space-y-2">
       {members.length > 6 && (
-        <div className="flex items-center gap-2 rounded-lg border border-border-default bg-bg-base px-2.5">
-          <Search className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-muted pointer-events-none" aria-hidden="true" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search people"
             aria-label="Search people"
-            className="flex-1 bg-transparent py-1.5 text-[13px] text-text-primary outline-none"
+            className="input-paper h-9 pl-8 pr-3 text-[14px]"
           />
         </div>
       )}
       <ul className="max-h-60 overflow-y-auto space-y-0.5" role={multiple ? "group" : "listbox"} aria-label="People">
-        {members.length === 0 && <li className="px-2 py-3 text-[12px] text-text-muted">{emptyText}</li>}
-        {members.length > 0 && shown.length === 0 && <li className="px-2 py-3 text-[12px] text-text-muted">Nobody matches.</li>}
+        {members.length === 0 && <li className="px-2 py-3 text-[13px] text-text-muted">{emptyText}</li>}
+        {members.length > 0 && shown.length === 0 && <li className="px-2 py-3 text-[13px] text-text-muted">Nobody matches.</li>}
         {shown.map((member) => {
           const isOn = online.includes(member.userId);
           const checked = selected?.includes(member.userId) ?? false;
@@ -59,24 +60,19 @@ export const MemberPicker: React.FC<MemberPickerProps> = ({
                 role={multiple ? "checkbox" : "option"}
                 aria-checked={multiple ? checked : undefined}
                 aria-selected={multiple ? undefined : false}
-                className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left cursor-pointer disabled:opacity-50 ${
-                  checked ? "bg-accent-bg" : "hover:bg-bg-elevated"
+                className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-[5px] text-left cursor-pointer disabled:opacity-50 transition-colors ${
+                  checked ? "bg-bg-elevated" : "hover:bg-text-primary/[0.045]"
                 }`}
               >
-                <span className="relative w-7 h-7 rounded-lg bg-accent-bg text-accent-primary text-[11px] font-bold flex items-center justify-center shrink-0">
-                  {label.charAt(0).toUpperCase()}
-                  {isOn && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-success border-2 border-bg-surface" />
-                  )}
-                </span>
+                <ChatAvatar name={label} seed={member.userId} size={30} online={isOn} />
                 <span className="flex-1 min-w-0">
-                  <span className="block text-[13px] text-text-primary truncate">{label}</span>
-                  {member.name && <span className="block text-[11px] text-text-muted truncate">{member.email}</span>}
+                  <span className={`block text-[14px] text-text-primary truncate ${checked ? "font-semibold" : ""}`}>{label}</span>
+                  {member.name && <span className="block text-[12px] text-text-muted truncate">{member.email}</span>}
                 </span>
                 {multiple && (
                   <span
-                    className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                      checked ? "bg-accent-primary border-accent-primary text-white" : "border-border-default"
+                    className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 ${
+                      checked ? "bg-accent-primary border-accent-primary text-on-accent" : "border-border-strong bg-bg-surface"
                     }`}
                     aria-hidden="true"
                   >

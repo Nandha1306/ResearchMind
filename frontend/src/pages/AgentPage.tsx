@@ -1,14 +1,32 @@
 import React, { useState } from "react";
-import { AlertCircle, Bot, Info, Loader2, Play, RotateCcw, Sparkles, Square } from "lucide-react";
+import { AlertCircle, Info, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useAgent } from "../hooks/useAgent";
-import { Button } from "../components/ui/button";
 import { MathMarkdown } from "../components/ui/MathMarkdown";
 import { AgentStepFeed } from "../components/agent/AgentStepFeed";
 import { AgentApprovalPanel } from "../components/agent/AgentApprovalPanel";
+import type { AgentRunStatus } from "../types/agent.types";
 import { AgentRunHistory } from "../components/agent/AgentRunHistory";
 import { MAX_AGENT_INSTRUCTION_LENGTH } from "../lib/validations/agent.schema";
 import { RUN_STATUS_LABELS } from "../utils/agent-stream";
+
+/** A run's status as a highlighter word: pink waits on you, blue is in progress, green is done. */
+const runStatusTag = (status: AgentRunStatus): string => {
+  switch (status) {
+    case "awaiting_approval":
+      return "tag tag-pink";
+    case "executing":
+      return "tag tag-blue";
+    case "approved":
+    case "completed":
+      return "tag tag-green";
+    case "failed":
+    case "partially_failed":
+      return "tag tag-red";
+    default:
+      return "tag tag-plain";
+  }
+};
 
 const EXAMPLES = [
   "Find all tasks due this week and summarize them",
@@ -45,132 +63,130 @@ export const AgentPage: React.FC = () => {
   const showRun = view !== null;
   const running = isRunning && view !== null && !view.finished;
 
-  return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto w-full min-h-[calc(100vh-3.5rem)] flex flex-col">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border-default pb-5">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-bg text-accent-primary text-[10px] font-bold border border-accent-primary/20 select-none">
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Tools · proposals you approve</span>
+  const composer = (
+    <form onSubmit={submit}>
+      <div className="sheet px-5 pt-4 pb-3 focus-within:border-text-primary transition-colors">
+        <label htmlFor="agent-instruction" className="label-paper">
+          {showRun ? "Give the agent another instruction" : "Instruction for the AI agent"}
+        </label>
+        <textarea
+          id="agent-instruction"
+          value={instruction}
+          onChange={(e) => setInstruction(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder="e.g. Find all tasks due this week and summarize them"
+          rows={showRun ? 2 : 3}
+          disabled={isRunning}
+          maxLength={MAX_AGENT_INSTRUCTION_LENGTH}
+          className="mt-2 w-full bg-transparent text-text-primary text-[17px] leading-relaxed placeholder:text-text-muted outline-none resize-none no-scrollbar"
+        />
+        <div className="flex items-center justify-between gap-3 pt-3 border-t border-border-subtle">
+          <span className="text-[12px] text-text-muted">
+            <span className="tabular-nums">
+              {instruction.length}/{MAX_AGENT_INSTRUCTION_LENGTH}
+            </span>{" "}
+            · Enter to run, Shift+Enter for a new line
+          </span>
+          {isRunning ? (
+            <button type="button" onClick={agent.stop} className="btn-danger btn-sm">
+              <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+              Stop
+            </button>
+          ) : (
+            <button type="submit" disabled={!instruction.trim() || !workspaceId} className="btn-ink btn-sm">
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+              Run agent
+            </button>
+          )}
+        </div>
+      </div>
+      {!showRun && (
+        <div className="mt-5">
+          <p className="text-[12px] font-medium text-text-muted mb-2">Try one of these</p>
+          <div className="flex flex-wrap gap-2" aria-label="Example instructions">
+            {EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => setInstruction(example)}
+                className="text-[13.5px] text-left px-3 py-1.5 rounded-lg border border-border-strong text-text-secondary hover:text-text-primary hover:border-text-secondary hover:bg-bg-surface transition-colors cursor-pointer"
+              >
+                {example}
+              </button>
+            ))}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-text-primary tracking-tight">AI Agent</h1>
-          <p className="text-[13px] text-text-secondary">
-            Give an instruction about{" "}
-            <strong className="text-text-primary">{currentWorkspace?.name || "this workspace"}</strong>. The agent
-            reads your documents, notes, tasks and team, and proposes tasks, notes or chat messages for you to approve.
+        </div>
+      )}
+    </form>
+  );
+
+  return (
+    <div className="px-6 md:px-9 pt-10 pb-20 max-w-[1320px] w-full">
+      <header className="flex items-end justify-between gap-6 flex-wrap mb-9">
+        <div>
+          <h1 className="page-title">AI agent</h1>
+          <p className="page-lede mt-3">
+            Give it a job in plain words about {currentWorkspace?.name || "this workspace"}. It reads your documents,
+            notes, tasks and team, then proposes tasks, notes or chat messages. Nothing is changed until you approve it.
           </p>
         </div>
         {showRun && (
-          <Button
+          <button
+            type="button"
             onClick={() => {
               agent.clear();
               setInstruction("");
             }}
-            variant="outline"
-            className="text-[12px] h-9 px-3 rounded-lg self-start sm:self-auto"
+            className="btn-ink"
           >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
             New run
-          </Button>
+          </button>
         )}
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 items-start">
-        <div className="lg:col-span-8 space-y-6">
-          <form onSubmit={submit} className="space-y-3">
-            <div className="bg-bg-surface border border-border-default focus-within:border-accent-primary rounded-xl p-3 shadow-sm transition-all">
-              <label htmlFor="agent-instruction" className="sr-only">
-                Instruction for the AI agent
-              </label>
-              <textarea
-                id="agent-instruction"
-                value={instruction}
-                onChange={(e) => setInstruction(e.target.value)}
-                onKeyDown={onKeyDown}
-                placeholder="e.g. Find all tasks due this week and summarize them"
-                rows={3}
-                disabled={isRunning}
-                maxLength={MAX_AGENT_INSTRUCTION_LENGTH}
-                className="w-full bg-transparent text-text-primary text-[13.5px] placeholder:text-text-muted outline-none resize-none no-scrollbar"
-              />
-              <div className="flex items-center justify-between pt-2 border-t border-border-subtle mt-1 gap-2">
-                <span className="text-[11px] text-text-muted">
-                  {instruction.length}/{MAX_AGENT_INSTRUCTION_LENGTH} · Enter to run, Shift+Enter for a new line
-                </span>
-                {isRunning ? (
-                  <Button
-                    type="button"
-                    onClick={agent.stop}
-                    className="bg-destructive/10 hover:bg-destructive/20 text-destructive border border-destructive/30 text-[12px] h-8 px-3 rounded-lg font-semibold"
-                  >
-                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-                    Stop
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    disabled={!instruction.trim() || !workspaceId}
-                    className="bg-accent-primary hover:bg-accent-hover disabled:bg-bg-elevated disabled:text-text-muted text-white text-[12px] h-8 px-4 rounded-lg font-semibold"
-                  >
-                    Run agent
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  </Button>
-                )}
-              </div>
-            </div>
-            {!showRun && (
-              <div className="flex flex-wrap gap-2" aria-label="Example instructions">
-                {EXAMPLES.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    onClick={() => setInstruction(example)}
-                    className="text-[11.5px] px-2.5 py-1 rounded-full bg-bg-elevated border border-border-subtle text-text-secondary hover:text-text-primary hover:border-accent-primary/40 cursor-pointer"
-                  >
-                    {example}
-                  </button>
-                ))}
-              </div>
-            )}
-          </form>
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-10 items-start">
+        <div className="min-w-0 space-y-7">
+          {!showRun && composer}
 
           {view && (
-            <section
-              aria-labelledby="agent-run-heading"
-              aria-busy={running}
-              className="bg-bg-surface border border-border-default rounded-xl p-5 space-y-5 shadow-sm"
-            >
-              <div className="flex items-start justify-between gap-3 border-b border-border-subtle pb-3">
-                <div className="flex items-start gap-2 min-w-0">
-                  <Bot className="w-4 h-4 mt-0.5 text-accent-primary shrink-0" aria-hidden="true" />
-                  <h2 id="agent-run-heading" className="text-sm font-semibold text-text-primary break-words">
-                    {view.instruction}
-                  </h2>
+            <section aria-labelledby="agent-run-heading" aria-busy={running} className="space-y-7">
+              <div className="sheet px-6 py-5">
+                <div className="flex items-start justify-between gap-4">
+                  <p className="text-[13.5px] text-text-muted">You asked</p>
+                  {running ? (
+                    <span className="tag tag-blue shrink-0">
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      Running
+                    </span>
+                  ) : (
+                    view.status && (
+                      <span className={`${runStatusTag(view.status)} shrink-0`}>
+                        {RUN_STATUS_LABELS[view.status] ?? view.status}
+                      </span>
+                    )
+                  )}
                 </div>
-                {running ? (
-                  <span className="flex items-center gap-1.5 text-[11px] text-accent-primary shrink-0">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                    Running
-                  </span>
-                ) : (
-                  view.status && (
-                    <span className="text-[11px] text-text-muted shrink-0">{RUN_STATUS_LABELS[view.status] ?? view.status}</span>
-                  )
-                )}
+                <h2
+                  id="agent-run-heading"
+                  className="mt-1.5 font-display-section text-[26px] leading-[1.15] text-text-primary break-words"
+                >
+                  {view.instruction}
+                </h2>
               </div>
 
-              <div className="space-y-2">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Steps</h3>
+              <div>
+                <h3 className="sr-only">Steps</h3>
                 <AgentStepFeed steps={view.steps} running={running} />
               </div>
 
               {view.answer && (
-                <div className="space-y-2 border-t border-border-subtle pt-4">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Answer</h3>
+                <div className="sheet px-7 py-6">
+                  <h3 className="sr-only">Answer</h3>
                   {/* ARC-002: Markdown with the hardened options (no raw HTML). */}
-                  <MathMarkdown content={view.answer} className="text-[13.5px]" />
+                  <MathMarkdown content={view.answer} className="prose-read" />
                   {view.limitReached && (
-                    <p className="flex items-start gap-2 text-[12px] text-warning">
+                    <p className="mt-4 flex items-start gap-2 text-[13.5px] text-warning">
                       <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
                       The agent reached its step limit, so this answer may be incomplete. A narrower instruction can help.
                     </p>
@@ -181,9 +197,9 @@ export const AgentPage: React.FC = () => {
               {view.error && (
                 <div
                   role="alert"
-                  className="p-3.5 rounded-lg bg-destructive/10 border border-destructive/30 flex items-start gap-2.5 text-destructive text-[12.5px]"
+                  className="p-4 rounded-[3px] bg-error/10 border-l-[3px] border-error flex items-start gap-2.5 text-text-secondary text-[13.5px]"
                 >
-                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-error" aria-hidden="true" />
                   <p>{view.error.message}</p>
                 </div>
               )}
@@ -203,9 +219,11 @@ export const AgentPage: React.FC = () => {
               onExpire={agent.markExpired}
             />
           )}
+
+          {showRun && composer}
         </div>
 
-        <div className="lg:col-span-4">
+        <div className="lg:sticky lg:top-20 space-y-6">
           <AgentRunHistory
             runs={agent.runs}
             loading={agent.historyLoading}
@@ -219,6 +237,11 @@ export const AgentPage: React.FC = () => {
             }}
             onLoadMore={agent.loadMoreHistory}
           />
+          <p className="px-4 py-3.5 rounded-[3px] border border-border-default text-[13.5px] leading-relaxed text-text-secondary">
+            <strong className="text-text-primary">What the agent can do.</strong> It reads your documents, notes, tasks
+            and team with your own permissions, and proposes tasks, notes or chat messages. Each proposal waits for your
+            approval and expires if you don&apos;t decide in time.
+          </p>
         </div>
       </div>
     </div>

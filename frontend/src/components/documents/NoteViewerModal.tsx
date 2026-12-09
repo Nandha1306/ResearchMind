@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
-import { X, Loader2, AlertCircle, NotebookPen } from "lucide-react";
+import { X, Loader2, AlertCircle } from "lucide-react";
+import { FileTypeGlyph } from "./DocumentCard";
 import type { DocumentItem } from "../../types/document.types";
 import { useDocumentContent } from "../../hooks/useDocuments";
 import { MathMarkdown } from "../ui/MathMarkdown";
@@ -34,23 +35,21 @@ export const NoteViewerModal: React.FC<NoteViewerModalProps> = ({ document: note
       role="dialog"
       aria-modal="true"
       aria-labelledby="note-viewer-title"
-      className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 bg-scrim z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
-        className="bg-bg-surface border border-border-default rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl text-text-primary"
+        className="sheet w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden text-text-primary"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 p-5 border-b border-border-default shrink-0">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <NotebookPen className="w-5 h-5" />
-            </div>
+        <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-border-default shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <FileTypeGlyph fileType="note" />
             <div className="min-w-0">
-              <h2 id="note-viewer-title" className="text-base font-bold truncate" title={note.originalName}>
+              <h2 id="note-viewer-title" className="section-title truncate" title={note.originalName}>
                 {note.originalName}
               </h2>
-              <p className="text-[12px] text-text-secondary mt-0.5">
+              <p className="text-[13.5px] text-text-muted mt-0.5">
                 {typeLabel} · {formatDocumentDate(note.createdAt)}
               </p>
             </div>
@@ -58,21 +57,21 @@ export const NoteViewerModal: React.FC<NoteViewerModalProps> = ({ document: note
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-elevated transition-colors cursor-pointer"
+            className="w-9 h-9 -mr-2 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] transition-colors cursor-pointer shrink-0"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-auto p-5">
+        <div className="flex-1 overflow-auto px-6 sm:px-8 py-6">
           {isLoading ? (
-            <div className="flex items-center gap-2 text-text-secondary text-xs py-10 justify-center">
-              <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
+            <div className="flex items-center gap-2 text-text-muted text-[13.5px] py-10 justify-center">
+              <Loader2 className="w-5 h-5 animate-spin" />
               <span>Loading note...</span>
             </div>
           ) : isError || !data ? (
-            <div role="alert" className="flex items-center gap-2 text-xs text-destructive py-10 justify-center">
+            <div role="alert" className="flex items-center gap-2 text-[13.5px] text-error py-10 justify-center">
               <AlertCircle className="w-4 h-4" />
               <span>Could not load this note. Please try again.</span>
             </div>
@@ -82,7 +81,7 @@ export const NoteViewerModal: React.FC<NoteViewerModalProps> = ({ document: note
             <MathMarkdown
               content={data.extractedText ?? ""}
               math={note.noteType !== "literature_review"}
-              className="text-[13px] leading-relaxed"
+              className="prose-read text-text-primary"
             />
           )}
         </div>

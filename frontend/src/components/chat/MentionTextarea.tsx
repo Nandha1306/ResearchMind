@@ -5,6 +5,7 @@ import {
   mentionQueryAt,
   type MentionPerson,
 } from "../../utils/chat-mentions";
+import { ChatAvatar } from "./ChatAvatar";
 
 type TextareaProps = Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange">;
 
@@ -92,7 +93,7 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
           id={listId}
           role="listbox"
           aria-label="People to mention"
-          className="absolute bottom-full left-0 mb-2 z-20 w-64 max-h-60 overflow-y-auto rounded-lg border border-border-default bg-bg-surface shadow-xl p-1"
+          className="absolute bottom-full left-0 mb-3 z-20 w-64 max-h-60 overflow-y-auto rounded-lg border border-border-default bg-bg-surface shadow-sheet p-1"
         >
           {matches.map((person, index) => (
             <li
@@ -105,13 +106,11 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
                 pick(person);
               }}
               onMouseEnter={() => setActive(index)}
-              className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-[13px] cursor-pointer ${
-                index === current ? "bg-accent-bg text-accent-primary" : "text-text-primary"
+              className={`flex items-center gap-2.5 px-2 py-1.5 rounded-[5px] text-[14px] cursor-pointer ${
+                index === current ? "bg-bg-elevated text-text-primary font-semibold" : "text-text-secondary"
               }`}
             >
-              <span className="w-6 h-6 rounded-md bg-accent-bg text-accent-primary text-[11px] font-bold flex items-center justify-center shrink-0">
-                {person.label.charAt(0).toUpperCase()}
-              </span>
+              <ChatAvatar name={person.label} seed={person.userId} size={24} />
               <span className="truncate">{person.label}</span>
             </li>
           ))}

@@ -11,8 +11,7 @@ import { DocumentEmptyState } from "../components/documents/DocumentEmptyState";
 import { DocumentErrorState } from "../components/documents/DocumentErrorState";
 import { UploadDocumentModal } from "../components/documents/UploadDocumentModal";
 import type { DocumentItem } from "../types/document.types";
-import { Plus, FileText, Sparkles, AlertCircle, X, NotebookPen } from "lucide-react";
-import { Button } from "../components/ui/button";
+import { Plus, AlertCircle, X, NotebookPen } from "lucide-react";
 import { ListTruncatedNotice } from "../components/ui/ListTruncatedNotice";
 import { ViewerErrorBoundary } from "../components/documents/ViewerErrorBoundary";
 
@@ -92,46 +91,46 @@ export const DocumentsPage: React.FC = () => {
     });
   }, [documents, searchQuery, activeFilter]);
 
+  // How many loaded documents each filter chip would show.
+  const filterCounts = useMemo(() => {
+    const counts: Partial<Record<FilterOption, number>> = { all: documents.length };
+    for (const doc of documents) {
+      counts[doc.fileType] = (counts[doc.fileType] ?? 0) + 1;
+      counts[doc.embeddingStatus] = (counts[doc.embeddingStatus] ?? 0) + 1;
+    }
+    for (const key of ["pdf", "docx", "note", "pending", "indexing", "indexed", "failed"] as const) {
+      counts[key] = counts[key] ?? 0;
+    }
+    return counts;
+  }, [documents]);
+
   const handleUploadSubmit = async (file: File) => {
     await uploadMutation.mutateAsync(file);
   };
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto w-full">
+    <div className="px-6 md:px-9 pt-10 pb-20 max-w-[1320px] w-full">
       {/* 1. Header Section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-bg text-accent-primary text-[10px] font-bold border border-accent-primary/20 select-none">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Workspace Knowledge Base</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-text-primary tracking-tight">
-            Documents
-          </h1>
-          <p className="text-[13px] text-text-secondary">
-            Research papers, reports, notes and project files.
+      <header className="flex items-end justify-between gap-6 flex-wrap mb-8">
+        <div>
+          <h1 className="page-title">Documents</h1>
+          <p className="page-lede mt-3">
+            Papers, reports and notes the whole team can search. Answers in this workspace are drawn from what's here.
           </p>
         </div>
 
         {/* Header Action Buttons */}
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-        <Button
-          onClick={() => setIsNoteModalOpen(true)}
-          variant="outline"
-          className="text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 cursor-pointer"
-        >
-          <NotebookPen className="w-4 h-4" />
-          <span>New note</span>
-        </Button>
-        <Button
-          onClick={() => setIsUploadModalOpen(true)}
-          className="bg-accent-primary hover:bg-accent-hover text-white text-[13px] font-semibold h-10 px-4 rounded-lg flex items-center gap-2 transition-all cursor-pointer shadow-sm"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Upload document</span>
-        </Button>
+        <div className="flex items-center gap-2.5">
+          <button type="button" onClick={() => setIsNoteModalOpen(true)} className="btn-quiet">
+            <NotebookPen className="w-4 h-4" />
+            <span>New note</span>
+          </button>
+          <button type="button" onClick={() => setIsUploadModalOpen(true)} className="btn-ink">
+            <Plus className="w-4 h-4" />
+            <span>Upload document</span>
+          </button>
         </div>
-      </div>
+      </header>
 
       {/* 2. Main Content Body */}
       {isLoading ? (
@@ -142,7 +141,10 @@ export const DocumentsPage: React.FC = () => {
           onRetry={refetch}
         />
       ) : documents.length === 0 ? (
-        <DocumentEmptyState onUploadClick={() => setIsUploadModalOpen(true)} />
+        <DocumentEmptyState
+          onUploadClick={() => setIsUploadModalOpen(true)}
+          onNoteClick={() => setIsNoteModalOpen(true)}
+        />
       ) : (
         <div className="space-y-5">
           {/* Toolbar Search & Filter Controls */}
@@ -153,6 +155,7 @@ export const DocumentsPage: React.FC = () => {
             onFilterChange={setActiveFilter}
             totalCount={documents.length}
             filteredCount={filteredDocuments.length}
+            filterCounts={filterCounts}
           />
 
           {truncated && <ListTruncatedNotice shown={documents.length} noun="documents" />}
@@ -160,14 +163,14 @@ export const DocumentsPage: React.FC = () => {
           {actionError && (
             <div
               role="alert"
-              className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-center gap-2"
+              className="px-3.5 py-2.5 rounded-lg bg-error/10 border border-error/30 text-[13.5px] text-error flex items-center gap-2.5"
             >
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span className="flex-1">{actionError}</span>
               <button
                 type="button"
                 onClick={() => setActionError(null)}
-                className="p-0.5 rounded hover:bg-destructive/10 cursor-pointer"
+                className="w-7 h-7 grid place-items-center rounded-lg hover:bg-error/10 cursor-pointer"
                 aria-label="Dismiss"
               >
                 <X className="w-3.5 h-3.5" />
@@ -188,22 +191,20 @@ export const DocumentsPage: React.FC = () => {
               busyDocumentIds={busyDocumentIds}
             />
           ) : (
-            <div className="p-8 bg-bg-surface border border-border-default rounded-xl text-center space-y-3 shadow-sm">
-              <div className="w-10 h-10 rounded-xl bg-bg-elevated text-text-muted flex items-center justify-center mx-auto">
-                <FileText className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-text-primary">No matching documents found</h3>
-              <p className="text-[12px] text-text-secondary">
-                Try adjusting your search query or filter selection.
+            <div className="py-12 border-y border-border-default text-center space-y-2">
+              <h3 className="font-display-section text-[19px] text-text-primary">No matching documents</h3>
+              <p className="text-[13.5px] text-text-secondary">
+                Try another search or filter.
               </p>
               <button
+                type="button"
                 onClick={() => {
                   setSearchQuery("");
                   setActiveFilter("all");
                 }}
-                className="text-[12px] text-accent-primary hover:underline font-semibold cursor-pointer pt-1"
+                className="link-ink text-[13.5px] pt-1"
               >
-                Reset search & filters
+                Reset search and filters
               </button>
             </div>
           )}

@@ -32,20 +32,12 @@ import { describeMember } from "../utils/members";
 import { formatDueDate } from "../utils/meeting-tasks";
 import { TaskDetailModal } from "../components/kanban/TaskDetailModal";
 import { CreateTaskModal } from "../components/kanban/CreateTaskModal";
-import { Button } from "../components/ui/button";
 import {
-  Columns3,
   Loader2,
   AlertCircle,
   Building2,
-  Calendar,
-  User,
-  Clock,
-  CheckCircle2,
-  CircleDot,
   GripVertical,
   Plus,
-  ListPlus,
   X,
 } from "lucide-react";
 
@@ -55,43 +47,54 @@ type TaskStatus = "todo" | "in_progress" | "done";
 interface ColumnDef {
   id: TaskStatus;
   title: string;
-  badgeStyle: string;
-  icon: React.ReactNode;
 }
 
 const KANBAN_COLUMNS: ColumnDef[] = [
-  {
-    id: "todo",
-    title: "TODO",
-    badgeStyle: "text-[#7C6AF7] bg-[#7C6AF7]/10 border-[#7C6AF7]/30",
-    icon: <CircleDot className="w-3.5 h-3.5 text-[#7C6AF7]" />,
-  },
-  {
-    id: "in_progress",
-    title: "IN PROGRESS",
-    badgeStyle: "text-amber-400 bg-amber-500/10 border-amber-500/30",
-    icon: <Clock className="w-3.5 h-3.5 text-amber-400" />,
-  },
-  {
-    id: "done",
-    title: "DONE",
-    badgeStyle: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
-    icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />,
-  },
+  { id: "todo", title: "To do" },
+  { id: "in_progress", title: "In progress" },
+  { id: "done", title: "Done" },
 ];
 
-// Helper to style Priority badges
-const getPriorityBadge = (priority: string) => {
-  switch (priority) {
-    case "high":
-      return "bg-destructive/15 text-destructive border-destructive/30";
-    case "medium":
-      return "bg-amber-500/15 text-amber-400 border-amber-500/30";
-    case "low":
-    default:
-      return "bg-blue-500/15 text-blue-400 border-blue-500/30";
-  }
+// Boards are shown as tabs while there are few of them, and as a list beyond that.
+const MAX_BOARD_TABS = 5;
+
+// Priority is a status word: High is waiting on you (pink), the rest are plain.
+const PRIORITY_LABELS: Record<Task["priority"], string> = {
+  high: "High",
+  medium: "Medium",
+  low: "Low",
 };
+const priorityTagClass = (priority: Task["priority"]) =>
+  priority === "high" ? "tag tag-pink" : "tag tag-plain";
+
+/**
+ * Whole days a due date has passed, or 0. Due dates are calendar dates stored
+ * as UTC midnight (ARC-003), so the stored day is compared with today's date.
+ */
+const daysOverdue = (iso: string | null | undefined, now: Date = new Date()): number => {
+  if (!iso) return 0;
+  const due = new Date(iso);
+  if (Number.isNaN(due.getTime())) return 0;
+  const dueDay = Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate());
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((today - dueDay) / 86_400_000));
+};
+
+// Avatars are initials on a highlighter colour, stable per person.
+const AVATAR_COLOURS = ["bg-hl-yellow", "bg-hl-pink", "bg-hl-blue", "bg-hl-green"];
+const avatarColour = (id: string) => {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return AVATAR_COLOURS[hash % AVATAR_COLOURS.length];
+};
+const initialsOf = (label: string) =>
+  label
+    .split(/[\s@._-]+/)
+    .filter(Boolean)
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "?";
 
 // 1. Draggable Task Card Item Component
 interface TaskCardProps {
@@ -123,73 +126,88 @@ const TaskCardItem: React.FC<TaskCardProps> = ({ task, isUpdating, onTaskClick }
     opacity: isDragging ? 0.3 : 1,
   };
 
+  const isDone = task.status === "done";
+  const dueLabel = formatDueDate(task.dueDate);
+  const lateBy = isDone ? 0 : daysOverdue(task.dueDate);
+
   return (
     <div
       ref={setNodeRef}
       style={style}
       onClick={() => onTaskClick(task._id)}
-      className={`relative p-3.5 rounded-xl bg-bg-surface border border-border-default shadow-md hover:border-[#7C6AF7]/50 transition-all space-y-2.5 group select-none cursor-pointer ${
+      data-task-card
+      className={`sheet relative px-4 pt-3.5 pb-3 group select-none cursor-pointer transition-colors hover:border-border-strong ${
         isUpdating ? "opacity-60 pointer-events-none" : ""
       }`}
     >
       {/* Updating Lock Indicator */}
       {isUpdating && (
-        <div className="absolute inset-0 bg-bg-surface/80 rounded-xl flex items-center justify-center z-10">
-          <Loader2 className="w-4 h-4 animate-spin text-[#7C6AF7]" />
+        <div className="absolute inset-0 bg-bg-surface/80 rounded-[3px] flex items-center justify-center z-10">
+          <Loader2 className="w-4 h-4 animate-spin text-text-secondary" />
         </div>
       )}
 
-      {/* Top Header: Title & Drag Handle */}
-      <div className="flex items-start justify-between gap-2">
-        <h4 className="text-xs font-semibold text-text-primary leading-snug line-clamp-2">
+      {/* The title sits above the index card's red rule. */}
+      <div className="flex items-start gap-2 -mx-4 px-4 pb-2.5 border-b border-margin/70">
+        <h3
+          className={`flex-1 min-w-0 text-[15px] font-[650] leading-snug line-clamp-2 ${
+            isDone ? "line-through decoration-border-strong text-text-muted" : "text-text-primary"
+          }`}
+        >
           {task.title}
-        </h4>
+        </h3>
 
         <button
           {...attributes}
           {...listeners}
           onClick={(e) => e.stopPropagation()}
-          className="p-1 text-text-secondary/40 hover:text-text-primary rounded cursor-grab active:cursor-grabbing shrink-0"
+          className="-mr-2 p-1 rounded text-text-muted opacity-60 group-hover:opacity-100 hover:text-text-primary hover:bg-text-primary/[0.06] cursor-grab active:cursor-grabbing shrink-0 transition-opacity"
           aria-label="Drag task"
         >
           <GripVertical className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Description Snippet */}
+      {/* Body, in reading type */}
       {task.description && (
-        <p className="text-[11px] text-text-secondary line-clamp-2 leading-relaxed">
+        <p className="mt-2.5 font-read text-[14px] leading-normal text-text-secondary line-clamp-3">
           {task.description}
         </p>
       )}
 
-      {/* Metadata Badges Footer */}
-      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border-default/50 text-[10px]">
-        {/* Priority Badge */}
-        <span
-          className={`px-2 py-0.5 rounded-md font-medium uppercase tracking-wider border ${getPriorityBadge(
-            task.priority
-          )}`}
-        >
-          {task.priority}
-        </span>
-
-        {/* Due Date */}
-        {task.dueDate && (
-          <span className="px-2 py-0.5 rounded-md bg-bg-elevated border border-border-default text-text-secondary flex items-center gap-1">
-            <Calendar className="w-2.5 h-2.5 text-amber-400" />
-            {formatDueDate(task.dueDate)}
+      {/* Meta row: status or priority, due date, assignee */}
+      <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px]">
+        {isDone ? (
+          <span className="tag tag-green">Done</span>
+        ) : (
+          <span className={priorityTagClass(task.priority)} title="Priority">
+            {PRIORITY_LABELS[task.priority] ?? task.priority}
           </span>
         )}
 
-        {/* Assignee Context */}
+        {!isDone && dueLabel && (
+          lateBy > 0 ? (
+            <span className="font-semibold text-error" title={`Due ${dueLabel}`}>
+              {lateBy === 1 ? "1 day late" : `${lateBy} days late`}
+            </span>
+          ) : (
+            <span className="font-semibold text-text-secondary">Due {dueLabel}</span>
+          )
+        )}
+
+        {/* Assignee */}
         {assignee && (
           <span
-            className="px-2 py-0.5 rounded-md bg-bg-elevated border border-border-default text-text-secondary flex items-center gap-1"
-            title={assignee.isMember ? "Assignee" : "Assignee is not a current workspace member"}
+            role="img"
+            aria-label={`Assignee: ${assignee.label}`}
+            title={assignee.isMember ? assignee.label : `${assignee.label} (not a current workspace member)`}
+            className={`ml-auto w-6 h-6 rounded-full grid place-items-center text-[10px] font-bold tracking-[0.02em] shrink-0 ${
+              assignee.isMember && task.assigneeId
+                ? `${avatarColour(task.assigneeId)} text-on-hl`
+                : "border border-border-strong text-text-muted"
+            }`}
           >
-            <User className="w-2.5 h-2.5 text-[#7C6AF7]" />
-            {assignee.label}
+            {assignee.label === "…" ? "…" : initialsOf(assignee.label)}
           </span>
         )}
       </div>
@@ -218,30 +236,21 @@ const KanbanColumnContainer: React.FC<ColumnProps> = ({
   const taskIds = tasks.map((t) => t._id);
 
   return (
-    <div
-      ref={setNodeRef}
-      className={`flex-1 min-w-[280px] max-w-full rounded-2xl bg-bg-surface/60 border p-4 flex flex-col gap-3 transition-colors ${
-        isOver ? "border-[#7C6AF7] bg-[#7C6AF7]/5" : "border-border-default"
-      }`}
-    >
-      {/* Column Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-border-default">
-        <div className="flex items-center gap-2">
-          {column.icon}
-          <h3 className="text-xs font-bold uppercase tracking-wider text-text-primary">
-            {column.title}
-          </h3>
-        </div>
-
-        <span
-          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${column.badgeStyle}`}
-        >
-          {tasks.length}
-        </span>
+    <div ref={setNodeRef} className="min-w-[260px] flex flex-col">
+      {/* Column Header: a big condensed heading over an ink rule */}
+      <div className="flex items-baseline gap-2.5 px-0.5 pb-3 border-b-2 border-text-primary">
+        <h2 className="font-display text-[25px] leading-none text-text-primary">
+          {column.title}
+        </h2>
+        <span className="text-[13.5px] font-semibold text-text-muted">{tasks.length}</span>
       </div>
 
-      {/* Task Cards Container */}
-      <div className="flex-1 space-y-3 min-h-[150px]">
+      {/* Task Cards Container; a yellow wash marks where a card will land. */}
+      <div
+        className={`flex-1 flex flex-col gap-3.5 pt-4 min-h-[240px] rounded-[4px] transition-colors ${
+          isOver ? "bg-accent-bg" : ""
+        }`}
+      >
         <SortableContext
           items={taskIds}
           strategy={verticalListSortingStrategy}
@@ -256,7 +265,7 @@ const KanbanColumnContainer: React.FC<ColumnProps> = ({
               />
             ))
           ) : (
-            <div className="h-full min-h-[120px] rounded-xl border border-dashed border-border-default/60 flex items-center justify-center text-[11px] text-text-secondary/50 p-4 text-center">
+            <div className="min-h-[120px] rounded-[3px] border border-dashed border-border-strong flex items-center justify-center text-[13.5px] text-text-muted p-4 text-center">
               No tasks in this column
             </div>
           )}
@@ -269,6 +278,7 @@ const KanbanColumnContainer: React.FC<ColumnProps> = ({
 // Main Kanban Page Component
 export const KanbanPage: React.FC = () => {
   const boardSelectId = useId();
+  const boardNameId = useId();
   const { currentWorkspace } = useWorkspaceStore();
   const { data: workspaceMembers = [] } = useWorkspaceMembers(currentWorkspace?._id);
 
@@ -517,56 +527,83 @@ export const KanbanPage: React.FC = () => {
 
   if (!currentWorkspace) {
     return (
-      <div className="p-6 md:p-8 max-w-4xl mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center">
-        <div className="w-14 h-14 rounded-2xl bg-bg-surface border border-border-default flex items-center justify-center text-text-secondary mb-4 shadow-lg">
+      <div className="px-6 md:px-9 pt-10 pb-20 max-w-4xl mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center">
+        <div className="w-14 h-14 sheet flex items-center justify-center text-text-secondary mb-4">
           <Building2 className="w-7 h-7" />
         </div>
-        <h2 className="text-xl font-bold text-text-primary">No Workspace Selected</h2>
-        <p className="text-sm text-text-secondary mt-2 max-w-md">
-          Please select or create a workspace to view your Kanban boards and tasks.
+        <h2 className="section-title">No workspace selected</h2>
+        <p className="font-read text-[15px] text-text-secondary mt-2 max-w-md">
+          Select or create a workspace to see its boards and tasks.
         </p>
       </div>
     );
   }
 
+  const showBoardTabs = boards.length > 0 && boards.length <= MAX_BOARD_TABS;
+
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 bg-bg-base text-text-primary flex flex-col min-h-[calc(100vh-4rem)]">
-      {/* Header & Board Selector Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border-default pb-5">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-xl bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20">
-              <Columns3 className="w-5 h-5" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-text-primary">
-              Task Workflow Board
-            </h1>
-          </div>
-          <p className="text-sm text-text-secondary">
-            Manage, prioritize, and drag tasks across your workspace Kanban stages.
+    <div className="px-6 md:px-9 pt-10 pb-20 max-w-[1320px] w-full flex flex-col flex-1 text-text-primary">
+      {/* Page header */}
+      <header className="flex items-end justify-between gap-6 flex-wrap mb-8">
+        <div>
+          <h1 className="page-title">Tasks</h1>
+          <p className="page-lede mt-3">
+            Drag a card to change its status. Tasks from meeting notes and the AI agent land here once you approve them.
           </p>
         </div>
+        {!boardsLoading && boards.length > 0 && (
+          <div className="flex gap-2.5">
+            <button type="button" onClick={() => setIsCreateTaskOpen(true)} className="btn-ink">
+              <Plus className="w-4 h-4" />
+              <span>New task</span>
+            </button>
+          </div>
+        )}
+      </header>
 
-        {/* Real Board Selector & Create Board Button */}
-        <div className="flex items-center gap-3">
+      {/* Board picker */}
+      {(boardsLoading || boards.length > 0) && (
+        <div className="flex items-center gap-3 flex-wrap mb-6">
           {boardsLoading ? (
-            <div className="flex items-center gap-2 text-xs text-text-secondary">
-              <Loader2 className="w-4 h-4 animate-spin text-[#7C6AF7]" />
+            <div className="flex items-center gap-2 text-[13.5px] text-text-muted">
+              <Loader2 className="w-4 h-4 animate-spin" />
               <span>Loading boards...</span>
             </div>
-          ) : boards.length > 0 ? (
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor={boardSelectId}
-                className="text-xs font-semibold text-text-secondary whitespace-nowrap"
-              >
-                Target Board:
+          ) : showBoardTabs ? (
+            <div
+              role="group"
+              aria-label="Boards"
+              className="flex gap-1 p-[3px] rounded-lg bg-text-primary/[0.06] max-w-full overflow-x-auto"
+            >
+              {boards.map((board) => {
+                const isActive = board._id === selectedBoardId;
+                return (
+                  <button
+                    key={board._id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setSelectedBoardId(board._id)}
+                    className={`px-3 py-1.5 rounded-[5px] text-[13.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      isActive
+                        ? "bg-bg-surface text-text-primary shadow-sheet"
+                        : "text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    {board.name}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <label htmlFor={boardSelectId} className="text-[13.5px] font-semibold text-text-secondary whitespace-nowrap">
+                Board
               </label>
               <select
                 id={boardSelectId}
                 value={selectedBoardId}
                 onChange={(e) => setSelectedBoardId(e.target.value)}
-                className="px-3.5 py-2 rounded-xl bg-bg-surface border border-border-default text-text-primary text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50 min-w-[180px]"
+                className="input-paper h-9 px-3 text-[13.5px] font-medium min-w-[200px] w-auto"
               >
                 {boards.map((board) => (
                   <option key={board._id} value={board._id}>
@@ -574,73 +611,55 @@ export const KanbanPage: React.FC = () => {
                   </option>
                 ))}
               </select>
-
-              <Button
-                onClick={() => setIsCreateBoardOpen(true)}
-                variant="outline"
-                className="text-xs font-medium px-3.5 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>New Board</span>
-              </Button>
-
-              <Button
-                onClick={() => setIsCreateTaskOpen(true)}
-                className="bg-[#7C6AF7] hover:bg-[#6b58f5] text-white text-xs font-medium px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-md shadow-[#7C6AF7]/20 cursor-pointer"
-              >
-                <ListPlus className="w-3.5 h-3.5" />
-                <span>Create Task</span>
-              </Button>
             </div>
-          ) : (
-            <Button
+          )}
+
+          {!boardsLoading && (
+            <button
+              type="button"
               onClick={() => setIsCreateBoardOpen(true)}
-              className="bg-[#7C6AF7] hover:bg-[#6b58f5] text-white text-xs font-medium px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-md shadow-[#7C6AF7]/20"
+              className="btn-quiet btn-sm ml-auto"
             >
-              <Plus className="w-4 h-4" />
-              <span>Create Board</span>
-            </Button>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New board</span>
+            </button>
           )}
         </div>
-      </div>
+      )}
 
       {/* Global Error Banner */}
       {error && (
-        <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 flex items-center gap-2.5 text-xs text-destructive">
+        <div role="alert" className="mb-5 px-3.5 py-3 rounded-lg bg-error/10 border border-error/30 flex items-center gap-2.5 text-[13.5px] text-error">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      {boardsTruncated && <ListTruncatedNotice shown={boards.length} noun="boards" />}
-      {tasksTruncated && <ListTruncatedNotice shown={tasks.length} noun="tasks on this board" />}
+      {(boardsTruncated || tasksTruncated) && (
+        <div className="mb-5 space-y-2">
+          {boardsTruncated && <ListTruncatedNotice shown={boards.length} noun="boards" />}
+          {tasksTruncated && <ListTruncatedNotice shown={tasks.length} noun="tasks on this board" />}
+        </div>
+      )}
 
       {/* Main Board Content Area */}
       {boardsLoading || tasksLoading ? (
-        <div className="flex-1 flex flex-col items-center justify-center min-h-[350px] gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-[#7C6AF7]" />
-          <span className="text-xs text-text-secondary font-medium">
-            Fetching Kanban tasks...
-          </span>
+        <div className="flex-1 flex flex-col items-center justify-center min-h-[350px] gap-3 text-text-muted">
+          <Loader2 className="w-7 h-7 animate-spin" />
+          <span className="text-[13.5px] font-medium">Loading tasks...</span>
         </div>
       ) : boards.length === 0 ? (
-        <div className="flex-1 p-8 rounded-2xl bg-bg-surface border border-border-default flex flex-col items-center justify-center text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20 flex items-center justify-center">
-            <Columns3 className="w-7 h-7" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-text-primary">No Boards Found</h3>
-            <p className="text-xs text-text-secondary max-w-sm">
-              This workspace currently has no Kanban boards. Create a board to start adding tasks — either directly, or by converting meeting action items.
+        <div className="sheet px-8 py-12 flex flex-col items-center justify-center text-center gap-4">
+          <div className="space-y-2">
+            <h2 className="section-title">No boards yet</h2>
+            <p className="font-read text-[15px] leading-relaxed text-text-secondary max-w-md">
+              This workspace has no boards. Create one to start adding tasks, either directly or from meeting action items.
             </p>
           </div>
-          <Button
-            onClick={() => setIsCreateBoardOpen(true)}
-            className="bg-[#7C6AF7] hover:bg-[#6b58f5] text-white text-xs font-medium px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-lg shadow-[#7C6AF7]/20"
-          >
+          <button type="button" onClick={() => setIsCreateBoardOpen(true)} className="btn-ink">
             <Plus className="w-4 h-4" />
-            <span>Create First Board</span>
-          </Button>
+            <span>Create first board</span>
+          </button>
         </div>
       ) : (
         /* DnD Context Grid */
@@ -650,7 +669,7 @@ export const KanbanPage: React.FC = () => {
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-5 items-start overflow-x-auto pb-4">
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-6 items-start overflow-x-auto pb-4">
             {KANBAN_COLUMNS.map((column) => {
               const columnTasks = tasks.filter((t) => t.status === column.id);
               return (
@@ -665,20 +684,16 @@ export const KanbanPage: React.FC = () => {
             })}
           </div>
 
-          {/* Active Drag Overlay */}
+          {/* Active Drag Overlay: the card lifted off the table */}
           <DragOverlay>
             {activeDragTask ? (
-              <div className="p-3.5 rounded-xl bg-bg-elevated border border-[#7C6AF7] shadow-2xl space-y-2 opacity-95 pointer-events-none scale-105 transition-transform">
-                <h4 className="text-xs font-semibold text-text-primary">
+              <div className="sheet px-4 pt-3.5 pb-3 pointer-events-none rotate-[-1deg] cursor-grabbing">
+                <h3 className="-mx-4 px-4 pb-2.5 border-b border-margin/70 text-[15px] font-[650] leading-snug text-text-primary">
                   {activeDragTask.title}
-                </h4>
-                <div className="flex items-center gap-1.5 text-[10px]">
-                  <span
-                    className={`px-2 py-0.5 rounded-md font-medium uppercase border ${getPriorityBadge(
-                      activeDragTask.priority
-                    )}`}
-                  >
-                    {activeDragTask.priority}
+                </h3>
+                <div className="mt-3 flex items-center">
+                  <span className={priorityTagClass(activeDragTask.priority)}>
+                    {PRIORITY_LABELS[activeDragTask.priority] ?? activeDragTask.priority}
                   </span>
                 </div>
               </div>
@@ -718,62 +733,66 @@ export const KanbanPage: React.FC = () => {
 
       {/* Create Board Modal */}
       {isCreateBoardOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-bg-surface border border-border-default rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border-default pb-3">
-              <div className="flex items-center gap-2">
-                <Columns3 className="w-5 h-5 text-[#7C6AF7]" />
-                <h3 className="text-base font-bold text-text-primary">
-                  Create Kanban Board
-                </h3>
-              </div>
+        <div className="fixed inset-0 bg-scrim z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`${boardNameId}-title`}
+            className="sheet w-full max-w-md text-text-primary"
+          >
+            <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-border-default">
+              <h2 id={`${boardNameId}-title`} className="section-title">
+                New board
+              </h2>
               <button
+                type="button"
                 onClick={() => setIsCreateBoardOpen(false)}
-                className="p-1 text-text-secondary hover:text-text-primary rounded-lg"
+                aria-label="Close"
+                className="w-9 h-9 -mr-2 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateBoard} className="space-y-4">
+            <form onSubmit={handleCreateBoard} className="px-6 py-5 space-y-5">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-text-secondary">
-                  Board Name
+                <label htmlFor={boardNameId} className="label-paper">
+                  Board name
                 </label>
                 <input
+                  id={boardNameId}
                   type="text"
-                  placeholder="e.g. Sprint 1 Board, Research Tasks"
+                  placeholder="e.g. Final build, Report, Literature"
                   value={newBoardName}
                   onChange={(e) => setNewBoardName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                  className="input-paper h-10 px-3"
                   autoFocus
                   required
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <Button
+              <div className="flex items-center justify-end gap-2.5">
+                <button
                   type="button"
-                  variant="outline"
                   onClick={() => setIsCreateBoardOpen(false)}
-                  className="text-xs px-3.5 py-2 rounded-xl"
+                  className="btn-quiet"
                 >
                   Cancel
-                </Button>
-                <Button
+                </button>
+                <button
                   type="submit"
                   disabled={creatingBoard || !newBoardName.trim()}
-                  className="bg-[#7C6AF7] hover:bg-[#6b58f5] text-white text-xs px-4 py-2 rounded-xl flex items-center gap-1.5"
+                  className="btn-ink"
                 >
                   {creatingBoard ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Creating...</span>
                     </>
                   ) : (
-                    <span>Create Board</span>
+                    <span>Create board</span>
                   )}
-                </Button>
+                </button>
               </div>
             </form>
           </div>

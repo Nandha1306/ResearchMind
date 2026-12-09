@@ -45,20 +45,20 @@ export const ReviewPaperPicker: React.FC<ReviewPaperPickerProps> = ({
   if (loading) {
     return (
       <div className="py-10 flex flex-col items-center gap-2 text-text-secondary">
-        <Loader2 className="w-5 h-5 animate-spin text-accent-primary" aria-hidden="true" />
-        <span className="text-[11px]">Loading your papers…</span>
+        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+        <span className="text-[13.5px]">Loading your papers…</span>
       </div>
     );
   }
   if (error) {
-    return <p className="py-6 text-center text-[12px] text-error">Your documents could not be loaded. Please refresh the page.</p>;
+    return <p className="py-6 text-center text-[13.5px] text-error">Your documents could not be loaded. Please refresh the page.</p>;
   }
   if (documents.length === 0) {
     return (
       <div className="py-8 text-center space-y-2">
         <FileText className="w-6 h-6 mx-auto text-text-muted" aria-hidden="true" />
-        <p className="text-[12.5px] text-text-secondary">There are no uploaded papers in this workspace yet.</p>
-        <Link to="/dashboard/documents" className="text-[12px] font-semibold text-accent-primary hover:underline">
+        <p className="font-read text-[15px] text-text-secondary">There are no uploaded papers in this workspace yet.</p>
+        <Link to="/dashboard/documents" className="link-ink text-[13.5px]">
           Upload PDF or DOCX papers
         </Link>
       </div>
@@ -67,8 +67,8 @@ export const ReviewPaperPicker: React.FC<ReviewPaperPickerProps> = ({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2 px-3 h-9 rounded-lg bg-bg-elevated border border-border-subtle focus-within:border-accent-primary">
-        <Search className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+      <div className="relative">
+        <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
         <label htmlFor="review-paper-filter" className="sr-only">
           Filter papers by name
         </label>
@@ -77,11 +77,11 @@ export const ReviewPaperPicker: React.FC<ReviewPaperPickerProps> = ({
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Filter papers by name"
-          className="flex-1 bg-transparent text-[12.5px] text-text-primary placeholder:text-text-muted outline-none"
+          className="input-paper h-10 pl-9 pr-3 text-[13.5px]"
         />
       </div>
 
-      <ul className="space-y-1.5 max-h-80 overflow-y-auto no-scrollbar pr-1" aria-label="Uploaded papers">
+      <ul className="max-h-96 overflow-y-auto no-scrollbar divide-y divide-border-default" aria-label="Uploaded papers">
         {shown.map((doc) => {
           const position = selected.indexOf(doc._id);
           const isSelected = position >= 0;
@@ -95,23 +95,21 @@ export const ReviewPaperPicker: React.FC<ReviewPaperPickerProps> = ({
                 aria-checked={isSelected}
                 disabled={blocked}
                 onClick={() => onToggle(doc._id)}
-                className={`w-full flex items-center gap-3 p-2.5 rounded-lg border text-left transition-all ${
-                  isSelected
-                    ? "bg-accent-bg border-accent-primary"
-                    : "bg-bg-elevated border-border-subtle hover:border-accent-primary/40"
-                } ${blocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+                className={`w-full flex items-start gap-3 py-3 px-1 text-left transition-colors rounded-[3px] ${
+                  blocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-text-primary/[0.04]"
+                }`}
               >
                 <span
-                  className={`w-6 h-6 rounded-md shrink-0 flex items-center justify-center text-[10.5px] font-bold border ${
-                    isSelected ? "bg-accent-primary border-accent-primary text-white" : "border-border-default text-transparent"
+                  className={`mt-0.5 w-[22px] h-[22px] rounded-[4px] shrink-0 grid place-items-center text-[10.5px] font-bold border-[1.5px] tabular-nums ${
+                    isSelected ? "bg-accent-primary border-accent-primary text-on-accent" : "border-border-strong text-transparent"
                   }`}
                   aria-hidden="true"
                 >
                   {isSelected ? `P${position + 1}` : <Check className="w-3 h-3" />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[12.5px] font-semibold text-text-primary truncate">{doc.originalName}</span>
-                  <span className="block text-[10.5px] text-text-muted">
+                  <span className="block font-read text-[15px] leading-snug text-text-primary break-words">{doc.originalName}</span>
+                  <span className="block mt-0.5 text-[12px] text-text-muted">
                     {doc.fileType.toUpperCase()} · {new Date(doc.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}
                     {note && <span className="text-warning"> · {note}</span>}
                   </span>
@@ -120,7 +118,7 @@ export const ReviewPaperPicker: React.FC<ReviewPaperPickerProps> = ({
             </li>
           );
         })}
-        {shown.length === 0 && <li className="py-4 text-center text-[12px] text-text-muted">No paper matches “{filter.trim()}”.</li>}
+        {shown.length === 0 && <li className="py-4 text-center text-[13.5px] text-text-muted">No paper matches “{filter.trim()}”.</li>}
       </ul>
 
       {truncated && <ListTruncatedNotice shown={documents.length} noun="papers" />}

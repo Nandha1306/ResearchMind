@@ -17,6 +17,6 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({ size = 32, alt = "", class
     alt={alt}
     aria-hidden={alt ? undefined : true}
     draggable={false}
-    className={`shrink-0 select-none ${className}`}
+    className={`shrink-0 select-none rounded-[14%] dark:outline dark:outline-1 dark:outline-border-strong ${className}`}
   />
 );

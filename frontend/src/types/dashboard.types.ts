@@ -1,12 +1,3 @@
-import type { ReactNode } from "react";
-
-export interface StatCardProps {
-  icon: ReactNode;
-  label: string;
-  value: string | number;
-  subtext: string;
-}
-
 export interface InsightCardProps {
   title: string;
   /** Plain text (no Markdown); shown in at most four lines. */

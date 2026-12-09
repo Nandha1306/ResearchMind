@@ -3,6 +3,7 @@ import { Crown, Loader2, LogOut, UserMinus, UserPlus, X } from "lucide-react";
 import type { ChatChannel } from "../../types/chat.types";
 import type { WorkspaceMember } from "../../types/workspace.types";
 import { MemberPicker } from "./MemberPicker";
+import { ChatAvatar } from "./ChatAvatar";
 
 const Shell: React.FC<{ title: string; busy: boolean; onClose: () => void; children: React.ReactNode }> = ({
   title,
@@ -11,7 +12,7 @@ const Shell: React.FC<{ title: string; busy: boolean; onClose: () => void; child
   children,
 }) => (
   <div
-    className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+    className="fixed inset-0 z-50 bg-scrim flex items-center justify-center p-4"
     role="presentation"
     onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}
   >
@@ -19,16 +20,16 @@ const Shell: React.FC<{ title: string; busy: boolean; onClose: () => void; child
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-bg-surface border border-border-default rounded-xl shadow-2xl p-5 space-y-4"
+      className="sheet w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4"
       onKeyDown={(event) => event.key === "Escape" && !busy && onClose()}
     >
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-bold text-text-primary">{title}</h2>
+        <h2 className="section-title">{title}</h2>
         <button
           type="button"
           onClick={onClose}
           disabled={busy}
-          className="p-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
+          className="w-8 h-8 -mr-1.5 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
           aria-label="Close"
         >
           <X className="w-4 h-4" />
@@ -66,7 +67,7 @@ export const DirectMessageDialog: React.FC<DirectMessageDialogProps> = ({ people
 
   return (
     <Shell title="New direct message" busy={busy} onClose={onClose}>
-      <p className="text-[12px] text-text-muted">Only the two of you can see the conversation.</p>
+      <p className="text-[13.5px] text-text-secondary">Only the two of you can see the conversation.</p>
       <MemberPicker
         members={people}
         online={online}
@@ -75,12 +76,12 @@ export const DirectMessageDialog: React.FC<DirectMessageDialogProps> = ({ people
         disabled={busy}
       />
       {busy && (
-        <p className="flex items-center gap-2 text-[12px] text-text-muted">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Opening…
+        <p className="flex items-center gap-2 text-[13px] text-text-muted">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Opening…
         </p>
       )}
       {error && (
-        <p role="alert" className="text-[12px] text-error">
+        <p role="alert" className="rounded-lg bg-error/10 px-3 py-2 text-[13px] text-error">
           {error}
         </p>
       )}
@@ -141,19 +142,14 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
     <Shell title={`Members of ${channel.name}`} busy={busy} onClose={onClose}>
       <ul className="space-y-0.5" aria-label="Members">
         {memberIds.map((userId) => (
-          <li key={userId} className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-bg-elevated">
-            <span className="relative w-7 h-7 rounded-lg bg-accent-bg text-accent-primary text-[11px] font-bold flex items-center justify-center shrink-0">
-              {nameOf(userId).charAt(0).toUpperCase()}
-              {online.includes(userId) && (
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-success border-2 border-bg-surface" />
-              )}
-            </span>
-            <span className="flex-1 min-w-0 text-[13px] text-text-primary truncate">
+          <li key={userId} className="flex items-center gap-2.5 px-2 py-1.5 rounded-[5px] hover:bg-text-primary/[0.045]">
+            <ChatAvatar name={nameOf(userId)} seed={userId} size={30} online={online.includes(userId)} />
+            <span className="flex-1 min-w-0 text-[14px] text-text-primary truncate">
               {nameOf(userId)}
               {userId === selfId && <span className="text-text-muted"> (you)</span>}
             </span>
             {userId === channel.createdBy && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-accent-primary">
+              <span className="tag tag-plain">
                 <Crown className="w-3 h-3" aria-hidden="true" /> Admin
               </span>
             )}
@@ -162,7 +158,7 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => void run(() => onRemove(userId))}
-                className="p-1.5 rounded-md text-text-muted hover:text-error hover:bg-error/10 cursor-pointer"
+                className="w-7 h-7 grid place-items-center rounded-md text-text-secondary hover:text-error hover:bg-error/10 cursor-pointer"
                 aria-label={`Remove ${nameOf(userId)}`}
                 title="Remove from the group"
               >
@@ -174,15 +170,15 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
       </ul>
 
       {!archived && (
-        <div className="space-y-2 border-t border-border-subtle pt-3">
+        <div className="space-y-3 border-t border-border-default pt-4">
           {!showAdd ? (
             <button
               type="button"
               onClick={() => setShowAdd(true)}
               disabled={candidates.length === 0}
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent-primary hover:underline cursor-pointer disabled:opacity-50 disabled:no-underline disabled:cursor-default"
+              className="btn-quiet btn-sm"
             >
-              <UserPlus className="w-3.5 h-3.5" /> {candidates.length === 0 ? "Everyone is already here" : "Add people"}
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" /> {candidates.length === 0 ? "Everyone is already here" : "Add people"}
             </button>
           ) : (
             <>
@@ -208,7 +204,7 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
                     }
                   )
                 }
-                className="h-8 px-3 rounded-lg bg-accent-primary hover:bg-accent-hover text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="btn-ink btn-sm"
               >
                 {busy && <Loader2 className="w-3 h-3 animate-spin" />} Add {adding.length > 0 ? adding.length : ""}
               </button>
@@ -218,24 +214,24 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
       )}
 
       {error && (
-        <p role="alert" className="text-[12px] text-error">
+        <p role="alert" className="rounded-lg bg-error/10 px-3 py-2 text-[13px] text-error">
           {error}
         </p>
       )}
 
       {selfId && memberIds.includes(selfId) && (
-        <div className="border-t border-border-subtle pt-3">
+        <div className="border-t border-border-default pt-4">
           {!confirmLeave ? (
             <button
               type="button"
               onClick={() => setConfirmLeave(true)}
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-error hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-error hover:underline underline-offset-[3px] cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" /> Leave group
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" /> Leave group
             </button>
           ) : (
             <div className="space-y-2">
-              <p className="text-[12px] text-text-secondary">
+              <p className="text-[13.5px] text-text-secondary">
                 You will lose access to this group's messages.
                 {isAdmin && memberIds.length > 1 && " The next member becomes its admin."}
                 {memberIds.length === 1 && " You are the last member, so the group will be archived."}
@@ -245,14 +241,14 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => void run(() => onRemove(selfId), onClose)}
-                  className="h-8 px-3 rounded-lg bg-error/15 text-error text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-danger btn-sm"
                 >
                   {busy && <Loader2 className="w-3 h-3 animate-spin" />} Leave
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmLeave(false)}
-                  className="h-8 px-3 rounded-lg border border-border-default text-text-secondary text-[12px] font-semibold cursor-pointer"
+                  className="btn-quiet btn-sm"
                 >
                   Cancel
                 </button>

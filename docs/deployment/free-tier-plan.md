@@ -4,6 +4,8 @@
 
 This is how ResearchMind goes live on free hosting. It covers which host runs which part, why, what each part costs in memory and quota, and what changes in the repository. Free-tier terms change often. Every limit below was checked against the provider's own page on 2026-12-06 ([sources](#sources)); check them again before you create an account.
 
+**Written before chat-service existed.** The measurements and the repository changes below count six services (gateway, auth, workspace, document, task, ai). Phase 7 added a seventh, chat-service (port 5007, HTTP and Socket.IO); the single-process entry, the shared shutdown and the tests of §4 must include it, and its memory has not been measured yet (§9).
+
 ---
 
 ## 1. The short version
@@ -11,7 +13,7 @@ This is how ResearchMind goes live on free hosting. It covers which host runs wh
 | Part | Host | Free limits that matter |
 |---|---|---|
 | Frontend (static React build) | **Cloudflare Pages** | Static files only; custom response headers through `_headers` (needed for the CSP) |
-| Backend (gateway and the five services) | **One Render free web service**, all six services in **one Node process** | 512 MB RAM, 0.1 CPU. Sleeps after 15 min without traffic and takes about 1 min to wake. 750 instance-hours a month per workspace |
+| Backend (gateway and the six services, chat included) | **One Render free web service**, all seven in **one Node process** | 512 MB RAM, 0.1 CPU. Sleeps after 15 min without traffic and takes about 1 min to wake. 750 instance-hours a month per workspace |
 | Redis (rate limits, embedding queue) | **Render Key Value (free)**, same region as the backend | 25 MB, reached over Render's private network |
 | MongoDB | **MongoDB Atlas M0** | 0.5 GB of data, 100 operations per second, no backups |
 | Vectors, embeddings, LLM, files | **Pinecone, Voyage AI, Groq, Gemini (backup), Cloudinary**: the free accounts already in use | Their own free quotas, shared by every visitor |
@@ -127,7 +129,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | File storage |
 | `REVIEW_RUN_TIMEOUT_MS` | `1800000` (30 min, recommended on free LLM tiers) |
 
-The internal service URLs are not needed: their defaults (`http://localhost:5001` … `5006`) are what the single process uses.
+The internal service URLs are not needed: their defaults (`http://localhost:5001` … `5007`, or `http://127.0.0.1:…` in the services' own defaults) are what the single process uses.
 
 **Pinecone:** use a separate index for production if the free plan allows another one; otherwise the same index works, because every workspace has its own namespace.
 
@@ -177,14 +179,14 @@ The internal service URLs are not needed: their defaults (`http://localhost:5001
 - **Quota sharing.** All visitors share the Groq, Gemini, Voyage and Pinecone free quotas. The gateway's limits are the protection: register 3 an hour per IP, AI questions 30 an hour per user, agent 15, reviews 5. When a provider's daily limit is reached, users see "try again later"; nothing is billed.
 - **Sleeping.** Normal and free. Keeping the instance awake with a scheduled ping would use about 720 of the 750 monthly hours. It is possible, but not planned.
 - **Data.** Atlas M0 has no backups. Treat the live site as a demo: do not store anything there that cannot be lost.
-- **Privacy.** Document text goes to Voyage (embeddings) and Groq or Gemini (answers). The README should say so next to the live link.
+- **Privacy.** Document text goes to Voyage (embeddings) and Groq (answers, agent, reviews); paper text goes to Gemini only for a literature review whose user ticked "these papers are public". The README should say so next to the live link.
 - **Secrets.** In the Render and Cloudflare dashboards only. If one leaks, rotate it there. Rotating the JWT secrets logs everyone out.
 
 ---
 
 ## 9. Phase 7 and later
 
-- **Chat (Phase 7)** runs as a seventh service in the same process. Render supports WebSockets, and WebSocket messages keep the instance awake. Socket.IO with Redis pub/sub works on the free Key Value. Its size and cost are measured the same way as above before it ships.
+- **Chat (Phase 7)** runs as a seventh service in the same process. Render supports WebSockets, and WebSocket messages keep the instance awake. As implemented, chat-service keeps Socket.IO rooms and presence in memory (no Redis adapter), so it must run as one instance, which the single process is; the Socket.IO Redis adapter on the free Key Value would only be needed for several instances. Its memory is still to be measured the same way as above.
 - **Notifications (Phase 8)**: email needs a provider with a free tier (Render blocks outbound SMTP ports 25, 465 and 587, so an HTTP email API such as Resend). The in-app bell uses the Phase 7 WebSocket.
 - **Outgrowing the free tier:** the same single process runs on any paid instance. Splitting back into separate services, with one database per service again, only needs the existing per-service start commands.
 

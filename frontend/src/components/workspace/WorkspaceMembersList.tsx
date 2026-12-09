@@ -46,28 +46,25 @@ export const WorkspaceMembersList: React.FC = () => {
   if (!workspaceId) return null;
 
   return (
-    <div className="space-y-2">
-      <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary">Members</h3>
-      {isLoading && <p className="text-[11px] text-text-muted">Loading members...</p>}
-      {isError && <p className="text-[11px] text-red-400">Members could not be loaded.</p>}
-      <ul className="space-y-1.5">
+    <div>
+      <h3 className="text-[12px] font-medium text-text-muted pb-1.5 border-b border-border-default">Members</h3>
+      {isLoading && <p className="py-2 text-[12.5px] text-text-muted">Loading members...</p>}
+      {isError && <p className="py-2 text-[12.5px] text-error">Members could not be loaded.</p>}
+      <ul className="divide-y divide-border-default">
         {members.map((member) => {
           const isOwnerRow = member.userId === currentWorkspace?.ownerId;
           return (
-            <li
-              key={member.userId}
-              className="flex items-center justify-between gap-2 text-[12px] text-text-primary bg-bg-elevated border border-border-subtle rounded-lg px-2.5 py-1.5"
-            >
-              <span className="truncate" title={member.email || member.name}>
+            <li key={member.userId} className="flex items-center justify-between gap-2 py-2 min-h-10">
+              <span className="min-w-0 truncate text-[13.5px] text-text-primary" title={member.email || member.name}>
                 {member.name}
-                {isOwnerRow && <span className="ml-1.5 text-[10px] text-text-muted">(Owner)</span>}
+                {isOwnerRow && <span className="ml-1.5 text-[12px] text-text-muted">Owner</span>}
               </span>
               {canRemoveMember(currentWorkspace, user, member.userId) && (
                 <button
                   type="button"
                   onClick={() => void removeMember(member.userId, member.name)}
                   disabled={Boolean(removingId)}
-                  className="p-1 rounded text-text-muted hover:text-destructive hover:bg-destructive/10 disabled:opacity-50 cursor-pointer"
+                  className="w-7 h-7 grid place-items-center rounded-lg text-text-muted hover:text-error hover:bg-error/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
                   title={`Remove ${member.name}`}
                   aria-label={`Remove ${member.name}`}
                 >
@@ -82,7 +79,11 @@ export const WorkspaceMembersList: React.FC = () => {
           );
         })}
       </ul>
-      {message && <p className="text-[11px] text-text-secondary" role="status">{message}</p>}
+      {message && (
+        <p className="pt-2 text-[12.5px] text-text-secondary" role="status">
+          {message}
+        </p>
+      )}
     </div>
   );
 };

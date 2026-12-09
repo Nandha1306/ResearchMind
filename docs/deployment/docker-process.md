@@ -25,7 +25,7 @@ See `docker-compose.yml` and `docker-compose.tools.yml` for the exact definition
 - **Localhost only.** Every port is published on `127.0.0.1`, so nothing is reachable from other machines. Use `127.0.0.1` (not `localhost`) in connection strings: `localhost` can resolve to `::1`, which is not published.
 - **No default credentials.** If there is no root `.env` yet, copy `.env.example` (repository root) to `.env` without overwriting (see [Quick Commands](#quick-commands)) and fill in every empty value; an existing `.env` is edited, never copied over. `docker compose` refuses to start while a required value is missing or empty and names the variable (`required variable … is missing a value`). Validate with `docker compose config --quiet`; plain `docker compose config` prints the secrets.
 - **Applied once.** MongoDB creates the root user and the per-service users only when the `mongodb_data` volume is first initialised. For an existing volume, see [Securing an existing installation](#securing-an-existing-installation-host-remediation).
-- **Check the first start.** `docker compose logs mongodb | grep provision-service-users` (PowerShell: `| Select-String provision-service-users`) must show six `provision-service-users: created <user> (readWrite on <database>)` lines and `done (6 service users)`. A `provision-service-users: <VARIABLE> …` error means the script rejected that value and created **no** service user: a service password shorter than 16 characters or with characters outside `A-Z a-z 0-9 . _ ~ -` (for example `+`, `/` or `=` from `openssl rand -base64`; use `openssl rand -hex 24`), a database name with `.` or other characters outside `A-Z a-z 0-9 _ -`, a system database name (`admin`, `local`, `config`), duplicate user or database names, or a service user name equal to the root user. The failure is easy to miss: the container exits once, `restart: unless-stopped` starts it again, init is skipped because the volume is no longer empty, and MongoDB reports healthy with the root user only, so every service fails with `Authentication failed`. **Recovery** (keeps the volume): fix the named value in the root `.env`, run `docker compose config --quiet` and `docker compose up -d` (recreates the container with the corrected environment), then run the script by hand as in step 6 of [Securing an existing installation](#securing-an-existing-installation-host-remediation), entering `MONGO_ROOT_PASSWORD` at the prompt: `docker exec -it researchmind-mongodb mongosh -u <MONGO_ROOT_USERNAME> -p --authenticationDatabase admin /docker-entrypoint-initdb.d/10-provision-service-users.js`. If the data is disposable, `docker compose down -v` (**deletes all MongoDB and Redis data**) and a fresh start also work.
+- **Check the first start.** `docker compose logs mongodb | grep provision-service-users` (PowerShell: `| Select-String provision-service-users`) must show seven `provision-service-users: created <user> (readWrite on <database>)` lines and `done (7 service users)` (auth, workspace, document, task, ai and, since Phase 7, chat). A `provision-service-users: <VARIABLE> …` error means the script rejected that value and created **no** service user: a service password shorter than 16 characters or with characters outside `A-Z a-z 0-9 . _ ~ -` (for example `+`, `/` or `=` from `openssl rand -base64`; use `openssl rand -hex 24`), a database name with `.` or other characters outside `A-Z a-z 0-9 _ -`, a system database name (`admin`, `local`, `config`), duplicate user or database names, or a service user name equal to the root user. The failure is easy to miss: the container exits once, `restart: unless-stopped` starts it again, init is skipped because the volume is no longer empty, and MongoDB reports healthy with the root user only, so every service fails with `Authentication failed`. **Recovery** (keeps the volume): fix the named value in the root `.env`, run `docker compose config --quiet` and `docker compose up -d` (recreates the container with the corrected environment), then run the script by hand as in step 6 of [Securing an existing installation](#securing-an-existing-installation-host-remediation), entering `MONGO_ROOT_PASSWORD` at the prompt: `docker exec -it researchmind-mongodb mongosh -u <MONGO_ROOT_USERNAME> -p --authenticationDatabase admin /docker-entrypoint-initdb.d/10-provision-service-users.js`. If the data is disposable, `docker compose down -v` (**deletes all MongoDB and Redis data**) and a fresh start also work.
 - **Visible to Docker users.** The Redis password (command line) and the MongoDB passwords (container environment) can be read with `docker inspect` by anyone who can use Docker on the host. This is acceptable for local development only.
 - `mongodb` and `redis` use `restart: unless-stopped`. There are no resource limits and no network isolation. Since Wave 6 (W6-CI-20) the image tags are pinned to the minor line, `mongo:7.0` / `redis:7.4` (the same lines the former `mongo:7` / `redis:7` resolved to, and the tags the CI test job uses); they are not pinned to a digest (a patch update arrives on the next pull); `mongo-express` is pinned to `1.0.2` because its basic auth depends on that image's `ME_CONFIG_BASICAUTH*` variables. The `docker/redis` folder is empty and unused.
 
@@ -40,6 +40,7 @@ Each service connects as its own MongoDB user, with `readWrite` on its own datab
 | document-service | as above (`MONGODB_URI` takes precedence if set) | `MONGO_DOCUMENT_*` |
 | task-service | as above (`MONGODB_URI` takes precedence if set) | `MONGO_TASK_*` |
 | ai-service | as above (`MONGODB_URI` takes precedence if set) | `MONGO_AI_*` |
+| chat-service (Phase 7) | as above (`MONGODB_URI` takes precedence if set) | `MONGO_CHAT_*` |
 | api-gateway, document-service, ai-service | `REDIS_URL=redis://:<REDIS_PASSWORD>@127.0.0.1:6379` | `REDIS_PASSWORD` |
 
 The provisioning script requires every `MONGO_<SERVICE>_USERNAME`, `_PASSWORD` and `_DATABASE` value. It checks them all before it changes anything (passwords: 16–256 URL-safe characters, `A-Z a-z 0-9 . _ ~ -`; database names: `A-Z a-z 0-9 _ -`, no `.`, not `admin`/`local`/`config`). It creates missing users and resets existing ones to exactly `readWrite` on their database. It never prints a password, and it refuses to modify the user running it or any user that holds other roles (such as root). auth-service does not use Redis.
@@ -66,7 +67,7 @@ If the data is disposable, the simplest path is to delete everything and start f
 3. **Edit the root `.env`** (compare with `.env.example`):
    - delete the old `MONGO_ROOT_USER` line and set `MONGO_ROOT_USERNAME` to the root user that **already exists in the volume** (from step 2, normally `admin`). This is not necessarily the value your old `MONGO_ROOT_USER` line held. mongo-express uses the same variable, so it stays consistent;
    - set `MONGO_ROOT_PASSWORD` to a **new** value (`openssl rand -hex 24`);
-   - add `REDIS_PASSWORD`, and all fifteen `MONGO_<SERVICE>_USERNAME` / `_PASSWORD` / `_DATABASE` values. Each `_DATABASE` must be the database named in that service's current `MONGO_URI`/`MONGODB_URI`; the names in `.env.example` are only examples;
+   - add `REDIS_PASSWORD`, and all eighteen `MONGO_<SERVICE>_USERNAME` / `_PASSWORD` / `_DATABASE` values. Each `_DATABASE` must be the database named in that service's current `MONGO_URI`/`MONGODB_URI`; the names in `.env.example` are only examples;
    - add `MONGO_EXPRESS_USERNAME` / `_PASSWORD` if you use mongo-express;
    - delete `MONGO_URI`, `REDIS_HOST` and `REDIS_PORT` from the root `.env` (nothing reads them).
    Then run `docker compose config --quiet`: no output means every variable is set.
@@ -78,10 +79,10 @@ If the data is disposable, the simplest path is to delete everything and start f
    `docker exec -it researchmind-mongodb mongosh -u <root-user> -p --authenticationDatabase admin /docker-entrypoint-initdb.d/10-provision-service-users.js`
    Expect one `created <user> (readWrite on <database>)` line per service. The script is safe to re-run; it then prints `updated …`.
 7. **Update each service's `.env`:**
-   - auth-, workspace-, document-, task- and ai-service: `MONGO_URI=mongodb://<MONGO_X_USERNAME>:<MONGO_X_PASSWORD>@127.0.0.1:27017/<MONGO_X_DATABASE>?authSource=admin`. If the service has a `MONGODB_URI`, change or remove it too, because it takes precedence;
+   - auth-, workspace-, document-, task-, ai- and chat-service: `MONGO_URI=mongodb://<MONGO_X_USERNAME>:<MONGO_X_PASSWORD>@127.0.0.1:27017/<MONGO_X_DATABASE>?authSource=admin`. If the service has a `MONGODB_URI`, change or remove it too, because it takes precedence;
    - api-gateway, document-service and ai-service: `REDIS_URL=redis://:<REDIS_PASSWORD>@127.0.0.1:6379`. document-service had no `REDIS_URL` and must get one;
    - auth-service: delete `REDIS_HOST` and `REDIS_PORT`.
-8. **Start the services** and check `GET /health` on ports 5001–5006: every one should answer `200`. While `REDIS_URL` is wrong, document-service answers `503` with `redis: "down"`, and ai-service answers `200` `status: "degraded"` on `/health` and `503` on `/health/ready` (ARC-008, Wave 5).
+8. **Start the services** and check `GET /health` on ports 5001–5004, 5006 and 5007: every one should answer `200`. While `REDIS_URL` is wrong, document-service answers `503` with `redis: "down"`, and ai-service answers `200` `status: "degraded"` on `/health` and `503` on `/health/ready` (ARC-008, Wave 5).
 9. **Verify** (all read-only):
    - `docker port researchmind-mongodb` and `docker port researchmind-redis` list only `127.0.0.1` addresses;
    - `docker exec researchmind-redis redis-cli ping` answers `NOAUTH Authentication required.`;
@@ -132,10 +133,10 @@ Each service uses the database named in its own connection string (`MONGO_URI`, 
 
 Every service reads `.env` from its working directory (the service folder when started through npm). Variable names, defaults and required/optional status: **[reference/environment-variables.md](../reference/environment-variables.md)**. Deployment-relevant rules:
 
-- `JWT_ACCESS_SECRET` identical in all six services; `JWT_REFRESH_SECRET` (auth-service) different from it; `INTERNAL_SERVICE_TOKEN` identical in auth-, workspace-, document-, task- and ai-service. Each at least 32 characters; services refuse to start on a missing, placeholder or weak required secret. **Since Wave 5** auth-service and workspace-service also refuse to start without `INTERNAL_SERVICE_TOKEN`, and auth-service refuses to start when the two JWT secrets are equal (SEC-018, SEC-019).
+- `JWT_ACCESS_SECRET` identical in all seven services; `JWT_REFRESH_SECRET` (auth-service) different from it; `INTERNAL_SERVICE_TOKEN` identical in auth-, workspace-, document-, task-, ai- and chat-service. Each at least 32 characters; services refuse to start on a missing, placeholder or weak required secret. **Since Wave 5** auth-service and workspace-service also refuse to start without `INTERNAL_SERVICE_TOKEN`, and auth-service refuses to start when the two JWT secrets are equal (SEC-018, SEC-019).
 - **`CORS_ORIGIN` (gateway, SEC-015).** Set it to the frontend's exact origin(s) in any deployment; unset allows only loopback origins (local development). `API_DOCS_ENABLED=true` turns Swagger UI on (off by default, SEC-016). `UPLOAD_TMP_DIR` (document-service) moves the upload temp folder (default `<OS temp>/researchmind-uploads`, SEC-024).
 - Service URLs default to `localhost` ports; set every `*_SERVICE_URL` explicitly when services run on different hosts.
-- **Listen address (SEC-004, Wave 4).** auth, workspace, document, task and ai-service listen on `127.0.0.1` by default; the gateway on `0.0.0.0`. When services run in separate containers or on different hosts, set `HOST=0.0.0.0` for each service that must be reachable from another host, and keep those ports on a private network. A port already in use stops the service with exit code 1 (`EADDRINUSE`).
+- **Listen address (SEC-004, Wave 4).** auth, workspace, document, task, ai and chat-service listen on `127.0.0.1` by default; the gateway on `0.0.0.0`. When services run in separate containers or on different hosts, set `HOST=0.0.0.0` for each service that must be reachable from another host, and keep those ports on a private network. A port already in use stops the service with exit code 1 (`EADDRINUSE`).
 - **Behind a reverse proxy**, set `TRUST_PROXY` on the gateway to the number of proxies (or their addresses) so rate limits see the real client IP; without it every user shares the proxy's per-IP buckets (login, register and the 60/min auth limiter for refresh, `/me` and logout, SEC-021) (`true` and over-broad CIDRs such as `0.0.0.0/0` are refused). `GATEWAY_UPSTREAM_IDLE_TIMEOUT_MS` (default 120 s) bounds how long the gateway waits on a silent upstream before answering `504`.
 - `VITE_API_URL` is baked into the frontend bundle at build time and must include the `/api` suffix. The build also writes its origin into the bundle's Content-Security-Policy (`connect-src`), so a bundle only talks to the API origin it was built for. A static host should also send the CSP as a header (see [security.md](../architecture/security.md#8-cors-and-http-headers)).
 - **Dependencies.** Install with a plain `npm ci` (verified for the Wave 4 lockfile); run it again after pulling a lockfile change.
@@ -147,12 +148,13 @@ Every service reads `.env` from its working directory (the service folder when s
 
 | Process | Required at startup | Needed at request time | External providers |
 |---------|--------------------|------------------------|--------------------|
-| api-gateway (5000) | `JWT_ACCESS_SECRET` | Redis (rate limits; fails open), all downstream services | — |
+| api-gateway (5000) | `JWT_ACCESS_SECRET`; valid `TRUST_PROXY` / `CORS_ORIGIN` | Redis (rate limits; fails open), all downstream services (chat-service also for `/socket.io/` WebSocket upgrades) | — |
 | auth-service (5001) | MongoDB | — | — |
-| workspace-service (5002) | MongoDB | auth-service (member names only) | — |
+| workspace-service (5002) | MongoDB | auth-service (member names only); task- and chat-service after a member removal (best effort) | — |
 | document-service (5003) | MongoDB | Redis (queue), workspace-service (membership), ai-service (vector removal on delete) | Cloudinary |
 | task-service (5004) | MongoDB | workspace-service (membership) | — |
-| ai-service (5006) | MongoDB; provider keys present; Pinecone accepts the key (401 is fatal) and the index matches the embedding dimension (skipped with a warning if Pinecone is unreachable) | Redis (in-process worker), workspace-service, document-service (worker claim/status, live-document check for every retrieval and for the session history) | Voyage AI, Pinecone, Groq or xAI |
+| ai-service (5006) | MongoDB; provider keys present; Pinecone accepts the key (401 is fatal) and the index matches the embedding dimension (skipped with a warning if Pinecone is unreachable) | Redis (in-process worker), workspace-service, document-service (worker claim/status, live-document check for every retrieval and for the session history, document text for the agent and the literature review), task- and chat-service (agent tools and approved changes) | Voyage AI, Pinecone, Groq or xAI; optionally a backup LLM provider for literature reviews (`BACKUP_LLM_*`) |
+| chat-service (5007) | MongoDB | workspace-service (membership, member ids) | — |
 | ai-service worker (no port) | `INTERNAL_SERVICE_TOKEN`; provider keys; Pinecone index check | Redis, document-service | Voyage AI, Pinecone |
 | frontend (5173 dev) | — | api-gateway | — |
 
@@ -169,6 +171,7 @@ Every service reads `.env` from its working directory (the service folder when s
 | task-service | `GET http://<host>:5004/health` | MongoDB | `200` / `503` |
 | ai-service | `GET http://<host>:5006/health` | MongoDB (+ Redis reported) | `503` only when MongoDB is down; Redis down alone gives `200` with `status: "degraded"` (ARC-008, Wave 5) |
 | ai-service | `GET http://<host>:5006/health/ready` | MongoDB + Redis | `200` / `503` (strict; use it for monitors that must notice the embedding queue) |
+| chat-service | `GET http://<host>:5007/health` | MongoDB | `200` / `503` |
 | ai-service worker | none | — | Monitor its logs |
 
 The shared handler (`packages/shared/health/healthCheck.ts`) answers `{ success, service, status: "healthy" | "degraded" | "unhealthy", uptime, dependencies: { mongo, redis? } }`. Only ai-service has a separate strict `/health/ready`; elsewhere `/health` is the combined liveness/readiness check. No endpoint checks Cloudinary, Voyage, Pinecone, the LLM provider or peer services. Service health endpoints are not proxied by the gateway; call each service's port directly.
@@ -178,7 +181,7 @@ The shared handler (`packages/shared/health/healthCheck.ts`) answers `{ success,
 ## Startup Ordering
 
 1. **MongoDB and Redis.** MongoDB-backed services make one bounded connection attempt (about 30 s) and exit with code 1 if it fails. Redis may come later: clients reconnect indefinitely, and ai-service starts without it (its worker waits).
-2. **workspace-service** (and auth-service). Every workspace-scoped request in document-, task- and ai-service asks workspace-service about membership; while it is unreachable those requests answer `503`.
+2. **workspace-service** (and auth-service). Every workspace-scoped request in document-, task-, ai- and chat-service asks workspace-service about membership; while it is unreachable those requests answer `503`.
 3. **document-service before or together with ai-service.** The embedding worker claims every job through document-service's internal endpoint `POST /internal/documents/:id/embedding/claim` before doing any work. If document-service is unreachable when a job is popped, the claim fails, the error is logged and the job is not processed; the document stays `pending` until document-service's recovery sweep (at its startup and every 5 minutes) re-queues it. When upgrading, deploy document-service first: an ai-service talking to a document-service without the claim endpoint treats the missing endpoint as an error rather than skipping jobs. See [operations/background-jobs.md](../operations/background-jobs.md).
 4. **task-service, api-gateway, frontend** in any order. The gateway answers `503` for a downstream service it cannot reach.
 
@@ -190,9 +193,9 @@ There is no orchestration that enforces this order; `npm run dev` / `npm run dev
 
 ## Shutdown Behaviour
 
-All six services and the standalone worker use `packages/shared/lifecycle/shutdown.ts`:
+All seven services and the standalone worker use `packages/shared/lifecycle/shutdown.ts`:
 
-1. On `SIGINT` or `SIGTERM` the HTTP server stops accepting connections; in-flight requests, including streaming SSE answers, get up to 5 s before remaining connections are closed.
+1. On `SIGINT` or `SIGTERM` the gateway first closes the chat WebSockets it proxies and chat-service closes its Socket.IO connections (clients reconnect); then the HTTP server stops accepting connections; in-flight requests, including streaming SSE answers, get up to 5 s before remaining connections are closed.
 2. Cleanup steps then run in order (ai-service: stop the embedding worker and let the current job finish → MongoDB → Redis clients; document-service: stop the recovery-sweep timer → MongoDB → Redis). Every step runs even if an earlier one fails.
 3. Exit code `0` on success; `1` if a step failed, the overall timeout passed (10 s; **30 s** for ai-service and the worker) or a second signal arrived.
 
@@ -212,7 +215,7 @@ A supervisor must allow at least 30 s between `SIGTERM` and a forced kill for ai
 ## Logging
 
 - All services log to stdout/stderr with `console`; there is no log shipping and no log level setting (except document-service's `winston` logger, which logs `debug` when `NODE_ENV=development`, otherwise `info`).
-- HTTP access logs (morgan) in api-gateway, auth-, document-, task- and ai-service (not workspace-service) use one shared format that includes the request id (`packages/shared/http/access-log.ts`). The gateway assigns or keeps `X-Request-ID` on every request (ISS-044), forwards it, and returns it in the response, so one request can be followed across the gateway and the service logs.
+- HTTP access logs (morgan) in api-gateway, auth-, document-, task-, ai- and chat-service (not workspace-service) use one shared format that includes the request id (`packages/shared/http/access-log.ts`). The gateway assigns or keeps `X-Request-ID` on every request (ISS-044), forwards it, and returns it in the response, so one request can be followed across the gateway and the service logs.
 - document-service additionally uses `winston` (JSON lines) and writes `error.log` and `combined.log` into its working directory, without rotation. In a container, mount or discard that directory accordingly.
 - Secrets are never logged by the startup checks (only variable names); embedding jobs are not logged in full because they carry document text.
 
@@ -227,7 +230,7 @@ A supervisor must allow at least 30 s between `SIGTERM` and a forced kill for ai
 | Browser shows a CORS error for the API | The frontend's origin is not in `CORS_ORIGIN` (when set, loopback is not added implicitly) |
 | `/api-docs` answers `404 Route not found` | Swagger UI is off by default since Wave 5; set `API_DOCS_ENABLED=true` |
 | A service exits after ~30 s | MongoDB unreachable or wrong credentials (service users live in `admin`: the URI needs `?authSource=admin`; use `127.0.0.1`, not `localhost`) |
-| Fresh install: every service fails with `Authentication failed`, although `docker compose ps` shows mongodb healthy | The provisioning script rejected an input on the first start, so no service user exists (init never runs again on that volume). `docker compose logs mongodb` shows a `provision-service-users:` error naming the variable instead of six `created …` lines. Fix the value, `docker compose up -d`, run the script by hand: see **Check the first start** under [Infrastructure Services](#infrastructure-services-docker-composeyml) |
+| Fresh install: every service fails with `Authentication failed`, although `docker compose ps` shows mongodb healthy | The provisioning script rejected an input on the first start, so no service user exists (init never runs again on that volume). `docker compose logs mongodb` shows a `provision-service-users:` error naming the variable instead of seven `created …` lines. Fix the value, `docker compose up -d`, run the script by hand: see **Check the first start** under [Infrastructure Services](#infrastructure-services-docker-composeyml) |
 | A service starts but requests fail with `not authorized on <db>` | The service user has no role on the database its URI names: `MONGO_<SERVICE>_DATABASE` differs from the URI; fix it and re-run the provisioning script |
 | `/health` on 5003 or `/health/ready` on 5006 shows `redis: "down"`; gateway logs `NOAUTH` or `WRONGPASS` | `REDIS_URL` has no or the wrong password |
 | `docker compose up` fails with `required variable … is missing a value` | Root `.env` missing that variable (see `.env.example`) |
@@ -286,7 +289,7 @@ docker compose config --quiet
 
 ## Missing for a Production Deployment
 
-- Dockerfiles / images for the six services and the frontend, and a compose or orchestration file that runs them.
+- Dockerfiles / images for the seven services and the frontend, and a compose or orchestration file that runs them.
 - Deployment manifests and a CD step; CI (five jobs since Wave 6: `static`, `build`, `test`, `compose-runtime`, `audit`) only checks, builds and tests.
 - TLS termination, a reverse proxy, restricted CORS on the gateway (it currently allows any origin) and private networking for MongoDB/Redis.
 - Separate readiness checks for providers and peers, metrics, structured logging and alerting.

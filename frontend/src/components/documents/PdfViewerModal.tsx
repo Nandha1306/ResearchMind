@@ -11,8 +11,8 @@ import {
   Loader2,
   AlertCircle,
   Download,
-  FileText,
 } from "lucide-react";
+import { FileTypeGlyph } from "./DocumentCard";
 // ISS-050: the pdf.js worker is bundled and served from this origin. Vite
 // aliases pdfjs-dist to react-pdf's own copy (vite.config.ts), so the worker
 // version always equals the API version react-pdf uses.
@@ -85,25 +85,27 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose, handlePrevPage, handleNextPage]);
 
+  // Toolbar buttons on the sheet-coloured bars.
+  const barButton =
+    "w-9 h-9 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer";
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[#050505]/90 backdrop-blur-md text-[#EDEDEE] animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex flex-col bg-scrim backdrop-blur-sm text-text-primary animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
       aria-label={`${isPdf ? "PDF viewer" : "Document"} - ${doc.originalName}`}
     >
       {/* Top Header Bar */}
-      <div className="h-14 px-4 sm:px-6 bg-[#111111] border-b border-[#2A2A2A] flex items-center justify-between shrink-0 shadow-md">
+      <div className="h-16 px-4 sm:px-6 bg-bg-surface border-b border-border-default flex items-center justify-between shrink-0 shadow-sheet">
         <div className="flex items-center gap-3 min-w-0 pr-4">
-          <div className="w-8 h-8 rounded-lg bg-red-500/10 text-red-400 border border-red-500/20 flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
-          </div>
+          <FileTypeGlyph fileType={doc.fileType} />
           <div className="min-w-0">
-            <h2 className="text-sm font-bold text-[#EDEDEE] truncate" title={doc.originalName}>
+            <h2 className="font-display-section text-[18px] leading-tight text-text-primary truncate" title={doc.originalName}>
               {doc.originalName}
             </h2>
-            <span className="text-[10px] font-semibold text-[#8B8B8F] uppercase tracking-wider">
-              {isPdf ? "PDF DOCUMENT" : `${doc.fileType.toUpperCase()} DOCUMENT`}
+            <span className="text-[12px] text-text-muted">
+              {isPdf ? "PDF document" : doc.fileType === "docx" ? "Word document" : `${doc.fileType.toUpperCase()} document`}
             </span>
           </div>
         </div>
@@ -113,73 +115,71 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           <button
             onClick={onClose}
             aria-label="Close PDF viewer"
-            className="w-8 h-8 rounded-lg bg-[#1E1E1E] text-[#8B8B8F] hover:text-white hover:bg-[#2A2A2A] transition-colors flex items-center justify-center cursor-pointer"
+            className={barButton}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Main Viewer Area */}
-      <div className="flex-1 overflow-auto p-4 sm:p-8 flex items-center justify-center relative bg-[#0A0A0A]">
+      {/* Main Viewer Area: pages lie on the dimmed desk */}
+      <div className="flex-1 overflow-auto p-4 sm:p-8 flex items-center justify-center relative">
         {!isPdf ? (
-          <div className="bg-[#111111] border border-[#2A2A2A] rounded-xl p-8 max-w-md text-center space-y-4 shadow-xl">
-            <div className="w-12 h-12 rounded-full bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20 flex items-center justify-center mx-auto">
-              <FileText className="w-6 h-6" />
+          <div className="sheet p-8 max-w-md text-center space-y-4">
+            <div className="flex justify-center">
+              <FileTypeGlyph fileType={doc.fileType} />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">No preview for Word documents yet</h3>
-              <p className="text-xs text-[#8B8B8F] mt-1">
+              <h3 className="section-title">No preview for Word documents yet</h3>
+              <p className="text-[13.5px] text-text-secondary mt-1.5">
                 Its text is indexed, so AI search and answers already use it. Download the file to read it.
               </p>
             </div>
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex items-center justify-center gap-2.5">
               {fileUrl && !fileError ? (
                 <a
                   href={fileUrl}
                   download={doc.originalName}
-                  className="px-4 py-2 bg-[#7C6AF7] hover:bg-[#6B59E6] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5"
+                  className="btn-ink"
                 >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Download className="w-4 h-4" aria-hidden="true" />
                   Download
                 </a>
               ) : fileError ? (
-                <span className="text-xs text-red-400">The file could not be loaded.</span>
+                <span className="text-[13.5px] text-error">The file could not be loaded.</span>
               ) : (
-                <span className="text-xs text-[#8B8B8F] inline-flex items-center gap-1.5">
+                <span className="text-[13.5px] text-text-muted inline-flex items-center gap-1.5">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Preparing the download…
                 </span>
               )}
               <button
                 onClick={onClose}
-                className="px-4 py-2 bg-[#1E1E1E] hover:bg-[#2A2A2A] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="btn-quiet"
               >
                 Close
               </button>
             </div>
           </div>
         ) : showError ? (
-          <div className="bg-[#111111] border border-red-500/20 rounded-xl p-8 max-w-md text-center space-y-4 shadow-xl">
-            <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-400 border border-red-500/20 flex items-center justify-center mx-auto">
-              <AlertCircle className="w-6 h-6" />
-            </div>
+          <div role="alert" className="sheet p-8 max-w-md text-center space-y-4">
+            <AlertCircle className="w-8 h-8 text-error mx-auto" aria-hidden="true" />
             <div>
-              <h3 className="text-base font-bold text-white">Unable to load PDF</h3>
-              <p className="text-xs text-[#8B8B8F] mt-1">
+              <h3 className="section-title">Unable to load PDF</h3>
+              <p className="text-[13.5px] text-text-secondary mt-1.5">
                 Something went wrong while loading this document.
               </p>
             </div>
             <button
               onClick={onClose}
-              className="px-4 py-2 bg-[#1E1E1E] hover:bg-[#2A2A2A] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              className="btn-quiet"
             >
               Close
             </button>
           </div>
         ) : fileLoading || !fileUrl ? (
-          <div className="flex flex-col items-center gap-3 text-[#8B8B8F] py-12">
-            <Loader2 className="w-7 h-7 animate-spin text-[#7C6AF7]" />
-            <span className="text-xs font-medium">Loading document...</span>
+          <div className="sheet px-6 py-5 flex flex-col items-center gap-3 text-text-secondary">
+            <Loader2 className="w-6 h-6 animate-spin" />
+            <span className="text-[13.5px] font-medium">Loading document...</span>
           </div>
         ) : (
           <Document
@@ -187,9 +187,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             onLoadSuccess={onDocumentLoadSuccess}
             onLoadError={onDocumentLoadError}
             loading={
-              <div className="flex flex-col items-center gap-3 text-[#8B8B8F] py-12">
-                <Loader2 className="w-7 h-7 animate-spin text-[#7C6AF7]" />
-                <span className="text-xs font-medium">Loading document...</span>
+              <div className="sheet px-6 py-5 flex flex-col items-center gap-3 text-text-secondary">
+                <Loader2 className="w-6 h-6 animate-spin" />
+                <span className="text-[13.5px] font-medium">Loading document...</span>
               </div>
             }
             className="flex flex-col items-center justify-center"
@@ -199,7 +199,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               scale={scale}
               renderAnnotationLayer={false}
               renderTextLayer={false}
-              className="shadow-2xl rounded-lg overflow-hidden border border-[#2A2A2A]"
+              className="shadow-sheet rounded-[3px] overflow-hidden border border-border-default"
             />
           </Document>
         )}
@@ -207,20 +207,20 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
       {/* Bottom Controls / Toolbar Bar */}
       {isPdf && !showError && (
-        <div className="h-14 px-4 bg-[#111111] border-t border-[#2A2A2A] flex items-center justify-between shrink-0 text-xs text-[#EDEDEE]">
+        <div className="h-14 px-4 bg-bg-surface border-t border-border-default flex items-center justify-between shrink-0 text-[13.5px] text-text-primary">
           {/* Zoom Controls */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <button
               onClick={handleZoomOut}
               disabled={scale <= 0.5}
               aria-label="Zoom out"
-              className="w-8 h-8 rounded-lg bg-[#1E1E1E] hover:bg-[#2A2A2A] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
+              className={barButton}
               title="Zoom out"
             >
-              <ZoomOut className="w-4 h-4 text-[#8B8B8F]" />
+              <ZoomOut className="w-4 h-4" />
             </button>
 
-            <span className="w-14 text-center font-mono font-semibold text-[11px] text-[#8B8B8F]">
+            <span className="w-14 text-center font-semibold text-[12px] text-text-secondary tabular-nums">
               {Math.round(scale * 100)}%
             </span>
 
@@ -228,37 +228,37 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               onClick={handleZoomIn}
               disabled={scale >= 2.5}
               aria-label="Zoom in"
-              className="w-8 h-8 rounded-lg bg-[#1E1E1E] hover:bg-[#2A2A2A] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
+              className={barButton}
               title="Zoom in"
             >
-              <ZoomIn className="w-4 h-4 text-[#8B8B8F]" />
+              <ZoomIn className="w-4 h-4" />
             </button>
           </div>
 
           {/* Page Navigation Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
             <button
               onClick={handlePrevPage}
               disabled={pageNumber <= 1}
               aria-label="Previous page"
-              className="w-8 h-8 rounded-lg bg-[#1E1E1E] hover:bg-[#2A2A2A] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
+              className={barButton}
               title="Previous page (Left Arrow)"
             >
-              <ChevronLeft className="w-4 h-4 text-[#8B8B8F]" />
+              <ChevronLeft className="w-4 h-4" />
             </button>
 
-            <span className="font-mono text-[11px] text-[#EDEDEE] px-2 font-semibold">
-              Page {pageNumber} / {numPages || "..."}
+            <span className="text-[13.5px] text-text-primary px-2 font-semibold tabular-nums">
+              Page {pageNumber} of {numPages || "..."}
             </span>
 
             <button
               onClick={handleNextPage}
               disabled={!numPages || pageNumber >= numPages}
               aria-label="Next page"
-              className="w-8 h-8 rounded-lg bg-[#1E1E1E] hover:bg-[#2A2A2A] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
+              className={barButton}
               title="Next page (Right Arrow)"
             >
-              <ChevronRight className="w-4 h-4 text-[#8B8B8F]" />
+              <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>

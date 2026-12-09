@@ -1,13 +1,13 @@
 # API reference
 
-This reference was built from the route registrations, mount prefixes, gateway proxy filters, validation schemas and controllers on branch `fix/wave-4`. Paths are given **as seen through the API gateway** (`http://localhost:5000`). The frontend calls `${VITE_API_URL}` (default `http://localhost:5000/api`) plus the path after `/api`.
+This reference was built from the route registrations, mount prefixes, gateway proxy filters, validation schemas and controllers on branch `fix/wave-4`, and kept current through Phase 7 (agent, literature review, team chat; re-checked on `feature/ui-notebook-redesign`). Paths are given **as seen through the API gateway** (`http://localhost:5000`). The frontend calls `${VITE_API_URL}` (default `http://localhost:5000/api`) plus the path after `/api`.
 
 Contents:
 1. Conventions (envelope, authentication, errors, body limits)
 2. Rate limits
 3. Route index
-4. Route details: Auth · Workspaces · Documents · Boards · Tasks · AI
-5. SSE protocol of `POST /api/ai/query`
+4. Route details: Auth · Workspaces · Documents · Boards · Tasks · AI · Chat
+5. SSE protocol of `POST /api/ai/query`; 5a agent SSE; 5b agent approvals; 5c literature review SSE; 5d chat Socket.IO
 6. Response object shapes
 7. Internal service-to-service routes
 8. Health endpoints and Swagger UI
@@ -48,13 +48,13 @@ Contents:
   - No `Bearer ` prefix: **401** `Unauthorized`.
   - Verification fails: **401** `Invalid token`.
 - **Service-level messages:**
-  - Shared `authenticate` (document, task, ai; `packages/shared/auth/authenticate.ts`) and auth-service: **401** `Authentication required`, or `Invalid or expired access token`.
+  - Shared `authenticate` (document, task, ai, chat; `packages/shared/auth/authenticate.ts`) and auth-service: **401** `Authentication required`, or `Invalid or expired access token`.
   - workspace-service: **401** `Unauthorized`, or `Invalid or expired token`.
 - **Refresh token.** Sent in the JSON body of `/api/auth/refresh` and `/api/auth/logout`, not in a header or cookie.
 
 ### 1.3 Workspace membership checks
 
-document, task and ai services call workspace-service with the caller's own bearer token (`packages/shared/auth/workspace-membership.ts`).
+document, task, ai and chat services call workspace-service with the caller's own bearer token (`packages/shared/auth/workspace-membership.ts`).
 
 | Outcome | Status | Message |
 |---|---|---|
@@ -157,7 +157,7 @@ Key:
 | GET | `/api/workspaces/:workspaceId` | Bearer | yes (404) | no (used by task-service) | 4.2 |
 | GET | `/api/workspaces/:workspaceId/members` | Bearer | yes (404) | yes | 4.2 |
 | DELETE | `/api/workspaces/:workspaceId/members/:userId` | Bearer | **owner only** | yes | 4.2 |
-| POST | `/api/workspaces/:workspaceId/members/:userId/readmit` | Bearer | **owner only** | yes | 4.2 |
+| POST | `/api/workspaces/:workspaceId/members/:userId/readmit` | Bearer | **owner only** | no | 4.2 |
 | POST | `/api/documents/upload` | Bearer | yes | yes | 4.3 |
 | POST | `/api/documents/notes` (Phase 5) | Bearer | yes | yes | 4.3 |
 | GET | `/api/documents/:id/file` | Bearer | yes | yes | 4.3 |
@@ -185,18 +185,22 @@ Key:
 | GET | `/api/ai/agent/runs/workspace/:workspaceId` (Phase 5) | Bearer | yes | yes | 4.6 |
 | POST | `/api/ai/agent/runs/:runId/approve` (Phase 5) | Bearer | own run, member | yes | 5b |
 | POST | `/api/ai/agent/runs/:runId/reject` (Phase 5) | Bearer | own run, member | yes | 5b |
-| POST | `/api/ai/generate-review` (SSE, Phase 6) | Bearer | yes | not yet (PR 2) | 4.6, 5c |
-| GET | `/api/ai/reviews/workspace/:workspaceId` (Phase 6) | Bearer | yes | not yet (PR 2) | 4.6 |
-| GET | `/api/ai/reviews/:reviewId` (Phase 6) | Bearer | own review, member | not yet (PR 2) | 4.6 |
+| POST | `/api/ai/generate-review` (SSE, Phase 6) | Bearer | yes | yes | 4.6, 5c |
+| GET | `/api/ai/reviews/workspace/:workspaceId` (Phase 6) | Bearer | yes | yes | 4.6 |
+| GET | `/api/ai/reviews/:reviewId` (Phase 6) | Bearer | own review, member | yes | 4.6 |
 | GET | `/api/ai/review-options` (Phase 6) | Bearer | — | yes | 4.6 |
-| GET | `/api/chat/workspaces/:workspaceId/channels` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
-| POST | `/api/chat/workspaces/:workspaceId/channels` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
-| PATCH | `/api/chat/workspaces/:workspaceId/channels/:channelId` (Phase 7) | Bearer | creator or owner | not yet (PR 3) | 4.7 |
-| GET | `/api/chat/workspaces/:workspaceId/channels/:channelId/messages` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
-| POST | `/api/chat/workspaces/:workspaceId/channels/:channelId/messages` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
-| PATCH | `/api/chat/workspaces/:workspaceId/messages/:messageId` (Phase 7) | Bearer | author | not yet (PR 3) | 4.7 |
-| DELETE | `/api/chat/workspaces/:workspaceId/messages/:messageId` (Phase 7) | Bearer | author or owner | not yet (PR 3) | 4.7 |
-| POST | `/api/chat/workspaces/:workspaceId/messages/:messageId/reactions` (Phase 7) | Bearer | yes | not yet (PR 3) | 4.7 |
+| GET | `/api/chat/workspaces/:workspaceId/channels` (Phase 7) | Bearer | yes | yes | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/channels` (Phase 7) | Bearer | yes | yes | 4.7 |
+| PATCH | `/api/chat/workspaces/:workspaceId/channels/:channelId` (Phase 7) | Bearer | creator or owner (public); admin (private group) | yes | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/channels/:channelId/members` (Phase 7) | Bearer | group member | yes | 4.7 |
+| DELETE | `/api/chat/workspaces/:workspaceId/channels/:channelId/members/:userId` (Phase 7) | Bearer | self, or group admin | yes | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/channels/:channelId/read` (Phase 7) | Bearer | yes | yes | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/dms` (Phase 7) | Bearer | yes | yes | 4.7 |
+| GET | `/api/chat/workspaces/:workspaceId/channels/:channelId/messages` (Phase 7) | Bearer | yes | yes | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/channels/:channelId/messages` (Phase 7) | Bearer | yes | yes | 4.7 |
+| PATCH | `/api/chat/workspaces/:workspaceId/messages/:messageId` (Phase 7) | Bearer | author | yes | 4.7 |
+| DELETE | `/api/chat/workspaces/:workspaceId/messages/:messageId` (Phase 7) | Bearer | author; owner (public) or admin (private group) | yes | 4.7 |
+| POST | `/api/chat/workspaces/:workspaceId/messages/:messageId/reactions` (Phase 7) | Bearer | yes | yes | 4.7 |
 
 "Bearer" means the token is checked by both the gateway and the service, except where the table says "(auth-service)".
 
@@ -481,7 +485,7 @@ data: <single-line JSON>\n
 
 **Heartbeat.** While the answer is being prepared or streamed, the server also writes an SSE comment frame `: ping\n\n` every `SSE_HEARTBEAT_MS` (default 15 s), so proxies and clients do not close an idle connection. Comment frames carry no event; clients must ignore them (the frontend parser does). The heartbeat stops before the stream ends, so the last frame is always a real event.
 
-There are no `id:` or `retry:` fields, no comments, and no heartbeats.
+There are no `id:` or `retry:` fields; the heartbeat comment is the only comment frame.
 
 **Events:**
 
@@ -501,7 +505,7 @@ There are no `id:` or `retry:` fields, no comments, and no heartbeats.
 - Unexpected exception in the handler: an `error` event with the same fixed message and `partial: false`.
 - An empty query after trimming sends a single `error` (`Query text cannot be empty`). Schema validation makes this unreachable in practice.
 
-**Stream end.** The server always ends the response after `done` or `error`. If ai-service dies part-way, the gateway ends the client response (`endClientResponseIfUpstreamAborts`, `services/api-gateway/src/app.ts:55-61`). The stream then closes **without** a terminal event, and the client must treat the answer as incomplete.
+**Stream end.** The server always ends the response after `done` or `error`. If ai-service dies part-way, the gateway ends the client response (`endClientResponseIfUpstreamAborts`, `services/api-gateway/src/app.ts`). The stream then closes **without** a terminal event, and the client must treat the answer as incomplete.
 
 **Persistence.** On success one `AISession` is stored with `{ workspaceId, userId, query, answer, sources, aiModel }`. `fileType` is not part of the stored source schema.
 
@@ -723,7 +727,7 @@ Health endpoints are not under `/api`. The gateway's `/health` reports only on t
 | ai-service worker | — | — | The standalone worker has no HTTP endpoint |
 | chat-service :5007 (Phase 7) | `GET /health` | MongoDB | as auth-service |
 
-Swagger UI (`swagger-ui-express`) can be served at `GET /api-docs` on the **gateway**, **document-service** and **task-service**, but since Wave 5 **only when `API_DOCS_ENABLED=true`** (SEC-016); otherwise `/api-docs` is the JSON 404. ai-service ships `src/swagger.json` but does **not** mount `/api-docs`. auth-service and workspace-service have no Swagger file.
+Swagger UI (`swagger-ui-express`) can be served at `GET /api-docs` on the **gateway**, **document-service** and **task-service**, but since Wave 5 **only when `API_DOCS_ENABLED=true`** (SEC-016); otherwise `/api-docs` is the JSON 404. ai-service ships `src/swagger.json` but does **not** mount `/api-docs`. auth-service, workspace-service and chat-service have no Swagger file.
 
 ---
 
@@ -735,6 +739,7 @@ These files exist: `services/api-gateway/src/swagger.json`, `services/document-s
    - Gateway file: `GET /api/workspaces/{workspaceId}`, `GET /api/workspaces/{workspaceId}/members`, `DELETE /api/documents/{id}`, `POST /api/documents/{id}/reindex`, `GET /api/ai/sessions/workspace/{workspaceId}`.
    - document-service file: `DELETE /api/documents/{id}` and `POST /api/documents/{id}/reindex`.
    - ai-service file: the sessions route.
+   - Gateway and ai-service files: none of the Phase 5–7 routes (`/api/ai/agent*`, `/api/ai/generate-review`, `/api/ai/reviews*`, `/api/ai/review-options`, `/api/documents/notes`, `/api/chat/*`) or the `/socket.io/` upgrade.
    - No file describes the `/internal/*` routes.
 2. **`POST /api/auth/logout`** has no `security` entry in the gateway file. The code requires a bearer token.
 3. **`CreateDocumentDto`** belonged to `POST /api/documents`, which was removed in Wave 4 (ARC-001); the route was also removed from the gateway and document-service Swagger files.

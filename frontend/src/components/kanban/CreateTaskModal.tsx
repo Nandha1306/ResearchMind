@@ -2,13 +2,10 @@ import React, { useState, useEffect, useRef, useId } from "react";
 import { createTask } from "../../api/task.api";
 import type { Board, Task } from "../../types/task.types";
 import type { WorkspaceMember } from "../../types/workspace.types";
-import { Button } from "../ui/button";
 import {
   X,
   Loader2,
   AlertCircle,
-  Columns3,
-  ListPlus,
   RefreshCw,
 } from "lucide-react";
 
@@ -33,8 +30,8 @@ interface ApiErrorShape {
 }
 
 const STATUS_OPTIONS: Array<{ value: Task["status"]; label: string }> = [
-  { value: "todo", label: "To Do" },
-  { value: "in_progress", label: "In Progress" },
+  { value: "todo", label: "To do" },
+  { value: "in_progress", label: "In progress" },
   { value: "done", label: "Done" },
 ];
 
@@ -183,32 +180,26 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
     }
   };
 
-  const fieldClass =
-    "w-full px-3.5 py-2.5 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50 disabled:opacity-50";
-  const labelClass = "text-xs font-medium text-text-secondary";
+  const fieldClass = "input-paper h-10 px-3 text-[14px] dark:[color-scheme:dark]";
+  const labelClass = "label-paper";
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-task-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim animate-in fade-in duration-200"
     >
-      <div className="bg-bg-surface border border-border-default rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden text-text-primary">
+      <div className="sheet w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden text-text-primary">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 md:px-6 border-b border-border-default">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20">
-              <ListPlus className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 id="create-task-modal-title" className="text-base font-bold text-text-primary">
-                Create Task
-              </h2>
-              <span className="text-xs text-text-secondary">
-                Adds a new top-level task to this workspace board.
-              </span>
-            </div>
+        <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-border-default">
+          <div>
+            <h2 id="create-task-modal-title" className="section-title">
+              New task
+            </h2>
+            <p className="text-[13.5px] text-text-muted mt-1">
+              Adds a new top-level task to a board in this workspace.
+            </p>
           </div>
 
           <button
@@ -216,24 +207,24 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
             onClick={onClose}
             disabled={submitting}
             aria-label="Close create task dialog"
-            className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-elevated transition-colors cursor-pointer disabled:opacity-50"
+            className="w-9 h-9 -mr-2 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-6">
+        <div className="flex-1 overflow-y-auto px-6 py-5">
           {boardsLoading ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center text-text-secondary space-y-3">
-              <Loader2 className="w-7 h-7 animate-spin text-[#7C6AF7]" />
-              <p className="text-xs font-medium">Loading workspace boards...</p>
+            <div className="flex flex-col items-center justify-center py-12 text-center text-text-muted space-y-3">
+              <Loader2 className="w-6 h-6 animate-spin" />
+              <p className="text-[13.5px] font-medium">Loading workspace boards...</p>
             </div>
           ) : boardsError ? (
             <div className="space-y-4">
               <div
                 role="alert"
-                className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-start gap-2.5"
+                className="px-3.5 py-3 rounded-lg bg-error/10 border border-error/30 text-[13.5px] text-error flex items-start gap-2.5"
               >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
@@ -241,24 +232,17 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                 </span>
               </div>
               {onRetryBoards && (
-                <Button
-                  type="button"
-                  onClick={onRetryBoards}
-                  className="bg-[#7C6AF7] hover:bg-[#6b58f5] text-white text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5"
-                >
+                <button type="button" onClick={onRetryBoards} className="btn-ink btn-sm">
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Retry loading boards</span>
-                </Button>
+                </button>
               )}
             </div>
           ) : !hasBoards ? (
-            <div className="flex flex-col items-center justify-center py-10 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20 flex items-center justify-center">
-                <Columns3 className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-bold text-text-primary">A board is required first</h3>
-              <p className="text-xs text-text-secondary max-w-xs">
-                Tasks live on a Kanban board. Create a board in this workspace, then come back to add tasks to it.
+            <div className="flex flex-col items-center justify-center py-10 text-center space-y-2">
+              <h3 className="font-display-section text-[18px] text-text-primary">A board is required first</h3>
+              <p className="font-read text-[14px] text-text-secondary max-w-xs">
+                Tasks live on a board. Create a board in this workspace, then come back to add tasks to it.
               </p>
             </div>
           ) : (
@@ -266,7 +250,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-start gap-2.5"
+                  className="px-3.5 py-3 rounded-lg bg-error/10 border border-error/30 text-[13.5px] text-error flex items-start gap-2.5"
                 >
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{error}</span>
@@ -276,7 +260,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
               {/* Title (required) */}
               <div className="space-y-1.5">
                 <label htmlFor={titleId} className={labelClass}>
-                  Title <span className="text-destructive">*</span>
+                  Title <span className="text-error">*</span>
                 </label>
                 <input
                   id={titleId}
@@ -296,7 +280,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                   autoFocus
                 />
                 {titleError && (
-                  <p id={`${titleId}-error`} role="alert" className="text-[11px] text-destructive">
+                  <p id={`${titleId}-error`} role="alert" className="text-[12px] text-error">
                     {titleError}
                   </p>
                 )}
@@ -305,7 +289,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
               {/* Board (required) */}
               <div className="space-y-1.5">
                 <label htmlFor={boardId_} className={labelClass}>
-                  Board <span className="text-destructive">*</span>
+                  Board <span className="text-error">*</span>
                 </label>
                 <select
                   id={boardId_}
@@ -335,7 +319,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                   disabled={submitting}
                   rows={3}
                   placeholder="Optional context, acceptance criteria, or links."
-                  className={`${fieldClass} resize-y leading-relaxed`}
+                  className="input-paper px-3 py-2.5 font-read text-[15px] leading-relaxed resize-y"
                 />
               </div>
 
@@ -421,33 +405,27 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 p-4 md:px-6 border-t border-border-default">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={submitting}
-            className="text-xs px-3.5 py-2 rounded-xl cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-border-default">
+          <button type="button" onClick={onClose} disabled={submitting} className="btn-quiet">
             Cancel
-          </Button>
-          <Button
+          </button>
+          <button
             type="submit"
             form="create-task-form"
             disabled={!canSubmit}
             aria-disabled={!canSubmit}
             aria-busy={submitting}
-            className="bg-[#7C6AF7] hover:bg-[#6b58f5] text-white text-xs px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer"
+            className="btn-ink"
           >
             {submitting ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Creating...</span>
               </>
             ) : (
-              <span>Create Task</span>
+              <span>Create task</span>
             )}
-          </Button>
+          </button>
         </div>
       </div>
     </div>

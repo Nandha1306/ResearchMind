@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { AlertCircle, Check, Copy, Download, Info, Loader2, Printer, Save, TriangleAlert } from "lucide-react";
-import { Button } from "../ui/button";
 import { MathMarkdown } from "../ui/MathMarkdown";
 import type { SaveState } from "../../hooks/useLiteratureReview";
 import { downloadDocumentFile } from "../../utils/document-file";
@@ -13,6 +12,19 @@ interface ReviewDocumentProps {
   save: SaveState;
   onSave: () => void;
 }
+
+/**
+ * The review's own type on screen: the title (the Markdown's # heading) in
+ * Literata like a paper's, section headings in condensed ink, the comparison
+ * table in interface type. `!` because the .prose rules in index.css are
+ * unlayered. The print copy keeps the print styles.
+ */
+const REPORT_TYPE = [
+  "[&_h1]:font-read! [&_h1]:text-[clamp(26px,2.6vw,34px)]! [&_h1]:font-semibold! [&_h1]:[font-stretch:100%]! [&_h1]:leading-[1.15]! [&_h1]:tracking-[-0.01em] [&_h1]:max-w-[24ch] [&_h1]:mt-0! [&_h1]:mb-6!",
+  "[&_h2]:text-[21px]! [&_h2]:mt-9! [&_h2]:mb-2.5!",
+  "[&_p]:max-w-[68ch] [&_ul]:max-w-[68ch] [&_ol]:max-w-[68ch]",
+  "[&_table]:font-sans [&_table]:text-[13.5px] [&_table]:leading-snug",
+].join(" ");
 
 /** html class that makes the print stylesheet show only the review (index.css). */
 const PRINT_CLASS = "rm-print-review";
@@ -74,22 +86,22 @@ export const ReviewDocument: React.FC<ReviewDocumentProps> = ({ view, save, onSa
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Review actions">
+      <div className="flex flex-wrap items-center justify-end gap-2" role="toolbar" aria-label="Review actions">
         {save.status === "saved" ? (
-          <Link
-            to="/dashboard/documents"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-semibold text-success bg-success/10 border border-success/30"
-          >
-            <Check className="w-3.5 h-3.5" aria-hidden="true" />
-            Saved as a note · open Documents
+          <Link to="/dashboard/documents" className="btn-quiet btn-sm">
+            <span className="tag tag-green">
+              <Check className="w-3 h-3" aria-hidden="true" />
+              Saved
+            </span>
+            as a note · open Documents
           </Link>
         ) : (
-          <Button
+          <button
             type="button"
             onClick={onSave}
             disabled={save.status === "saving" || saveProblem !== null}
             title={saveProblem ?? "Save this review as a literature review note in this workspace"}
-            className="bg-accent-primary hover:bg-accent-hover disabled:bg-bg-elevated disabled:text-text-muted text-white text-[12px] h-8 px-3 rounded-lg font-semibold"
+            className="btn-ink btn-sm"
           >
             {save.status === "saving" ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -97,57 +109,59 @@ export const ReviewDocument: React.FC<ReviewDocumentProps> = ({ view, save, onSa
               <Save className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             Save as note
-          </Button>
+          </button>
         )}
-        <Button type="button" variant="outline" onClick={exportPdf} className="text-[12px] h-8 px-3 rounded-lg">
+        <button type="button" onClick={exportPdf} className="btn-quiet btn-sm">
           <Printer className="w-3.5 h-3.5" aria-hidden="true" />
           Export PDF
-        </Button>
-        <Button type="button" variant="outline" onClick={() => void copyMarkdown()} className="text-[12px] h-8 px-3 rounded-lg">
+        </button>
+        <button type="button" onClick={() => void copyMarkdown()} className="btn-quiet btn-sm">
           {copied === "copied" ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
           {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy Markdown"}
-        </Button>
-        <Button type="button" variant="outline" onClick={downloadMarkdown} className="text-[12px] h-8 px-3 rounded-lg">
+        </button>
+        <button type="button" onClick={downloadMarkdown} className="btn-quiet btn-sm">
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           Download .md
-        </Button>
+        </button>
       </div>
 
       {save.status === "error" && (
-        <p role="alert" className="flex items-start gap-2 text-[12px] text-error">
+        <p role="alert" className="flex items-start gap-2 text-[13.5px] text-error">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
           {save.message}
         </p>
       )}
-      {saveProblem && save.status !== "error" && <p className="text-[11.5px] text-text-muted">{saveProblem}</p>}
+      {saveProblem && save.status !== "error" && <p className="text-[12px] text-text-muted text-right">{saveProblem}</p>}
 
-      {(skipped.length > 0 || notes.length > 0) && (
-        <div className="p-3.5 rounded-lg bg-warning/10 border border-warning/30 space-y-1.5 text-[12px] text-text-secondary">
-          <p className="flex items-center gap-2 font-semibold text-text-primary">
-            <TriangleAlert className="w-4 h-4 text-warning" aria-hidden="true" />
-            Check before you use this review
-          </p>
-          <ul className="list-disc pl-5 space-y-1">
-            {skipped.map((paper) => (
-              <li key={paper.paperId}>
-                <strong>{paper.name || paper.paperId}</strong> was not included: {paper.skipMessage || "it could not be read."}
-              </li>
-            ))}
-            {notes.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {/* A printed-looking report: Literata on a sheet, the title set like a paper's. */}
+      <article aria-label={view.title} className="sheet px-7 sm:px-14 pt-11 pb-14">
+        {(skipped.length > 0 || notes.length > 0) && (
+          <div className="mb-8 px-4 py-3 rounded-[3px] bg-hl-pink/25 border-l-[3px] border-hl-pink space-y-1.5 text-[13.5px] text-text-secondary">
+            <p className="flex items-center gap-2 font-semibold text-text-primary">
+              <TriangleAlert className="w-4 h-4" aria-hidden="true" />
+              Check before you use this review
+            </p>
+            <ul className="list-disc pl-5 space-y-1">
+              {skipped.map((paper) => (
+                <li key={paper.paperId}>
+                  <strong className="text-text-primary">{paper.name || paper.paperId}</strong> was not included:{" "}
+                  {paper.skipMessage || "it could not be read."}
+                </li>
+              ))}
+              {notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
-      <p className="flex items-start gap-2 text-[11.5px] text-text-muted">
-        <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-        Written by AI from the papers' text. Citations, the comparison table and the references are built by the server
-        from the papers; check claims against the papers before you rely on them.
-      </p>
+        <MathMarkdown content={view.markdown} math={false} className={`prose-read ${REPORT_TYPE}`} />
 
-      <article aria-label={view.title} className="border-t border-border-subtle pt-4">
-        <MathMarkdown content={view.markdown} math={false} className="text-[13.5px]" />
+        <p className="mt-10 pt-4 border-t border-border-default flex items-start gap-2 text-[12px] text-text-muted">
+          <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+          Written by AI from the papers' text. Citations, the comparison table and the references are built by the server
+          from the papers; check claims against the papers before you rely on them.
+        </p>
       </article>
 
       {createPortal(

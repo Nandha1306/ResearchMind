@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Archive, ArchiveRestore, AtSign, Hash, Lock, MessagesSquare, Pencil, UserPlus, Users, X } from "lucide-react";
+import { AlertCircle, Archive, ArchiveRestore, AtSign, Lock, Pencil, UserPlus, Users, X } from "lucide-react";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { useChat } from "../hooks/useChat";
 import { chatUnreadKey } from "../hooks/useChatUnread";
@@ -11,6 +11,7 @@ import { ChannelDialog, type ChannelDialogInput } from "../components/chat/Chann
 import { DirectMessageDialog, GroupMembersDialog } from "../components/chat/PeopleDialogs";
 import { MessageList } from "../components/chat/MessageList";
 import { MessageComposer } from "../components/chat/MessageComposer";
+import { ChatAvatar } from "../components/chat/ChatAvatar";
 import { describeMember } from "../utils/members";
 import { mentionPeople } from "../utils/chat-mentions";
 import {
@@ -28,7 +29,7 @@ import type { ChatChannel, ChatConnectionState } from "../types/chat.types";
 const CONNECTION: Record<ChatConnectionState, { label: string; tone: string }> = {
   connecting: { label: "Connecting…", tone: "bg-text-muted" },
   live: { label: "Live", tone: "bg-success" },
-  reconnecting: { label: "Reconnecting…", tone: "bg-amber-400" },
+  reconnecting: { label: "Reconnecting…", tone: "bg-warning" },
   offline: { label: "Offline", tone: "bg-error" },
 };
 
@@ -105,216 +106,212 @@ export const ChatPage: React.FC = () => {
   const noticeChannel = notice ? state.channels.find((c) => c._id === notice.channelId) : undefined;
 
   return (
-    <div className="h-[calc(100vh-3.5rem)] flex min-h-0 bg-bg-base">
-      <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-border-default bg-bg-surface/40 p-3 overflow-y-auto">
-        <div className="flex items-center gap-2 px-2.5 pb-4">
-          <MessagesSquare className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-          <span className="text-[14px] font-bold text-text-primary truncate">{currentWorkspace?.name ?? "Team chat"}</span>
-        </div>
-        <ChannelList
-          channels={state.channels}
-          status={state.channelsStatus}
-          error={state.channelsError}
-          activeId={state.channelId}
-          unread={state.unread}
-          mentions={state.mentions}
-          online={state.online}
-          members={members ?? undefined}
-          selfId={selfId}
-          nameOf={nameOf}
-          onSelect={chat.selectChannel}
-          onCreate={() => setDialog({ kind: "channel", channel: null })}
-          onNewDirectMessage={() => setDialog({ kind: "dm" })}
-          onRetry={() => void chat.reloadChannels()}
-        />
-      </aside>
+    <div className="h-[calc(100vh-3.5rem)] flex flex-col min-h-0 p-3 md:px-6 md:pt-6 md:pb-5">
+      <div className="sheet flex-1 min-h-0 flex overflow-hidden">
+        <aside className="hidden md:flex w-56 lg:w-60 shrink-0 flex-col border-r border-border-default px-3 py-5 overflow-y-auto">
+          <ChannelList
+            channels={state.channels}
+            status={state.channelsStatus}
+            error={state.channelsError}
+            activeId={state.channelId}
+            unread={state.unread}
+            mentions={state.mentions}
+            online={state.online}
+            members={members ?? undefined}
+            selfId={selfId}
+            nameOf={nameOf}
+            onSelect={chat.selectChannel}
+            onCreate={() => setDialog({ kind: "channel", channel: null })}
+            onNewDirectMessage={() => setDialog({ kind: "dm" })}
+            onRetry={() => void chat.reloadChannels()}
+          />
+        </aside>
 
-      <section className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 shrink-0 flex items-center gap-3 px-4 border-b border-border-default">
-          {/* Small screens: the channel list becomes a picker. */}
-          <select
-            className="md:hidden max-w-[50%] bg-bg-surface border border-border-default rounded-lg px-2 py-1 text-[13px] text-text-primary"
-            value={state.channelId ?? ""}
-            onChange={(event) => chat.selectChannel(event.target.value)}
-            aria-label="Channel"
-          >
-            {state.channels.map((c) => {
-              const badge = c._id === state.channelId ? null : unreadBadge(state.unread[c._id]);
-              const mentioned = c._id === state.channelId ? null : unreadBadge(state.mentions[c._id]);
-              return (
-                <option key={c._id} value={c._id}>
-                  {channelReference(c, selfId, nameOf)}
-                  {c.archivedAt ? " (archived)" : ""}
-                  {mentioned ? ` (@${mentioned})` : badge ? ` (${badge})` : ""}
-                </option>
-              );
-            })}
-          </select>
-          {totalUnread > 0 && (
-            <span className="md:hidden text-[11px] font-bold text-accent-primary">{unreadBadge(totalUnread)} unread</span>
-          )}
+        <section className="flex-1 min-w-0 flex flex-col">
+          <header className="min-h-[72px] shrink-0 flex items-center gap-3 px-5 py-3 border-b border-border-default">
+            {/* Small screens: the channel list becomes a picker. */}
+            <select
+              className="md:hidden max-w-[55%] h-9 pl-2.5 pr-1 rounded-lg border border-border-strong bg-bg-surface text-[14px] text-text-primary"
+              value={state.channelId ?? ""}
+              onChange={(event) => chat.selectChannel(event.target.value)}
+              aria-label="Channel"
+            >
+              {state.channels.map((c) => {
+                const badge = c._id === state.channelId ? null : unreadBadge(state.unread[c._id]);
+                const mentioned = c._id === state.channelId ? null : unreadBadge(state.mentions[c._id]);
+                return (
+                  <option key={c._id} value={c._id}>
+                    {channelReference(c, selfId, nameOf)}
+                    {c.archivedAt ? " (archived)" : ""}
+                    {mentioned ? ` (@${mentioned})` : badge ? ` (${badge})` : ""}
+                  </option>
+                );
+              })}
+            </select>
+            {totalUnread > 0 && (
+              <span className="md:hidden text-[12px] font-semibold text-text-primary whitespace-nowrap">{unreadBadge(totalUnread)} unread</span>
+            )}
 
-          {channel && (
-            <div className="hidden md:flex items-center gap-2 min-w-0">
-              {type === "dm" ? (
-                <span className="relative w-6 h-6 rounded-md bg-accent-bg text-accent-primary text-[11px] font-bold flex items-center justify-center shrink-0" aria-hidden="true">
-                  {title.charAt(0).toUpperCase()}
-                </span>
-              ) : type === "private" ? (
-                <Lock className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
-              ) : (
-                <Hash className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+            {channel && (
+              <div className="hidden md:flex items-center gap-3 min-w-0">
+                {type === "dm" && <ChatAvatar name={title} seed={partner} size={36} online={partner ? state.online.includes(partner) : false} />}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {type === "private" ? (
+                      <Lock className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+                    ) : type !== "dm" ? (
+                      <span className="font-display text-[24px] leading-none text-text-muted" aria-hidden="true">
+                        #
+                      </span>
+                    ) : null}
+                    <h1 className="font-display text-[24px] leading-[1.05] text-text-primary truncate">{title}</h1>
+                    {channel.archivedAt && <span className="tag tag-plain shrink-0">Archived</span>}
+                  </div>
+                  {partner ? (
+                    <p className="mt-0.5 inline-flex items-center gap-1.5 text-[13px] text-text-muted">
+                      <span
+                        className={`w-2 h-2 rounded-full ${state.online.includes(partner) ? "bg-success" : "border border-text-muted"}`}
+                        aria-hidden="true"
+                      />
+                      {state.online.includes(partner) ? "Online" : "Away"}
+                    </p>
+                  ) : (
+                    channel.description && <p className="mt-0.5 text-[13.5px] text-text-muted truncate">{channel.description}</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="ml-auto flex items-center gap-1">
+              {channel && type === "private" && (
+                <button
+                  type="button"
+                  onClick={() => setDialog({ kind: "members" })}
+                  className="h-9 px-2.5 rounded-lg text-[13px] font-semibold text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                  aria-label={`Members (${channel.memberIds?.length ?? 0})`}
+                  title="Members"
+                >
+                  {channel.archivedAt ? <Users className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                  {channel.memberIds?.length ?? 0}
+                </button>
               )}
-              <h1 className="text-[15px] font-bold text-text-primary truncate">{title}</h1>
-              {partner && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
-                  <span className={`w-1.5 h-1.5 rounded-full ${state.online.includes(partner) ? "bg-success" : "bg-text-muted/60"}`} />
-                  {state.online.includes(partner) ? "Online" : "Away"}
-                </span>
+              {manageable && channel && !channel.archivedAt && (
+                <button
+                  type="button"
+                  onClick={() => setDialog({ kind: "channel", channel })}
+                  className="w-9 h-9 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
+                  aria-label="Edit channel"
+                  title="Edit channel"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
               )}
-              {channel.archivedAt && (
-                <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-bg-elevated text-text-muted border border-border-subtle">
-                  Archived
-                </span>
+              {manageable && channel && (
+                <button
+                  type="button"
+                  onClick={() => void setArchived(!channel.archivedAt)}
+                  className="w-9 h-9 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
+                  aria-label={channel.archivedAt ? "Restore channel" : "Archive channel"}
+                  title={channel.archivedAt ? "Restore channel" : "Archive channel"}
+                >
+                  {channel.archivedAt ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+                </button>
               )}
-              {channel.description && type !== "dm" && (
-                <span className="text-[12px] text-text-muted truncate border-l border-border-subtle pl-2">{channel.description}</span>
+              <span
+                className="ml-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-text-muted whitespace-nowrap"
+                title={state.connection === "live" ? "New messages appear as they are sent" : "Messages appear after reconnecting"}
+              >
+                <span className={`w-2 h-2 rounded-full ${connection.tone}`} aria-hidden="true" />
+                {connection.label}
+              </span>
+            </div>
+          </header>
+
+          {problem && (
+            <div role="alert" className="mx-5 mt-3 flex items-start gap-2 rounded-lg border border-error/40 bg-error/10 px-3 py-2 text-[13px] text-error">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" />
+              <span className="flex-1">{problem}</span>
+              {!state.notice && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    chat.clearActionError();
+                    setChannelError(null);
+                  }}
+                  className="w-6 h-6 -my-0.5 grid place-items-center rounded-md hover:bg-error/15 cursor-pointer"
+                  aria-label="Dismiss"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
           )}
 
-          <div className="ml-auto flex items-center gap-1.5">
-            {channel && type === "private" && (
-              <button
-                type="button"
-                onClick={() => setDialog({ kind: "members" })}
-                className="h-8 px-2.5 rounded-lg text-[12px] font-semibold text-text-secondary hover:text-text-primary hover:bg-bg-elevated inline-flex items-center gap-1.5 cursor-pointer"
-                aria-label={`Members (${channel.memberIds?.length ?? 0})`}
-                title="Members"
-              >
-                {channel.archivedAt ? <Users className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-                {channel.memberIds?.length ?? 0}
-              </button>
-            )}
-            {manageable && channel && !channel.archivedAt && (
-              <button
-                type="button"
-                onClick={() => setDialog({ kind: "channel", channel })}
-                className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
-                aria-label="Edit channel"
-                title="Edit channel"
-              >
-                <Pencil className="w-4 h-4" />
-              </button>
-            )}
-            {manageable && channel && (
-              <button
-                type="button"
-                onClick={() => void setArchived(!channel.archivedAt)}
-                className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
-                aria-label={channel.archivedAt ? "Restore channel" : "Archive channel"}
-                title={channel.archivedAt ? "Restore channel" : "Archive channel"}
-              >
-                {channel.archivedAt ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
-              </button>
-            )}
-            <span
-              className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-text-secondary px-2 py-1 rounded-full border border-border-subtle bg-bg-surface"
-              title={state.connection === "live" ? "New messages appear as they are sent" : "Messages appear after reconnecting"}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${connection.tone}`} aria-hidden="true" />
-              {connection.label}
-            </span>
-          </div>
-        </header>
-
-        {problem && (
-          <div role="alert" className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-[12px] text-error">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-px" />
-            <span className="flex-1">{problem}</span>
-            {!state.notice && (
-              <button
-                type="button"
-                onClick={() => {
-                  chat.clearActionError();
-                  setChannelError(null);
-                }}
-                className="p-0.5 rounded hover:bg-error/20 cursor-pointer"
-                aria-label="Dismiss"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-
-        {channel ? (
-          <>
-            <MessageList
-              channel={channel}
-              title={reference}
-              messages={state.messages}
-              pending={chat.pending}
-              status={state.messagesStatus}
-              error={state.messagesError}
-              hasOlder={state.hasOlder}
-              loadingOlder={state.loadingOlder}
-              selfId={selfId}
-              isOwner={isOwner}
-              nameOf={nameOf}
-              people={people}
-              onLoadOlder={() => void chat.loadOlder()}
-              onRetryLoad={() => void chat.reloadMessages()}
-              onEdit={chat.edit}
-              onDelete={chat.remove}
-              onReact={chat.react}
-              onRetrySend={chat.retry}
-              onDiscard={chat.discard}
-            />
-            <MessageComposer
-              key={channel._id}
-              target={reference}
-              archived={Boolean(channel.archivedAt)}
-              typingLabel={typing}
-              people={people}
-              onSend={chat.send}
-              onTyping={chat.notifyTyping}
-            />
-          </>
-        ) : (
-          <div className="flex-1 flex items-center justify-center text-[13px] text-text-muted">
-            {state.channelsStatus === "loading"
-              ? "Loading channels…"
-              : state.channelsStatus === "error"
-                ? (state.channelsError ?? "Could not load the channels.")
-                : "No channel selected."}
-          </div>
-        )}
-      </section>
+          {channel ? (
+            <>
+              <MessageList
+                channel={channel}
+                title={reference}
+                messages={state.messages}
+                pending={chat.pending}
+                status={state.messagesStatus}
+                error={state.messagesError}
+                hasOlder={state.hasOlder}
+                loadingOlder={state.loadingOlder}
+                selfId={selfId}
+                isOwner={isOwner}
+                nameOf={nameOf}
+                people={people}
+                onLoadOlder={() => void chat.loadOlder()}
+                onRetryLoad={() => void chat.reloadMessages()}
+                onEdit={chat.edit}
+                onDelete={chat.remove}
+                onReact={chat.react}
+                onRetrySend={chat.retry}
+                onDiscard={chat.discard}
+              />
+              <MessageComposer
+                key={channel._id}
+                target={reference}
+                archived={Boolean(channel.archivedAt)}
+                typingLabel={typing}
+                people={people}
+                onSend={chat.send}
+                onTyping={chat.notifyTyping}
+              />
+            </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center text-[13.5px] text-text-muted">
+              {state.channelsStatus === "loading"
+                ? "Loading channels…"
+                : state.channelsStatus === "error"
+                  ? (state.channelsError ?? "Could not load the channels.")
+                  : "No channel selected."}
+            </div>
+          )}
+        </section>
+      </div>
 
       {notice && (
-        <div
-          role="status"
-          className="fixed bottom-5 right-5 z-40 flex items-center gap-3 max-w-sm rounded-xl border border-border-default bg-bg-surface shadow-2xl px-4 py-3"
-        >
-          <span className="w-8 h-8 rounded-lg bg-accent-primary text-white flex items-center justify-center shrink-0" aria-hidden="true">
+        <div role="status" className="sheet fixed bottom-5 right-5 z-40 flex items-center gap-3 max-w-sm px-4 py-3">
+          <span className="w-8 h-8 rounded-full bg-hl-pink text-on-hl grid place-items-center shrink-0" aria-hidden="true">
             <AtSign className="w-4 h-4" />
           </span>
-          <p className="flex-1 min-w-0 text-[13px] text-text-primary">
+          <p className="flex-1 min-w-0 text-[13.5px] text-text-primary">
             <span className="font-semibold">{nameOf(notice.authorId)}</span> mentioned you
             {noticeChannel ? ` in ${channelReference(noticeChannel, selfId, nameOf)}` : ""}
           </p>
           <button
             type="button"
             onClick={() => chat.selectChannel(notice.channelId)}
-            className="h-7 px-2.5 rounded-md bg-accent-primary hover:bg-accent-hover text-white text-[12px] font-semibold cursor-pointer"
+            className="btn-ink btn-sm"
           >
             Open
           </button>
           <button
             type="button"
             onClick={chat.dismissMentionNotice}
-            className="p-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
+            className="w-7 h-7 grid place-items-center rounded-md text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
             aria-label="Dismiss"
           >
             <X className="w-3.5 h-3.5" />

@@ -14,17 +14,10 @@ import {
   type MentionPerson,
 } from "../../utils/chat-mentions";
 import { MentionTextarea } from "./MentionTextarea";
+import { ChatAvatar } from "./ChatAvatar";
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-const Avatar: React.FC<{ name: string }> = ({ name }) => (
-  <div
-    className="w-8 h-8 rounded-lg bg-accent-bg text-accent-primary text-[12px] font-bold flex items-center justify-center shrink-0 select-none"
-    aria-hidden="true"
-  >
-    {name.trim().charAt(0).toUpperCase() || "?"}
-  </div>
-);
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -104,17 +97,17 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   return (
     <div
-      className={`group relative flex gap-3 px-4 ${showHeader ? "pt-3 pb-1" : "py-0.5"} ${
+      className={`group relative flex gap-3 pl-[18px] pr-5 border-l-2 ${showHeader ? "pt-3 pb-1" : "py-0.5"} ${
         mentionsMe
-          ? "bg-accent-bg/60 border-l-2 border-accent-primary hover:bg-accent-bg"
-          : "border-l-2 border-transparent hover:bg-bg-elevated/40"
+          ? "border-hl-pink bg-hl-pink/[0.14] hover:bg-hl-pink/20"
+          : "border-transparent hover:bg-text-primary/[0.03]"
       }`}
     >
-      <div className="w-8 shrink-0">
+      <div className="w-9 shrink-0">
         {showHeader ? (
-          <Avatar name={authorName} />
+          <ChatAvatar name={authorName} seed={message.authorId} size={36} />
         ) : (
-          <span className="hidden group-hover:flex justify-end whitespace-nowrap text-[10px] text-text-muted pt-1">
+          <span className="hidden group-hover:flex justify-end whitespace-nowrap text-[11px] text-text-muted pt-[3px] tabular-nums">
             {timeOf(message.createdAt)}
           </span>
         )}
@@ -122,24 +115,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
       <div className="flex-1 min-w-0">
         {showHeader && (
-          <div className="flex items-baseline gap-2">
-            <span className="text-[13px] font-bold text-text-primary">{authorName}</span>
+          <div className="flex items-baseline flex-wrap gap-x-2.5 gap-y-1">
+            <span className="text-[14px] font-bold text-text-primary">{authorName}</span>
             {message.via === "agent" && (
-              <span
-                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-px rounded bg-bg-elevated border border-border-subtle text-text-secondary"
-                title="Written by the AI agent and approved by the author"
-              >
+              <span className="tag tag-plain self-center" title="Written by the AI agent and approved by the author">
                 <Bot className="w-3 h-3" aria-hidden="true" /> via AI Agent
               </span>
             )}
-            <time dateTime={message.createdAt} className="text-[11px] text-text-muted">
+            <time dateTime={message.createdAt} className="text-[12px] text-text-muted tabular-nums">
               {timeOf(message.createdAt)}
             </time>
           </div>
         )}
 
         {deleted ? (
-          <p className="text-[13px] italic text-text-muted">This message was deleted.</p>
+          <p className="text-[14px] italic text-text-muted">This message was deleted.</p>
         ) : editing ? (
           <div className="space-y-2 py-1">
             <MentionTextarea
@@ -158,36 +148,27 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               }}
               maxLength={MAX_MESSAGE_LENGTH}
               rows={Math.min(8, Math.max(2, draft.split("\n").length))}
-              className="w-full resize-none rounded-lg border border-accent-primary/50 bg-bg-base px-3 py-2 text-[13px] text-text-primary outline-none"
+              className="input-paper block resize-none px-3 py-2 text-[14.5px] leading-normal"
             />
-            <div className="flex items-center gap-2 text-[11px] text-text-muted">
-              <button
-                type="button"
-                onClick={() => void saveEdit()}
-                disabled={busy}
-                className="h-7 px-3 rounded-md bg-accent-primary text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-text-muted">
+              <button type="button" onClick={() => void saveEdit()} disabled={busy} className="btn-ink btn-sm">
                 {busy && <Loader2 className="w-3 h-3 animate-spin" />} Save
               </button>
-              <button
-                type="button"
-                onClick={() => setEditing(false)}
-                className="h-7 px-3 rounded-md border border-border-default text-text-secondary font-semibold cursor-pointer"
-              >
+              <button type="button" onClick={() => setEditing(false)} className="btn-quiet btn-sm">
                 Cancel
               </button>
               <span>Enter to save · Esc to cancel</span>
             </div>
           </div>
         ) : (
-          <div className="text-[13px] leading-relaxed text-text-primary break-words chat-markdown">
+          <div className="text-[15px] leading-normal text-text-primary break-words max-w-[72ch] chat-markdown">
             <MathMarkdown content={chatMarkdown(message.body)} math={false} extraRemarkPlugins={plugins} />
-            {message.editedAt && <span className="text-[10px] text-text-muted"> (edited)</span>}
+            {message.editedAt && <span className="text-[12px] text-text-muted"> (edited)</span>}
           </div>
         )}
 
         {!deleted && message.reactions.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-1">
+          <div className="flex flex-wrap gap-1.5 pt-1.5">
             {message.reactions.map((reaction) => {
               const mine = hasReacted(reaction, selfId);
               const who = reaction.userIds.map(nameOf).join(", ");
@@ -200,10 +181,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   title={who}
                   aria-pressed={mine}
                   aria-label={`${reaction.emoji} ${reaction.userIds.length}: ${who}`}
-                  className={`h-6 px-1.5 rounded-full border text-[12px] inline-flex items-center gap-1 cursor-pointer disabled:cursor-default ${
+                  className={`h-6 px-2 rounded-full border text-[13px] leading-none inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default transition-colors ${
                     mine
-                      ? "border-accent-primary/50 bg-accent-bg text-accent-primary"
-                      : "border-border-subtle bg-bg-elevated text-text-secondary hover:border-border-default"
+                      ? "border-hl-yellow bg-hl-yellow/60 dark:bg-hl-yellow text-on-hl"
+                      : "border-border-default bg-bg-surface text-text-secondary hover:border-border-strong"
                   }`}
                 >
                   <span>{reaction.emoji}</span>
@@ -215,21 +196,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         {confirmingDelete && (
-          <div className="flex items-center gap-2 py-1 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2 py-1.5 text-[13px]">
             <span className="text-text-secondary">Delete this message?</span>
-            <button
-              type="button"
-              onClick={() => void confirmDelete()}
-              disabled={busy}
-              className="h-7 px-3 rounded-md bg-error/15 text-error font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
+            <button type="button" onClick={() => void confirmDelete()} disabled={busy} className="btn-danger btn-sm">
               {busy && <Loader2 className="w-3 h-3 animate-spin" />} Delete
             </button>
-            <button
-              type="button"
-              onClick={() => setConfirmingDelete(false)}
-              className="h-7 px-3 rounded-md border border-border-default text-text-secondary font-semibold cursor-pointer"
-            >
+            <button type="button" onClick={() => setConfirmingDelete(false)} className="btn-quiet btn-sm">
               Cancel
             </button>
           </div>
@@ -237,12 +209,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       </div>
 
       {actions && (
-        <div className="absolute right-4 -top-3 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-lg border border-border-default bg-bg-surface shadow-lg p-0.5">
+        <div className="absolute right-5 -top-3.5 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-lg border border-border-default bg-bg-surface shadow-sheet p-0.5">
           {canReact && (
             <button
               type="button"
               onClick={() => setPicking((v) => !v)}
-              className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
+              className="w-7 h-7 grid place-items-center rounded-md text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
               aria-label="Add reaction"
               aria-expanded={picking}
               title="Add reaction"
@@ -254,7 +226,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             <button
               type="button"
               onClick={startEdit}
-              className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-elevated cursor-pointer"
+              className="w-7 h-7 grid place-items-center rounded-md text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] cursor-pointer"
               aria-label="Edit message"
               title="Edit"
             >
@@ -265,7 +237,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             <button
               type="button"
               onClick={() => setConfirmingDelete(true)}
-              className="p-1.5 rounded-md text-text-muted hover:text-error hover:bg-error/10 cursor-pointer"
+              className="w-7 h-7 grid place-items-center rounded-md text-text-secondary hover:text-error hover:bg-error/10 cursor-pointer"
               aria-label="Delete message"
               title="Delete"
             >
@@ -273,13 +245,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             </button>
           )}
           {picking && (
-            <div className="absolute right-0 top-8 z-10 flex gap-0.5 rounded-lg border border-border-default bg-bg-surface shadow-lg p-1">
+            <div className="absolute right-0 top-9 z-10 flex gap-0.5 rounded-lg border border-border-default bg-bg-surface shadow-sheet p-1">
               {QUICK_REACTIONS.map((emoji) => (
                 <button
                   key={emoji}
                   type="button"
                   onClick={() => react(emoji)}
-                  className="w-8 h-8 rounded-md hover:bg-bg-elevated text-[16px] cursor-pointer"
+                  className="w-8 h-8 rounded-md hover:bg-text-primary/[0.06] text-[16px] cursor-pointer"
                   aria-label={`React with ${emoji}`}
                 >
                   {emoji}
@@ -296,46 +268,46 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 interface PendingItemProps {
   pending: PendingMessage;
   authorName: string;
+  /** The user's id, for the avatar colour. */
+  authorId?: string | null;
   nameOf: (userId: string) => string;
   onRetry: (clientMessageId: string) => void;
   onDiscard: (clientMessageId: string) => void;
 }
 
 /** A sent message the server has not confirmed yet, or that failed. */
-export const PendingItem: React.FC<PendingItemProps> = ({ pending, authorName, nameOf, onRetry, onDiscard }) => (
-  <div className="flex gap-3 px-4 pt-3 pb-1 opacity-80">
-    <Avatar name={authorName} />
+export const PendingItem: React.FC<PendingItemProps> = ({ pending, authorName, authorId, nameOf, onRetry, onDiscard }) => (
+  <div className={`flex gap-3 pl-[18px] pr-5 pt-3 pb-1 border-l-2 border-transparent ${pending.status === "sending" ? "opacity-70" : ""}`}>
+    <ChatAvatar name={authorName} seed={authorId} size={36} />
     <div className="flex-1 min-w-0">
-      <div className="flex items-baseline gap-2">
-        <span className="text-[13px] font-bold text-text-primary">{authorName}</span>
-        <span className="text-[11px] text-text-muted inline-flex items-center gap-1">
+      <div className="flex items-baseline gap-2.5">
+        <span className="text-[14px] font-bold text-text-primary">{authorName}</span>
+        <span className="text-[12px] text-text-muted inline-flex items-center gap-1">
           {pending.status === "sending" ? (
             <>
-              <Loader2 className="w-3 h-3 animate-spin" /> Sending…
+              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" /> Sending…
             </>
           ) : (
             <span className="text-error inline-flex items-center gap-1">
-              <AlertCircle className="w-3 h-3" /> {pending.error ?? "Not sent."}
+              <AlertCircle className="w-3 h-3" aria-hidden="true" /> {pending.error ?? "Not sent."}
             </span>
           )}
         </span>
       </div>
-      <p className="text-[13px] text-text-secondary whitespace-pre-wrap break-words">{mentionsAsText(pending.body, nameOf)}</p>
+      <p className="text-[15px] leading-normal text-text-secondary whitespace-pre-wrap break-words max-w-[72ch]">
+        {mentionsAsText(pending.body, nameOf)}
+      </p>
       {pending.status === "failed" && (
-        <div className="flex gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => onRetry(pending.clientMessageId)}
-            className="text-[12px] font-semibold text-accent-primary inline-flex items-center gap-1 hover:underline cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" /> Retry
+        <div className="flex gap-2 pt-1.5">
+          <button type="button" onClick={() => onRetry(pending.clientMessageId)} className="btn-quiet btn-sm">
+            <RotateCcw className="w-3 h-3" aria-hidden="true" /> Retry
           </button>
           <button
             type="button"
             onClick={() => onDiscard(pending.clientMessageId)}
-            className="text-[12px] font-semibold text-text-muted inline-flex items-center gap-1 hover:underline cursor-pointer"
+            className="h-[30px] px-2 inline-flex items-center gap-1 text-[12px] font-semibold text-text-muted hover:text-text-primary cursor-pointer"
           >
-            <X className="w-3 h-3" /> Discard
+            <X className="w-3 h-3" aria-hidden="true" /> Discard
           </button>
         </div>
       )}

@@ -1,10 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <title>ResearchMind</title>
-  <!-- ResearchMind "Folded R": an R whose leg is the folded corner of a page. -->
-  <rect width="512" height="512" rx="112" fill="#5B46E0"/>
+  <!-- ResearchMind "Folded R": an R whose leg is the folded corner of a page.
+       Notebook colours: an ink stamp, a cream R, a yellow highlighter fold. -->
+  <rect width="512" height="512" rx="72" fill="#1B2640"/>
   <g transform="translate(64 64) scale(.75)">
-    <path fill="#FFFFFF" fill-rule="evenodd" d="M136 96H286A104 104 0 0 1 286 304H216V416H136Z M216 166H282A34 34 0 0 1 282 234H216Z"/>
-    <path fill="#C9C0FF" d="M238 304H300L384 416H238Z"/>
-    <path fill="#FFFFFF" opacity=".28" d="M238 304H300L238 362Z"/>
+    <path fill="#FBFBF8" fill-rule="evenodd" d="M136 96H286A104 104 0 0 1 286 304H216V416H136Z M216 166H282A34 34 0 0 1 282 234H216Z"/>
+    <path fill="#F7E85A" d="M238 304H300L384 416H238Z"/>
+    <path fill="#1B2640" opacity=".18" d="M238 304H300L238 362Z"/>
   </g>
 </svg>

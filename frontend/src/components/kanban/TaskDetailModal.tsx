@@ -4,7 +4,6 @@ import { useWorkspaceMembers } from "../../hooks/useWorkspaceMembers";
 import { useIsWorkspaceOwner } from "../../hooks/useWorkspaceRole";
 import { describeMember } from "../../utils/members";
 import type { Board, Task, TaskActivity } from "../../types/task.types";
-import { Button } from "../ui/button";
 import {
   X,
   Loader2,
@@ -13,11 +12,8 @@ import {
   Calendar,
   Clock,
   User,
-  Layout,
   Plus,
   Trash2,
-  Activity,
-  GitCommit,
   CheckSquare,
   Square,
 } from "lucide-react";
@@ -368,81 +364,80 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
 
   if (!isOpen) return null;
 
+  // Small graphite labels in the details grid; fields are paper inputs.
+  const metaLabel = "text-[12px] font-medium text-text-muted flex items-center gap-1";
+  const metaField = "input-paper h-9 px-2.5 text-[13.5px] dark:[color-scheme:dark]";
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="task-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim animate-in fade-in duration-200"
     >
-      <div className="bg-bg-surface border border-border-default rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden text-text-primary">
+      <div className="sheet w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden text-text-primary">
         {/* Modal Header */}
-        <div className="flex items-center justify-between p-4 md:px-6 border-b border-border-default bg-bg-surface">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[#7C6AF7]/10 text-[#7C6AF7] border border-[#7C6AF7]/20">
-              <Layout className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 id="task-modal-title" className="text-base font-bold text-text-primary">
-                Task Details
-              </h2>
-              {task && (
-                <span className="text-xs text-text-secondary">
-                  ID: {task._id.substring(0, 8)}...
-                </span>
-              )}
-            </div>
+        <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-border-default">
+          <div className="min-w-0">
+            <h2 id="task-modal-title" className="section-title">
+              Task details
+            </h2>
+            {task && (
+              <span className="text-[12px] text-text-muted">
+                ID: {task._id.substring(0, 8)}...
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Owner only (SEC-010): members get no delete control. */}
             {task && isOwner && (
-              <Button
-                variant="ghost"
-                size="sm"
+              <button
+                type="button"
                 onClick={handleDeleteTask}
                 disabled={deletingTask || taskSaving}
                 aria-label="Delete task"
-                className="text-destructive hover:bg-destructive/10 hover:text-destructive h-8 px-2.5 text-xs gap-1.5 cursor-pointer"
+                className="btn-danger btn-sm"
               >
                 {deletingTask ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                 <span>Delete</span>
-              </Button>
+              </button>
             )}
             <button
+              type="button"
               onClick={handleModalCloseAttempt}
               aria-label="Close modal"
-              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-elevated transition-colors cursor-pointer"
+              className="w-9 h-9 -mr-2 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] transition-colors cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Modal Body (Scrollable) */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-7">
           {taskLoading ? (
-            <div className="flex flex-col items-center justify-center py-16 text-center text-text-secondary space-y-3">
-              <Loader2 className="w-8 h-8 animate-spin text-[#7C6AF7]" />
-              <p className="text-sm font-medium">Loading task details...</p>
+            <div className="flex flex-col items-center justify-center py-16 text-center text-text-muted space-y-3">
+              <Loader2 className="w-7 h-7 animate-spin" />
+              <p className="text-[13.5px] font-medium">Loading task details...</p>
             </div>
           ) : error && !task ? (
-            <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-sm flex items-center gap-3">
+            <div role="alert" className="px-4 py-3 rounded-lg bg-error/10 border border-error/30 text-error text-[13.5px] flex items-center gap-3">
               <AlertCircle className="w-5 h-5 shrink-0" />
               <span>{error}</span>
             </div>
           ) : task ? (
-            <form onSubmit={handleSave} className="space-y-6">
+            <form onSubmit={handleSave} className="space-y-5">
               {/* Alert Notifications */}
               {error && (
-                <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-center gap-2.5">
+                <div role="alert" className="px-3.5 py-3 rounded-lg bg-error/10 border border-error/30 text-[13.5px] text-error flex items-center gap-2.5">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
 
               {successMessage && (
-                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-center gap-2.5">
+                <div role="status" className="px-3.5 py-3 rounded-lg bg-success/10 border border-success/30 text-[13.5px] text-success flex items-center gap-2.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{successMessage}</span>
                 </div>
@@ -450,15 +445,15 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
 
               {/* Title Input */}
               <div className="space-y-1.5">
-                <label htmlFor={titleId} className="text-xs font-semibold text-text-primary block">
-                  Title <span className="text-destructive">*</span>
+                <label htmlFor={titleId} className="label-paper">
+                  Title <span className="text-error">*</span>
                 </label>
                 <input
                   id={titleId}
                   type="text"
                   value={title}
                   onChange={(e) => handleTitleChange(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                  className="input-paper h-11 px-3 text-[16px] font-semibold"
                   placeholder="Task title..."
                   required
                 />
@@ -466,7 +461,7 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
 
               {/* Description Input */}
               <div className="space-y-1.5">
-                <label htmlFor={descId} className="text-xs font-semibold text-text-primary block">
+                <label htmlFor={descId} className="label-paper">
                   Description
                 </label>
                 <textarea
@@ -474,40 +469,40 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
                   rows={4}
                   value={description}
                   onChange={(e) => handleDescriptionChange(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs placeholder:text-text-secondary/50 focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50 resize-y"
+                  className="input-paper px-3 py-2.5 font-read text-[15px] leading-relaxed resize-y"
                   placeholder="Add detailed task description..."
                 />
               </div>
 
               {/* Metadata Form Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 p-4 rounded-xl bg-bg-elevated/40 border border-border-default">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 p-4 rounded-[3px] bg-bg-elevated border border-border-default">
                 {/* Status Selector */}
                 <div className="space-y-1">
-                  <label htmlFor={statusId} className="text-[11px] font-semibold text-text-secondary block">
+                  <label htmlFor={statusId} className={metaLabel}>
                     Status
                   </label>
                   <select
                     id={statusId}
                     value={status}
                     onChange={(e) => handleStatusChange(e.target.value as "todo" | "in_progress" | "done")}
-                    className="w-full p-2 rounded-lg bg-bg-surface border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                    className={metaField}
                   >
-                    <option value="todo">To Do</option>
-                    <option value="in_progress">In Progress</option>
+                    <option value="todo">To do</option>
+                    <option value="in_progress">In progress</option>
                     <option value="done">Done</option>
                   </select>
                 </div>
 
                 {/* Priority Selector */}
                 <div className="space-y-1">
-                  <label htmlFor={priorityId} className="text-[11px] font-semibold text-text-secondary block">
+                  <label htmlFor={priorityId} className={metaLabel}>
                     Priority
                   </label>
                   <select
                     id={priorityId}
                     value={priority}
                     onChange={(e) => handlePriorityChange(e.target.value as "low" | "medium" | "high")}
-                    className="w-full p-2 rounded-lg bg-bg-surface border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                    className={metaField}
                   >
                     <option value="low">Low</option>
                     <option value="medium">Medium</option>
@@ -517,14 +512,14 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
 
                 {/* Board Selector */}
                 <div className="space-y-1">
-                  <label htmlFor={boardSelectId} className="text-[11px] font-semibold text-text-secondary block">
-                    Target Board
+                  <label htmlFor={boardSelectId} className={metaLabel}>
+                    Board
                   </label>
                   <select
                     id={boardSelectId}
                     value={boardId}
                     onChange={(e) => handleBoardChange(e.target.value)}
-                    className="w-full p-2 rounded-lg bg-bg-surface border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                    className={metaField}
                   >
                     {boards.map((b) => (
                       <option key={b._id} value={b._id}>
@@ -536,23 +531,23 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
 
                 {/* Due Date Input */}
                 <div className="space-y-1">
-                  <label htmlFor={dueDateId} className="text-[11px] font-semibold text-text-secondary block flex items-center gap-1">
-                    <Calendar className="w-3 h-3 text-amber-400" />
-                    Due Date
+                  <label htmlFor={dueDateId} className={metaLabel}>
+                    <Calendar className="w-3 h-3" aria-hidden="true" />
+                    Due date
                   </label>
                   <input
                     id={dueDateId}
                     type="date"
                     value={dueDate}
                     onChange={(e) => handleDueDateChange(e.target.value)}
-                    className="w-full p-1.5 rounded-lg bg-bg-surface border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                    className={metaField}
                   />
                 </div>
 
                 {/* Assignee Field Info */}
                 <div className="space-y-1">
-                  <label htmlFor="assignee-select" className="text-[11px] font-semibold text-text-secondary block flex items-center gap-1">
-                    <User className="w-3 h-3 text-[#7C6AF7]" />
+                  <label htmlFor="assignee-select" className={metaLabel}>
+                    <User className="w-3 h-3" aria-hidden="true" />
                     Assignee
                   </label>
                   <select
@@ -563,7 +558,7 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
                       setAssigneeId(val);
                       setHasUnsavedChanges(true);
                     }}
-                    className="w-full p-2 rounded-lg bg-bg-surface border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                    className={metaField}
                   >
                     <option value="">Unassigned</option>
                     {/* A stored assignee that is not a current member (a former
@@ -583,62 +578,59 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
                 </div>
 
                 {/* Timestamps Info */}
-                <div className="space-y-1 text-[11px] text-text-secondary flex flex-col justify-center">
+                <div className="space-y-1 text-[12px] text-text-muted flex flex-col justify-center">
                   <div className="flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-text-muted" />
-                    <span>Created: {new Date(task.createdAt).toLocaleDateString()}</span>
+                    <Clock className="w-3 h-3" aria-hidden="true" />
+                    <span>Created {new Date(task.createdAt).toLocaleDateString()}</span>
                   </div>
-                  <div className="flex items-center gap-1 text-[10px] text-text-muted">
-                    <span>Updated: {new Date(task.updatedAt).toLocaleDateString()}</span>
+                  <div>
+                    <span>Updated {new Date(task.updatedAt).toLocaleDateString()}</span>
                   </div>
                 </div>
               </div>
 
               {/* Form Action Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <Button
+              <div className="flex items-center justify-end gap-2.5">
+                <button
                   type="button"
-                  variant="outline"
                   onClick={handleModalCloseAttempt}
                   disabled={taskSaving}
-                  className="text-xs h-9 px-4 border-border-default hover:bg-bg-elevated cursor-pointer"
+                  className="btn-quiet"
                 >
                   Cancel
-                </Button>
-                <Button
+                </button>
+                <button
                   type="submit"
                   disabled={taskSaving || !title.trim()}
-                  className="bg-[#7C6AF7] hover:bg-[#6b58f6] text-white text-xs h-9 px-5 gap-2 font-medium cursor-pointer disabled:opacity-50"
+                  className="btn-ink"
                 >
-                  {taskSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                  <span>Save Changes</span>
-                </Button>
+                  {taskSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  <span>Save changes</span>
+                </button>
               </div>
             </form>
           ) : null}
 
           {/* Subtasks Section */}
           {task && (
-            <div className="space-y-4 pt-4 border-t border-border-default">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
-                  <CheckSquare className="w-4 h-4 text-[#7C6AF7]" />
-                  Subtasks ({subtasks.length})
-                </h3>
+            <div className="space-y-3 pt-5 border-t border-border-default">
+              <div className="flex items-baseline gap-2.5">
+                <h3 className="font-display-section text-[19px] text-text-primary">Subtasks</h3>
+                <span className="text-[13.5px] font-semibold text-text-muted">{subtasks.length}</span>
               </div>
 
               {/* Subtasks List */}
               {subtasksLoading ? (
-                <div className="flex items-center gap-2 text-xs text-text-secondary py-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7C6AF7]" />
+                <div className="flex items-center gap-2 text-[13.5px] text-text-muted py-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Loading subtasks...</span>
                 </div>
               ) : subtasks.length > 0 ? (
-                <div className="space-y-2">
+                <div className="divide-y divide-border-default border-y border-border-default">
                   {subtasks.map((sub) => (
                     <div
                       key={sub._id}
-                      className="p-3 rounded-xl bg-bg-elevated/40 border border-border-default flex items-center justify-between gap-3 text-xs"
+                      className="py-2.5 flex items-center justify-between gap-3 text-[14px]"
                     >
                       <button
                         type="button"
@@ -646,37 +638,27 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
                         className="flex items-center gap-2.5 text-left flex-1 min-w-0 cursor-pointer group"
                       >
                         {sub.status === "done" ? (
-                          <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <CheckSquare className="w-4 h-4 text-success shrink-0" />
                         ) : (
-                          <Square className="w-4 h-4 text-text-secondary shrink-0 group-hover:text-text-primary" />
+                          <Square className="w-4 h-4 text-text-muted shrink-0 group-hover:text-text-primary" />
                         )}
                         <span
                           className={`font-medium truncate ${
-                            sub.status === "done" ? "line-through text-text-secondary" : "text-text-primary"
+                            sub.status === "done" ? "line-through decoration-border-strong text-text-muted" : "text-text-primary"
                           }`}
                         >
                           {sub.title}
                         </span>
                       </button>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded font-medium ${
-                            sub.priority === "high"
-                              ? "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                              : sub.priority === "medium"
-                              ? "bg-amber-500/10 text-amber-400 border border-amber-500/20"
-                              : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
-                          }`}
-                        >
-                          {sub.priority}
-                        </span>
-                      </div>
+                      <span className={sub.priority === "high" ? "tag tag-pink" : "tag tag-plain"}>
+                        {sub.priority === "high" ? "High" : sub.priority === "medium" ? "Medium" : "Low"}
+                      </span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-text-secondary italic">No subtasks added yet.</p>
+                <p className="text-[13.5px] text-text-muted">No subtasks added yet.</p>
               )}
 
               {/* Add Subtask Form */}
@@ -690,66 +672,60 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
                   placeholder="Add a new subtask..."
                   value={newSubtaskTitle}
                   onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                  className="flex-1 p-2 rounded-xl bg-bg-elevated border border-border-default text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-[#7C6AF7]/50"
+                  className="input-paper flex-1 h-[30px] px-3 text-[13.5px]"
                 />
-                <Button
+                <button
                   type="submit"
                   disabled={subtaskCreating || !newSubtaskTitle.trim()}
-                  className="bg-[#7C6AF7] hover:bg-[#6b58f6] text-white text-xs h-8 px-3 gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                  className="btn-ink btn-sm shrink-0"
                 >
                   {subtaskCreating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                  <span>Add Subtask</span>
-                </Button>
+                  <span>Add subtask</span>
+                </button>
               </form>
             </div>
           )}
 
           {/* Activity History Timeline Section */}
           {task && (
-            <div className="space-y-4 pt-4 border-t border-border-default">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-emerald-400" />
-                  Activity History Timeline
-                </h3>
-              </div>
+            <div className="space-y-3 pt-5 border-t border-border-default">
+              <h3 className="font-display-section text-[19px] text-text-primary">Activity</h3>
 
               {activitiesLoading ? (
-                <div className="flex items-center gap-2 text-xs text-text-secondary py-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                <div className="flex items-center gap-2 text-[13.5px] text-text-muted py-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Loading history timeline...</span>
                 </div>
               ) : activities.length > 0 ? (
-                <div className="relative pl-4 space-y-4 border-l border-border-default">
+                <div className="relative ml-1 pl-4 space-y-4 border-l border-border-strong">
                   {activities.map((act) => (
                     <div key={act._id} className="relative space-y-1">
                       {/* Timeline Node Dot */}
-                      <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-4 ring-bg-surface" />
+                      <span className="absolute -left-[21px] top-1.5 w-2 h-2 rounded-full bg-text-muted ring-4 ring-bg-surface" />
 
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-text-primary capitalize flex items-center gap-1.5">
-                          <GitCommit className="w-3.5 h-3.5 text-emerald-400" />
+                      <div className="flex items-center justify-between gap-3 text-[13.5px]">
+                        <span className="font-semibold text-text-primary first-letter:uppercase">
                           {act.action.replace("_", " ")}
                         </span>
-                        <span className="text-[10px] text-text-secondary">
+                        <span className="text-[12px] text-text-muted shrink-0">
                           {new Date(act.createdAt).toLocaleString()}
                         </span>
                       </div>
 
                       {act.payload && Object.keys(act.payload).length > 0 && (
-                        <div className="p-2 rounded-lg bg-bg-elevated/60 border border-border-default text-[11px] text-text-secondary font-mono">
+                        <div className="px-2.5 py-1.5 rounded-[3px] bg-bg-elevated border border-border-default text-[12px] text-text-secondary font-mono break-all">
                           {JSON.stringify(act.payload)}
                         </div>
                       )}
 
-                      <span className="text-[10px] text-text-muted block">
+                      <span className="text-[12px] text-text-muted block">
                         By {describeMember(loadedMembers, act.userId)?.label ?? "Unknown user"}
                       </span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-text-secondary italic">No recorded activity history.</p>
+                <p className="text-[13.5px] text-text-muted">No recorded activity history.</p>
               )}
             </div>
           )}
@@ -758,29 +734,35 @@ Its activity history will be permanently deleted too. This cannot be undone.`;
 
       {/* Discard Unsaved Changes Confirmation Modal */}
       {showConfirmClose && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-bg-surface border border-border-default rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center">
-            <AlertCircle className="w-10 h-10 text-amber-400 mx-auto" />
-            <div className="space-y-1">
-              <h4 className="text-base font-bold text-text-primary">Unsaved Changes</h4>
-              <p className="text-xs text-text-secondary">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-scrim">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`${titleId}-discard`}
+            className="sheet p-6 max-w-sm w-full space-y-4 text-center"
+          >
+            <AlertCircle className="w-9 h-9 text-warning mx-auto" aria-hidden="true" />
+            <div className="space-y-1.5">
+              <h4 id={`${titleId}-discard`} className="font-display-section text-[19px] text-text-primary">Unsaved changes</h4>
+              <p className="text-[13.5px] text-text-secondary">
                 You have modified task details. Are you sure you want to discard your changes?
               </p>
             </div>
-            <div className="flex items-center justify-center gap-3 pt-2">
-              <Button
-                variant="outline"
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
                 onClick={() => setShowConfirmClose(false)}
-                className="text-xs h-9 px-4 border-border-default hover:bg-bg-elevated"
+                className="btn-quiet"
               >
-                Keep Editing
-              </Button>
-              <Button
+                Keep editing
+              </button>
+              <button
+                type="button"
                 onClick={handleConfirmDiscard}
-                className="bg-destructive hover:bg-destructive/90 text-white text-xs h-9 px-4"
+                className="btn-danger"
               >
-                Discard Changes
-              </Button>
+                Discard changes
+              </button>
             </div>
           </div>
         </div>

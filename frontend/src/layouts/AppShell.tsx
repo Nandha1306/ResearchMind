@@ -70,18 +70,19 @@ export const AppShell: React.FC = () => {
       {/* 2. Mobile Sidebar Drawer Overlay */}
       {isMobileSidebarOpen && (
         <div 
-          className="fixed inset-0 bg-black/60 z-50 md:hidden transition-opacity duration-200"
+          className="fixed inset-0 bg-scrim z-50 md:hidden transition-opacity duration-200"
           onClick={() => setIsMobileSidebarOpen(false)}
         >
           <div 
-            className="w-60 h-full bg-bg-surface border-r border-border-default flex flex-col relative animate-in slide-in-from-left duration-200"
+            className="w-60 h-full bg-bg-base flex flex-col relative animate-in slide-in-from-left duration-200 shadow-sheet"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Close button inside mobile drawer header */}
             <div className="absolute top-3 right-3 z-50">
               <button 
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-bg-elevated border border-border-subtle text-text-secondary hover:text-text-primary cursor-pointer"
+                className="w-8 h-8 grid place-items-center rounded-lg hover:bg-text-primary/[0.06] text-text-secondary hover:text-text-primary cursor-pointer"
+                aria-label="Close the menu"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -115,8 +116,8 @@ export const AppShell: React.FC = () => {
             <Suspense
               fallback={
                 <div className="flex-1 flex items-center justify-center gap-2 text-text-secondary" role="status">
-                  <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
-                  <span className="text-[13px]">Loading...</span>
+                  <Loader2 className="w-5 h-5 animate-spin text-text-primary" />
+                  <span className="text-[13.5px]">Loading...</span>
                 </div>
               }
             >
@@ -135,21 +136,20 @@ export const AppShell: React.FC = () => {
           {/* Tablet & Mobile Right Panel Drawer Overlay */}
           {isRightPanelOpen && (
             <div 
-              className="fixed inset-0 bg-black/60 z-40 lg:hidden transition-opacity duration-200"
+              className="fixed inset-0 bg-scrim z-40 lg:hidden transition-opacity duration-200"
               onClick={() => setIsRightPanelOpen(false)}
             >
               <div 
-                className="absolute right-0 top-0 bottom-0 w-80 bg-bg-surface border-l border-border-default h-full shadow-2xl animate-in slide-in-from-right duration-200 flex flex-col"
+                className="absolute right-0 top-0 bottom-0 w-80 bg-bg-base border-l border-border-default h-full shadow-sheet animate-in slide-in-from-right duration-200 flex flex-col"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Header within overlay to allow closing */}
-                <div className="h-14 flex items-center justify-between px-4 border-b border-border-default bg-bg-surface shrink-0">
-                  <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
-                    Workspace Insight Context
-                  </span>
+                <div className="h-14 flex items-center justify-between px-4 border-b border-border-default shrink-0">
+                  <span className="font-display-section text-[17px] text-text-primary">This workspace</span>
                   <button 
                     onClick={() => setIsRightPanelOpen(false)}
-                    className="p-1 rounded bg-bg-elevated border border-border-subtle text-text-secondary hover:text-text-primary cursor-pointer"
+                    className="w-8 h-8 grid place-items-center rounded-lg hover:bg-text-primary/[0.06] text-text-secondary hover:text-text-primary cursor-pointer"
+                    aria-label="Close the panel"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

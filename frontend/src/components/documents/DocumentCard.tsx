@@ -1,12 +1,56 @@
 import React from "react";
-import type { DocumentItem } from "../../types/document.types";
+import type { DocumentFileType, DocumentItem } from "../../types/document.types";
 import { DocumentStatusBadge } from "./DocumentStatusBadge";
 import { formatFileSize, formatDocumentDate } from "../../utils/fileUtils";
 import { downloadDocumentFile } from "../../utils/document-file";
 import { documentApi } from "../../api/document.api";
 import { canRetryDocument, failureReasonForDisplay } from "../../utils/document-status";
-import { FileText, FileType, ExternalLink, Calendar, HardDrive, Trash2, RefreshCw, NotebookPen } from "lucide-react";
+import { useWorkspaceStore } from "../../store/workspace.store";
+import { useWorkspaceMembers } from "../../hooks/useWorkspaceMembers";
+import { describeMember } from "../../utils/members";
+import { Trash2, RefreshCw } from "lucide-react";
 import { NOTE_TYPE_LABELS } from "../../lib/validations/note.schema";
+
+/**
+ * A small sheet of paper with a folded corner, labelled with the file type:
+ * PDF in the margin's red, Word in info blue, a note on ruled paper.
+ */
+export const FileTypeGlyph: React.FC<{ fileType: DocumentFileType }> = ({ fileType }) => {
+  const label = fileType === "note" ? "NOTE" : fileType === "docx" ? "DOCX" : "PDF";
+  const tone =
+    fileType === "pdf"
+      ? "text-margin bg-bg-surface"
+      : fileType === "docx"
+      ? "text-info bg-bg-surface"
+      : "text-text-primary bg-[repeating-linear-gradient(var(--bg-surface)_0_6px,var(--border-default)_6px_7px)]";
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative w-[30px] h-[38px] shrink-0 border border-border-strong rounded-[2px] flex items-end justify-center pb-1 text-[9px] font-extrabold tracking-[0.04em] leading-none select-none ${tone}`}
+    >
+      <span className="absolute -top-px -right-px w-[9px] h-[9px] bg-[linear-gradient(225deg,var(--bg-base)_50%,var(--border-strong)_50%)]" />
+      {label}
+    </span>
+  );
+};
+
+/** Column layout shared by the list header and each row. */
+const DOCUMENT_ROW_GRID =
+  "grid grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-[minmax(0,1fr)_150px_120px_96px_36px] gap-x-4";
+
+/** Column headings over the document rows (visual only: each row names its own parts). */
+export const DocumentListHeader: React.FC = () => (
+  <div
+    aria-hidden="true"
+    className={`${DOCUMENT_ROW_GRID} px-2.5 pb-2 border-b-[1.5px] border-text-primary text-[12px] font-semibold text-text-muted select-none`}
+  >
+    <span>Title</span>
+    <span className="text-right md:text-left">Status</span>
+    <span className="hidden md:block">Added by</span>
+    <span className="hidden md:block">Added</span>
+    <span />
+  </div>
+);
 
 interface DocumentCardProps {
   document: DocumentItem;
@@ -29,8 +73,15 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
   const isNote = document.fileType === "note";
   const typeLabel = isNote
     ? NOTE_TYPE_LABELS[document.noteType ?? "note"] ?? "Note"
-    : `${document.fileType.toUpperCase()} Document`;
+    : document.fileType === "docx"
+    ? "Word document"
+    : `${document.fileType.toUpperCase()} document`;
   const showRetry = Boolean(onReindex) && canRetryDocument(document);
+
+  // Who added it: names come from the shared, cached member list.
+  const workspaceId = useWorkspaceStore((state) => state.currentWorkspace?._id);
+  const membersQuery = useWorkspaceMembers(workspaceId);
+  const addedBy = describeMember(membersQuery.isError ? null : membersQuery.data, document.uploadedBy);
 
   // The card used to be an `<a href={cloudinaryUrl}>` (PDF: same tab, DOCX: new
   // tab). It became a `<div>` so it can contain the Delete/Retry buttons, which
@@ -85,100 +136,82 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
       tabIndex={0}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
-      className="bg-bg-surface border border-border-default rounded-xl p-4 flex flex-col justify-between hover:bg-bg-elevated/40 hover:border-border-default transition-all duration-200 group cursor-pointer select-none space-y-4 shadow-sm text-left text-inherit"
+      className={`${DOCUMENT_ROW_GRID} items-center px-2.5 py-3 border-b border-border-default hover:bg-bg-surface transition-colors group cursor-pointer select-none text-left text-inherit ${
+        isBusy ? "opacity-60" : ""
+      }`}
       title={
         isPdf || isNote
           ? `View ${document.originalName} in-app`
           : `Download ${document.originalName}`
       }
     >
-      {/* Top Row: Icon + Status Badge + Actions */}
-      <div className="flex items-start justify-between gap-3">
-        <div
-          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-            isNote
-              ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-              : isPdf
-              ? "bg-red-500/10 text-red-400 border border-red-500/20"
-              : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
-          }`}
-        >
-          {isNote ? (
-            <NotebookPen className="w-5 h-5" />
-          ) : isPdf ? (
-            <FileText className="w-5 h-5" />
-          ) : (
-            <FileType className="w-5 h-5" />
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {showRetry && (
-            <button
-              type="button"
-              onClick={handleReindex}
-              disabled={isBusy}
-              className="px-2 py-1 text-[10px] font-semibold rounded bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 border border-amber-500/30 flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              title={
-                document.embeddingStatus === "failed"
-                  ? "Retry embedding indexing"
-                  : "Processing appears stalled. Retry embedding indexing"
-              }
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Retry</span>
-            </button>
-          )}
-
-          <DocumentStatusBadge status={document.embeddingStatus} />
-
-          {onDelete && (
-            <button
-              type="button"
-              onClick={handleDelete}
-              disabled={isBusy}
-              className="p-1 rounded-lg text-text-muted hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              title={isBusy ? "Request in progress" : "Delete document"}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+      {/* Title: the file-type glyph, the name in reading type, then what it is */}
+      <div className="flex items-center gap-3 min-w-0">
+        <FileTypeGlyph fileType={document.fileType} />
+        <div className="min-w-0">
+          <h3
+            className="font-read text-[15.5px] font-medium leading-snug text-text-primary line-clamp-2 break-words"
+            title={document.originalName}
+          >
+            {document.originalName}
+          </h3>
+          <p className="text-[12px] text-text-muted mt-0.5">
+            {typeLabel} · {formatFileSize(document.fileSize)}
+            <span className="md:hidden"> · {formatDocumentDate(document.createdAt)}</span>
+          </p>
+          {document.embeddingStatus === "failed" && (
+            <p className="text-[12px] text-error mt-0.5 line-clamp-2">
+              {failureReasonForDisplay(document.embeddingError)}
+            </p>
           )}
         </div>
       </div>
 
-      {/* File Details */}
-      <div className="space-y-1">
-        <h3
-          className="text-[13px] font-bold text-text-primary group-hover:text-accent-primary transition-colors truncate"
-          title={document.originalName}
-        >
-          {document.originalName}
-        </h3>
-        <p className="text-[11px] text-text-secondary uppercase tracking-wider font-semibold">
-          {typeLabel}
-        </p>
-        {document.embeddingStatus === "failed" && (
-          <p className="text-[11px] text-red-400 line-clamp-2">
-            {failureReasonForDisplay(document.embeddingError)}
-          </p>
+      {/* Status, with a retry for a failed or stalled document */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 justify-end md:justify-start">
+        <DocumentStatusBadge status={document.embeddingStatus} />
+        {showRetry && (
+          <button
+            type="button"
+            onClick={handleReindex}
+            disabled={isBusy}
+            className="inline-flex items-center gap-1 text-[12px] font-semibold text-text-primary underline decoration-border-strong underline-offset-[3px] hover:decoration-text-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            title={
+              document.embeddingStatus === "failed"
+                ? "Retry embedding indexing"
+                : "Processing appears stalled. Retry embedding indexing"
+            }
+          >
+            <RefreshCw className="w-3 h-3" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
         )}
       </div>
 
-      {/* Metadata Bottom Row */}
-      <div className="pt-3 border-t border-border-subtle flex items-center justify-between text-[11px] text-text-secondary">
-        <div className="flex items-center gap-1.5" title="File Size">
-          <HardDrive className="w-3.5 h-3.5 text-text-muted" />
-          <span>{formatFileSize(document.fileSize)}</span>
-        </div>
+      {/* Added by */}
+      <div className="hidden md:block text-[13.5px] text-text-secondary truncate" title={addedBy?.label}>
+        {addedBy?.label ?? ""}
+      </div>
 
-        <div className="flex items-center gap-1.5" title={isNote ? "Created" : "Upload Date"}>
-          <Calendar className="w-3.5 h-3.5 text-text-muted" />
-          <span>{formatDocumentDate(document.createdAt)}</span>
-        </div>
+      {/* Added */}
+      <div className="hidden md:block text-[13.5px] text-text-secondary whitespace-nowrap" title={isNote ? "Created" : "Upload date"}>
+        {formatDocumentDate(document.createdAt)}
+      </div>
 
-        <div className="opacity-0 group-hover:opacity-100 transition-opacity text-accent-primary">
-          <ExternalLink className="w-3.5 h-3.5" />
-        </div>
+      {/* Owner-only delete */}
+      <div className="flex justify-end">
+        {onDelete && (
+          <button
+            type="button"
+            onClick={handleDelete}
+            disabled={isBusy}
+            className="w-8 h-8 grid place-items-center rounded-lg text-text-muted opacity-70 group-hover:opacity-100 hover:text-error hover:bg-error/10 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title={isBusy ? "Request in progress" : "Delete document"}
+            aria-label={`Delete ${document.originalName}`}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
       </div>
     </div>
   );

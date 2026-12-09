@@ -1,125 +1,68 @@
-import React, { useState, useEffect } from "react";
-import { Link, useLocation } from "react-router-dom";
+import React from "react";
+import { Link } from "react-router-dom";
 import { Sun, Moon } from "lucide-react";
 import { BrandLogo } from "../brand/BrandLogo";
+import { useTheme } from "../../lib/theme";
 
 interface AuthLayoutProps {
   children: React.ReactNode;
 }
 
+/*
+ * Sign in and create account. The left page shows what ResearchMind does: a
+ * plain question, and a sheet of meeting notes where the answer is marked
+ * with a highlighter. The form sits on a clean sheet on the right.
+ */
 export const AuthLayout: React.FC<AuthLayoutProps> = ({ children }) => {
-  const location = useLocation();
-  const isLogin = location.pathname === "/login";
-
-  const features = [
-    "RAG-Powered Search",
-    "AI Agents",
-    "Literature Review",
-    "Meeting AI",
-  ];
-
-  // Theme setup: Default to dark, keep synced with document element
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return "dark"; // Default design theme
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-    localStorage.setItem("theme", theme);
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  };
+  const { theme, toggleTheme } = useTheme();
 
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-background text-foreground transition-colors duration-200">
-      {/* Top navigation tabs for routing swap */}
-      <div className="absolute top-0 right-0 left-0 h-14 border-b border-border flex items-center px-6 bg-background z-20 justify-between">
-        <div className="flex gap-6 h-full items-center">
-          <Link
-            to="/login"
-            className={`text-[13px] font-medium h-full flex items-center border-b-2 px-1 transition-all ${
-              isLogin
-                ? "border-primary text-foreground font-semibold"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Sign in
-          </Link>
-          <Link
-            to="/register"
-            className={`text-[13px] font-medium h-full flex items-center border-b-2 px-1 transition-all ${
-              !isLogin
-                ? "border-primary text-foreground font-semibold"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Create account
-          </Link>
-        </div>
-
-        {/* Functioning Theme Toggle Button */}
-        <button
-          onClick={toggleTheme}
-          className="p-2 rounded-md border border-border hover:bg-secondary text-muted-foreground hover:text-foreground transition-all duration-150 flex items-center justify-center cursor-pointer"
-          aria-label="Toggle Theme"
-        >
-          {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
-      </div>
-
-      {/* Left Panel: Branding Panel */}
-      <div
-        className="relative w-full lg:w-[45%] bg-card flex flex-col justify-between p-8 lg:p-12 pt-24 lg:pt-28 overflow-hidden shrink-0 border-b lg:border-b-0 lg:border-r border-border transition-colors duration-200"
-        style={{
-          backgroundImage: "radial-gradient(var(--border-default) 1px, transparent 1px)",
-          backgroundSize: "24px 24px",
-        }}
+    <div className="min-h-screen w-full grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] bg-bg-base text-text-primary">
+      {/* The left page */}
+      <section
+        aria-label="What ResearchMind does"
+        className="relative flex flex-col px-7 sm:px-14 pt-10 pb-10 lg:pb-14 lg:margin-rule overflow-hidden"
       >
-        {/* Top Section: Logo */}
-        <div className="flex items-center gap-3">
-          <BrandLogo size={32} />
-          <span className="text-[17px] font-semibold text-foreground">ResearchMind</span>
-        </div>
+        <Link to="/login" className="flex items-center gap-2 text-text-primary no-underline w-fit">
+          <BrandLogo size={30} />
+          <span className="wordmark">ResearchMind</span>
+        </Link>
 
-        {/* Center Section: Core Value Proposition */}
-        <div className="my-12 lg:my-auto max-w-[400px]">
-          <h1 className="text-[26px] font-semibold text-foreground leading-[1.3] mb-4">
-            Your project knowledge,<br />
-            <span className="text-primary">finally understood.</span>
-          </h1>
-          <p className="text-[13px] text-muted-foreground leading-relaxed max-w-[300px]">
-            Upload papers, ask questions, generate reviews, automate tasks — all in one AI workspace built for student teams.
+        <div className="my-10 lg:my-auto max-w-[620px]">
+          <p className="font-display text-[clamp(40px,5.4vw,68px)] leading-[0.95] text-text-primary">
+            What did we decide about the sensor?
+          </p>
+
+          <article className="sheet mt-10 p-6 sm:p-8 max-w-[560px] -rotate-[0.6deg] origin-left">
+            <p className="text-[12.5px] font-semibold text-text-secondary">Advisor meeting notes, 14 November</p>
+            <p className="font-read text-[16.5px] leading-[1.7] text-text-primary mt-3">
+              Discussed the irradiance measurement. Rahul compared three options on cost and accuracy.{" "}
+              <span className="hl auth-swipe">The team agreed to use the SP Lite2 pyranometer</span>, since the reference
+              cell drifts with panel temperature.{" "}
+              <span className="hl auth-swipe auth-swipe-late">Budget is capped at ₹18,000, so the second unit waits until January.</span>
+            </p>
+          </article>
+
+          <p className="mt-6 text-[13.5px] leading-relaxed text-text-secondary max-w-[400px]">
+            Ask a question in plain words. ResearchMind answers from your team's own papers, notes and meetings, and
+            marks the exact lines it used.
           </p>
         </div>
+      </section>
 
-        {/* Bottom Section: Feature Pills */}
-        <div className="flex flex-wrap gap-2 mt-4 lg:mt-0">
-          {features.map((feat) => (
-            <span
-              key={feat}
-              className="bg-[rgba(124,106,247,0.08)] dark:bg-[rgba(124,106,247,0.12)] border border-primary text-primary text-[11px] px-3 py-1 rounded-full font-medium"
-            >
-              {feat}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* Right Panel: Active Form Section */}
-      <div className="flex-1 flex items-center justify-center p-6 pt-24 lg:pt-14 bg-background transition-colors duration-200">
-        <div className="w-full flex justify-center items-center py-8">
-          {children}
-        </div>
-      </div>
+      {/* The form, on a clean sheet */}
+      <section className="relative flex items-center justify-center bg-bg-surface px-6 py-16 lg:py-10 border-t lg:border-t-0 border-border-default">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="absolute top-5 right-5 w-9 h-9 grid place-items-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-text-primary/[0.06] transition-colors cursor-pointer"
+          aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
+          title={theme === "dark" ? "Light theme" : "Dark theme"}
+        >
+          {theme === "dark" ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+        </button>
+        <div className="w-full max-w-[380px]">{children}</div>
+      </section>
     </div>
   );
 };
