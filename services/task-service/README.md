@@ -5,7 +5,7 @@ Kanban boards, tasks, subtasks and task activity for the **ResearchMind** platfo
 ---
 
 ## 1. Purpose
-The Task Service stores the boards and tasks of each research workspace, records an activity log per task, and creates tasks in bulk (used by the Meeting Summarizer's "create tasks from action items" flow).
+The Task Service stores the boards and tasks of each research workspace, records an activity log per task, and creates tasks in bulk (used by the Meeting Summarizer's "create tasks from action items" flow and by the AI agent's approved `create_task` proposals, with `importKey: agent-run:<runId>`).
 
 ---
 
@@ -33,7 +33,7 @@ task-service/
 │   ├── controllers/          # board.controller.ts, task.controller.ts
 │   ├── middlewares/          # workspace.middleware.ts (membership check)
 │   ├── models/               # Board, Task, TaskActivity Mongoose schemas
-│   ├── routes/               # board.routes.ts, task.routes.ts
+│   ├── routes/               # board.routes.ts, task.routes.ts, internal.routes.ts
 │   ├── services/             # board, task and task-activity logic
 │   ├── utils/                # workspace-checker.ts (re-exports the shared helper)
 │   ├── app.ts                # Express application setup
@@ -59,14 +59,15 @@ Mounted under `/api/tasks` (default port 5004, proxied through API Gateway on po
 | `GET`  | `/api/tasks/workspaces/:workspaceId/boards` | List boards |
 | `GET`  | `/api/tasks/workspaces/:workspaceId/boards/:id` | Get a board |
 | `PATCH` | `/api/tasks/workspaces/:workspaceId/boards/:id` | Update a board |
-| `DELETE` | `/api/tasks/workspaces/:workspaceId/boards/:id` | Delete a board |
+| `DELETE` | `/api/tasks/workspaces/:workspaceId/boards/:id` | Delete a board (owner only; `409` while it has tasks unless `cascade`) |
 | `POST` | `/api/tasks/workspaces/:workspaceId/tasks` | Create a task |
 | `POST` | `/api/tasks/workspaces/:workspaceId/tasks/bulk` | Create up to 50 tasks at once (optional `importKey`) |
 | `GET`  | `/api/tasks/workspaces/:workspaceId/tasks` | List tasks |
 | `GET`  | `/api/tasks/workspaces/:workspaceId/tasks/:id` | Get a task |
 | `GET`  | `/api/tasks/workspaces/:workspaceId/tasks/:id/activities` | Task activity log |
 | `PATCH` | `/api/tasks/workspaces/:workspaceId/tasks/:id` | Update a task |
-| `DELETE` | `/api/tasks/workspaces/:workspaceId/tasks/:id` | Delete a task |
+| `DELETE` | `/api/tasks/workspaces/:workspaceId/tasks/:id` | Delete a task and its subtasks (owner only) |
+| `POST` | `/internal/workspaces/:workspaceId/members/:userId/unassign` | Internal (`X-Internal-Token`): unassign a removed member's tasks |
 
 ---
 
@@ -74,13 +75,13 @@ Mounted under `/api/tasks` (default port 5004, proxied through API Gateway on po
 
 Full list, defaults and examples: [docs/reference/environment-variables.md](../../docs/reference/environment-variables.md).
 
-- **Required:** `MONGODB_URI` or `MONGO_URI` (`MONGODB_URI` is read first), `JWT_ACCESS_SECRET` (same value in every service; the service refuses to start without a valid one).
-- **Optional:** `PORT` (default `5004`), `HOST` (default `127.0.0.1`; set `0.0.0.0` for container or multi-host use), `WORKSPACE_SERVICE_URL` (membership checks and assignee validation, default `http://127.0.0.1:5002`; set it when not running locally), `API_DOCS_ENABLED` (`true` serves Swagger UI; off by default, SEC-016). Since Wave 5 this service sends no CORS headers and no longer reads `CORS_ORIGIN` (the gateway applies it, SEC-015).
+- **Required:** `MONGODB_URI` or `MONGO_URI` (`MONGODB_URI` is read first), `JWT_ACCESS_SECRET` (same value in every service), `INTERNAL_SERVICE_TOKEN` (same value as workspace-service; since Wave 6, W6-SEC-06). The service refuses to start without a valid value of either secret.
+- **Optional:** `PORT` (default `5004`), `HOST` (default `127.0.0.1`; set `0.0.0.0` for container or multi-host use), `WORKSPACE_SERVICE_URL` (membership checks and assignee validation, default `http://127.0.0.1:5002`; set it when not running locally), `API_DOCS_ENABLED` (`true` serves Swagger UI; off by default, SEC-016), `NODE_ENV` (`syncIndexes()` at startup unless `production`). Since Wave 5 this service sends no CORS headers and no longer reads `CORS_ORIGIN` (the gateway applies it, SEC-015).
 
 ---
 
 ## 6. Dependencies
-- **`express`**, **`cors`**, **`helmet`**, **`morgan`**: HTTP framework and middleware.
+- **`express`**, **`helmet`**, **`morgan`**: HTTP framework and middleware (no `cors` since Wave 5: the gateway applies CORS).
 - **`mongoose`**: MongoDB ODM for boards, tasks and task activity.
 - **`swagger-ui-express`**: Serves Swagger UI at `/api-docs`.
 - **`zod`** (via `packages/validation`): Request body validation.

@@ -5,12 +5,12 @@ Notification dispatch microservice stub for the **ResearchMind** platform.
 ---
 
 ## 1. Purpose
-**Roadmap / not yet implemented.** Planned microservice for real-time notifications, workspace alerts, and email notifications. The application currently sends no notifications of any kind.
+**Roadmap / not yet implemented.** Planned microservice for real-time notifications, workspace alerts, and email notifications. The application sends no e-mail or push notifications. The only in-app signals are Team Chat's unread and @mention badges and its `mention:new` live event, which chat-service (Phase 7) produces itself; they do not use this service.
 
 ---
 
 ## 2. Responsibilities
-- *Not implemented.* (Service placeholder scaffolded in monorepo structure).
+- *Not implemented.* (Service placeholder scaffolded in monorepo structure; the folders under `src/` are empty.)
 
 ---
 
@@ -26,8 +26,7 @@ notification-service/
 │   ├── services/
 │   ├── app.ts                # (Empty placeholder)
 │   └── server.ts             # (Empty placeholder)
-├── package.json
-└── tsconfig.json
+└── package.json              # no tsconfig.json yet
 ```
 
 ---

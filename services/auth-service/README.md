@@ -25,13 +25,14 @@ The Auth Service manages user accounts, registration, authentication, password h
 ```
 auth-service/
 ├── src/
-│   ├── config/               # Database connection configuration (auth-service does not use Redis)
+│   ├── config/               # Database connection and token lifetimes (auth-service does not use Redis)
 │   ├── controllers/          # Route handlers (register, login, refresh, me, logout)
 │   ├── middlewares/          # JWT authentication middleware
-│   ├── models/               # User and RefreshToken Mongoose schemas
+│   ├── models/               # User, RefreshToken and LoginThrottle Mongoose schemas
 │   ├── routes/               # auth.routes.ts, internal.routes.ts
 │   ├── services/             # Business logic & token management
 │   ├── app.ts                # Express application setup
+│   ├── preflight.ts          # Secret and token-lifetime checks, imported first by server.ts
 │   └── server.ts             # Server entry point
 ├── package.json
 └── tsconfig.json
@@ -55,7 +56,7 @@ Mounted under `/api/auth` (port 5001, proxied through API Gateway on port 5000):
 | `GET`  | `/api/auth/me` | Fetch authenticated user profile | Yes (`Bearer <token>`) | None |
 | `POST` | `/internal/users/bulk` | Internal: names/emails for a list of user ids | `X-Internal-Token` | `{ userIds }` |
 
-Swagger UI is not served by this service; the gateway serves Swagger UI (which includes the auth routes) at `http://localhost:5000/api-docs`.
+Swagger UI is not served by this service; the gateway serves Swagger UI (which includes the auth routes) at `http://localhost:5000/api-docs` when `API_DOCS_ENABLED=true` (off by default).
 
 ---
 
@@ -65,7 +66,7 @@ Full list, defaults and examples: [docs/reference/environment-variables.md](../.
 
 - **Required:** `MONGO_URI` (this service reads only `MONGO_URI`), `JWT_ACCESS_SECRET` (same value in every service), `JWT_REFRESH_SECRET` (must differ from `JWT_ACCESS_SECRET`), `INTERNAL_SERVICE_TOKEN` (same value as workspace-service; used by `/internal/users/bulk`). Since Wave 5 the service refuses to start if any of the three is missing, a placeholder, shorter than 32 characters or a known-insecure value, **or if the two JWT secrets are equal** (SEC-018, SEC-019). The message names the variable only.
 - **Token checks (SEC-019).** Access and refresh tokens are verified with HS256 only, and their `userId` must be a 24-character hex id; anything else is `401`. The stored refresh-token expiry is taken from the token's own `exp`.
-- **Optional:** `PORT` (default `5001`), `HOST` (default `127.0.0.1`; set `0.0.0.0` for container or multi-host use), `ACCESS_TOKEN_EXPIRES` (default `5m` since Wave 4; an existing `.env` with `15m` keeps the old value, remove it), `REFRESH_TOKEN_EXPIRES` (default `7d`), `REFRESH_REUSE_GRACE_MS` (default `10000`; `0` disables, capped at `60000`). `LOGIN_THROTTLE_MAX_FAILURES` (default `10`), `LOGIN_THROTTLE_WINDOW_MS` (default `900000`), `LOGIN_THROTTLE_LOCK_MS` (default `900000`): per-account sign-in throttle, see below. auth-service does not use Redis (`REDIS_HOST` / `REDIS_PORT` are no longer read).
+- **Optional:** `PORT` (default `5001`), `HOST` (default `127.0.0.1`; set `0.0.0.0` for container or multi-host use), `ACCESS_TOKEN_EXPIRES` (default `5m` since Wave 4; at most 15 minutes, with a unit; an existing `.env` with `15m` keeps the old value, remove it), `REFRESH_TOKEN_EXPIRES` (default `7d`; at most 30 days and longer than the access lifetime; an invalid value of either stops the service, Wave 6), `REFRESH_REUSE_GRACE_MS` (default `10000`; `0` disables, capped at `60000`). `LOGIN_THROTTLE_MAX_FAILURES` (default `10`), `LOGIN_THROTTLE_WINDOW_MS` (default `900000`), `LOGIN_THROTTLE_LOCK_MS` (default `900000`): per-account sign-in throttle, see below. auth-service does not use Redis (`REDIS_HOST` / `REDIS_PORT` are no longer read).
 
 ---
 
