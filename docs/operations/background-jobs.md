@@ -9,6 +9,8 @@ ResearchMind has one kind of background job: **embedding a document**. Its text 
 
 There are no other schedulers, cron jobs or queues. The notification service is an empty placeholder.
 
+**Long-running work that is not a background job.** AI agent runs (`POST /api/ai/agent`, Phase 5) and literature reviews (`POST /api/ai/generate-review`, Phase 6) can take minutes on a free-tier LLM quota, but they run **inside the HTTP request** as an SSE stream, not on a queue. There is no worker, retry or resume: a client disconnect (or the end of the shutdown grace period, which closes the connection) aborts the run and nothing is stored; the Literature Review page keeps its own stream open while the user moves to other pages of the same tab, but a closed tab ends the review. An agent run's approval deadline (`AGENT_APPROVAL_TTL_MS`) is evaluated when the run is read or approved; no job expires runs. Chat (Phase 7) has no queue either: messages are pushed to connected sockets at the moment they are saved, and typing and presence are in-memory timers inside chat-service. The only other time-based cleanups are MongoDB TTL indexes, run by MongoDB itself: refresh-token records (`expiresAt`), login-throttle records, and stored literature-review paper cards (`papercards`, 90 days after last use).
+
 > **Delivery guarantee: at-most-once, made reliable by the sweep.** Jobs sit in a Redis list and are taken with `BLPOP`, which removes the job from Redis as soon as a worker receives it. If the worker dies mid-job, or Redis loses its data, that job is gone. Correctness comes from two things. MongoDB stores each document's status durably. The recovery sweep re-queues documents that stopped making progress. A claim on the document stops duplicate deliveries from doing the same work twice. This is **not** exactly-once processing, and the queue is **not** durable. A document can be processed more than once (vector ids are deterministic, so this is harmless), and recovery takes minutes, not seconds.
 
 See also: [../architecture/documents-and-ai.md](../architecture/documents-and-ai.md) (pipeline and states), [../architecture/system-architecture.md](../architecture/system-architecture.md).
@@ -181,6 +183,7 @@ Shutdown is wired through `registerGracefulShutdown` (`packages/shared/lifecycle
   3. Close MongoDB, the general Redis client, and the worker Redis client.
 - **Standalone worker.** Stop worker → close worker Redis. Timeout 30 s.
 - **document-service.** Stop HTTP → stop the sweep timer → MongoDB → Redis. A sweep already running is not awaited; it is cut off when the connections close, and the next start's sweep continues the work.
+- **Agent runs and literature reviews in progress** are SSE requests: after the 5 s grace their connections are closed, which the controllers treat as a client disconnect (the LLM call is aborted and nothing is stored). The user starts the run again.
 - **When the timeout is exceeded.** A job can take longer than the 30 s limit, for example while in a 20 s + 40 s Voyage backoff. The process then exits with code 1. The document stays `indexing` and is recovered as a crashed claim (15–20 min). Supervisors such as `docker stop -t` must allow at least 30 s for a clean stop.
 - A second signal forces an immediate `exit(1)`. SIGKILL behaves like a crash.
 
