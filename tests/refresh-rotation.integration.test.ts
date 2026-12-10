@@ -109,9 +109,19 @@ infraDescribe("Refresh-token rotation (real MongoDB)", mongoSkip, () => {
   });
 
   test("after logout the token cannot be refreshed", async () => {
-    const { userId, refreshToken } = await newUser();
-    await authService.logoutUser(refreshToken, userId);
+    const { refreshToken } = await newUser();
+    await authService.revokeRefreshToken(refreshToken);
     await rejectsWith401(authService.refreshAccessToken(refreshToken));
+  });
+
+  test("logout with a missing, forged or expired token revokes nothing and does not throw", async () => {
+    const { userId, refreshToken } = await newUser();
+    const forged = jwt.sign({ userId }, "not-the-refresh-secret-not-the-refresh-secret", { algorithm: "HS256" });
+    const expired = jwt.sign({ userId }, process.env.JWT_REFRESH_SECRET!, { algorithm: "HS256", expiresIn: -10 });
+    for (const presented of [null, "", "garbage", forged, expired]) {
+      await authService.revokeRefreshToken(presented);
+    }
+    assert.ok(await authService.refreshAccessToken(refreshToken), "the real session still works");
   });
 
   test("multiple sessions rotate independently", async () => {
