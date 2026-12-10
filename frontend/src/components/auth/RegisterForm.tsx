@@ -48,8 +48,8 @@ export const RegisterForm: React.FC = () => {
         password: data.password,
       });
       if (response.success && response.data) {
-        const { user, accessToken, refreshToken } = response.data;
-        storeRegister(user, accessToken, refreshToken);
+        // The session tokens arrived as httpOnly cookies; only the user is kept here.
+        storeRegister(response.data.user);
         // Back to the protected page that required signing in, if any.
         navigate(postLoginDestination(location.state), { replace: true });
       } else {

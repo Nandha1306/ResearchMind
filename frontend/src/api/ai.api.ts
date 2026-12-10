@@ -1,4 +1,4 @@
-import axiosInstance, { API_URL, ensureFreshToken } from "./axios";
+import axiosInstance, { API_URL, renewSession } from "./axios";
 import type { AISessionHistoryItem } from "../utils/sse";
 import type { MeetingSummary, SummarizeMeetingRequest } from "../types/task.types";
 
@@ -18,9 +18,10 @@ export interface VectorSearchResult {
 }
 
 /**
- * POST to an SSE endpoint of the API Gateway with the access token and return
- * the stream reader (shared by the AI Researcher and the AI agent).
- * `tooManyMessage` is shown for 429 when the server sends no message.
+ * POST to an SSE endpoint of the API Gateway with the session cookies and
+ * return the stream reader (shared by the AI Researcher, the agent and the
+ * literature review). `tooManyMessage` is shown for 429 when the server sends
+ * no message.
  */
 export const openAuthorizedStream = async (
   path: string,
@@ -28,27 +29,29 @@ export const openAuthorizedStream = async (
   signal: AbortSignal | undefined,
   tooManyMessage: string
 ): Promise<ReadableStreamDefaultReader<Uint8Array>> => {
-  const send = (token: string) =>
+  // httpOnly-cookie sessions: `credentials: "include"` sends them; the page
+  // never handles the token itself.
+  const send = () =>
     fetch(`${API_URL}${path}`, {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
       signal,
     });
 
-  let token = await ensureFreshToken();
-  let response = await send(token);
+  const sentAt = Date.now();
+  let response = await send();
 
-  // 401: renew the access token (shared with axios, P1-A12) and retry once.
-  // Passing the rejected token lets a refresh that already happened elsewhere
-  // be reused. ensureFreshToken's errors carry the right message: "session
-  // expired" only when the session really ended.
+  // 401: renew the session (shared with axios, P1-A12) and retry once.
+  // `sentAt` lets a renewal that already happened elsewhere be reused.
+  // renewSession's errors carry the right message: "session expired" only
+  // when the session really ended.
   if (response.status === 401) {
-    token = await ensureFreshToken(true, token);
-    response = await send(token);
+    await renewSession(sentAt);
+    response = await send();
   }
 
   if (!response.ok) {

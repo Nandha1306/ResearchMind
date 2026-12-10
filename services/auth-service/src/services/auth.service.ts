@@ -246,21 +246,28 @@ const refreshReuseGraceMs = (): number => {
   return DEFAULT_REFRESH_REUSE_GRACE_MS;
 };
 
-/** Revoke one of a user's refresh tokens. */
-export const logoutUser = async (
-  refreshToken: string,
-  userId: string
-) => {
-  const tokenHash = hashToken(refreshToken);
+/**
+ * Sign-out: revoke the refresh token the caller's own cookie holds.
+ *
+ * The token is verified first, and only a record belonging to the user named
+ * inside it is deleted. A missing, expired, forged or already rotated token
+ * revokes nothing; the caller clears the cookies either way and the response
+ * is the same, so sign-out cannot be used to probe tokens.
+ */
+export const revokeRefreshToken = async (refreshToken: string | null): Promise<void> => {
+  if (!refreshToken) return;
+
+  let payload: { userId: string };
+  try {
+    payload = verifyRefreshToken(refreshToken);
+  } catch {
+    return;
+  }
 
   await RefreshToken.deleteMany({
-    tokenHash,
-    userId,
+    tokenHash: hashToken(refreshToken),
+    userId: payload.userId,
   });
-
-  return {
-    message: "Logged out successfully",
-  };
 };
 
 /** Fetch authenticated user profile. */

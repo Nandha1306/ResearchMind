@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
 import { createProxyMiddleware } from "http-proxy-middleware";
+import { bearerForUpgrade } from "../middlewares/session-cookie.middleware";
 
 /**
  * WebSocket proxy for chat live updates (Phase 7, PR 2).
@@ -17,6 +18,10 @@ import { createProxyMiddleware } from "http-proxy-middleware";
  *   A request without one (not a browser) is let through: it still needs a
  *   valid access token, which chat-service checks in the Socket.IO handshake.
  * - Client-supplied internal and forwarding headers are removed (W6-SEC-03).
+ * - httpOnly-cookie sessions: the browser sends the access cookie with the
+ *   handshake. When the origin was checked (present and allowed), the cookie
+ *   is passed on as `Authorization: Bearer`, which chat-service reads when the
+ *   handshake carries no `auth.token`. Cookies themselves are never forwarded.
  * - `closeAll()` ends every proxied socket; shutdown calls it first, because
  *   upgraded connections would otherwise hold server.close() open. Clients
  *   see a dropped connection and reconnect.
@@ -44,8 +49,13 @@ export const createChatSocketUpgrade = ({ target, isAllowedOrigin, strippedHeade
     target,
     changeOrigin: true,
     on: {
-      proxyReqWs: (proxyReq: any, _req: any, socket: Duplex) => {
+      proxyReqWs: (proxyReq: any, req: any, socket: Duplex) => {
         for (const name of strippedHeaders) proxyReq.removeHeader(name);
+        // A cookie-held token is honoured only for a checked browser origin
+        // (cross-site WebSocket hijacking); an explicit header is kept.
+        const bearer = req.headers?.origin !== undefined ? bearerForUpgrade(req.headers?.cookie) : null;
+        if (bearer && !req.headers?.authorization) proxyReq.setHeader("authorization", bearer);
+        proxyReq.removeHeader("cookie");
         // http-proxy ends the upstream socket only when the client's ends
         // cleanly or errors, not when it is destroyed (shutdown, a vanished
         // client): tie the two together so neither side is left open.

@@ -145,10 +145,14 @@ afterEach(async () => {
 
 const connect = (
   userId: string | null,
-  { url = chatUrl, token, origin }: { url?: string; token?: string; origin?: string } = {}
+  { url = chatUrl, token, origin, cookie }: { url?: string; token?: string; origin?: string; cookie?: string } = {}
 ) =>
   new Promise<ClientSocket>((resolve, reject) => {
-    const authToken = token ?? (userId ? tokenFor(userId) : undefined);
+    // With a cookie the handshake sends no auth token, as the web app does.
+    const authToken = cookie !== undefined ? undefined : token ?? (userId ? tokenFor(userId) : undefined);
+    const headers: Record<string, string> = {};
+    if (origin) headers.Origin = origin;
+    if (cookie !== undefined) headers.Cookie = cookie;
     const socket = ioClient(url, {
       path: "/socket.io",
       transports: ["websocket"],
@@ -156,7 +160,7 @@ const connect = (
       forceNew: true,
       timeout: 5000,
       auth: authToken !== undefined ? { token: authToken } : {},
-      extraHeaders: origin ? { Origin: origin } : undefined,
+      extraHeaders: Object.keys(headers).length > 0 ? headers : undefined,
     });
     clients.push(socket);
     socket.once("connect", () => resolve(socket));
@@ -528,6 +532,60 @@ infraDescribe("Phase 7 PR 2: gateway WebSocket proxy", mongoSkip, () => {
       assert.strictEqual(seen["x-forwarded-for"], undefined);
       assert.strictEqual(seen.forwarded, undefined);
       assert.strictEqual(seen.upgrade, "websocket");
+    } finally {
+      await closeServer(proxy);
+      await closeServer(upstream);
+    }
+  });
+
+  test("httpOnly-cookie session: the access cookie authenticates the handshake through the gateway", async () => {
+    const general = await generalOf(WS_A, ALICE);
+    const cookie = `rm_access=${tokenFor(ALICE)}; theme=dark`;
+    const alice = await connect(null, { url: gatewayUrl, origin: "http://localhost:5173", cookie });
+    assert.deepStrictEqual((await ack(alice, "workspace:join", { workspaceId: WS_A })).ok, true, "the socket is Alice's");
+    const joined = await ack(alice, "channel:join", { channelId: general });
+    assert.strictEqual(joined.ok, true);
+    // Without a checked Origin the cookie is not honoured (cross-site WebSocket hijacking).
+    await assert.rejects(connect(null, { url: gatewayUrl, cookie }), /Authentication required/);
+    // A bad cookie is refused like a bad token.
+    await assert.rejects(
+      connect(null, { url: gatewayUrl, origin: "http://localhost:5173", cookie: "rm_access=not-a-token" }),
+      /Invalid or expired access token/
+    );
+  });
+
+  test("the gateway passes the access cookie on as a Bearer header and never forwards cookies", async () => {
+    const { createChatSocketUpgrade } = await import("../services/api-gateway/src/realtime/chat-socket-proxy");
+    const seen: http.IncomingHttpHeaders[] = [];
+    const upstream = http.createServer();
+    upstream.on("upgrade", (req, socket) => {
+      seen.push(req.headers);
+      socket.end("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+    });
+    const upstreamUrl = await listenOn(upstream);
+    const proxy = http.createServer();
+    proxy.on(
+      "upgrade",
+      createChatSocketUpgrade({
+        target: upstreamUrl,
+        isAllowedOrigin: (origin) => origin === "http://localhost:5173",
+        strippedHeaders: gatewayApp.CLIENT_HEADERS_NEVER_FORWARDED,
+      })
+    );
+    const proxyUrl = await listenOn(proxy);
+    const port = Number(new URL(proxyUrl).port);
+    const path = "/socket.io/?EIO=4&transport=websocket";
+    try {
+      await rawUpgrade(port, path, { Origin: "http://localhost:5173", Cookie: "rm_access=abc.def.ghi; rm_refresh=r" });
+      assert.strictEqual(seen[0].authorization, "Bearer abc.def.ghi");
+      assert.strictEqual(seen[0].cookie, undefined, "no cookie reaches chat-service");
+
+      await rawUpgrade(port, path, { Cookie: "rm_access=abc.def.ghi" });
+      assert.strictEqual(seen[1].authorization, undefined, "no Origin: the cookie is not used");
+      assert.strictEqual(seen[1].cookie, undefined);
+
+      await rawUpgrade(port, path, { Origin: "http://localhost:5173", Cookie: "rm_access=abc", Authorization: "Bearer explicit" });
+      assert.strictEqual(seen[2].authorization, "Bearer explicit", "an explicit header wins");
     } finally {
       await closeServer(proxy);
       await closeServer(upstream);

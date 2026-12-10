@@ -59,18 +59,21 @@ afterEach(async () => {
 const client = (
   url: string,
   tokens: { current: string },
-  renew: (rejected: string | null) => Promise<string>
+  renew: () => Promise<unknown>
 ) => {
   const states: ChatConnectionState[] = [];
   const connected: boolean[] = [];
   const fatal: string[] = [];
-  const renewals: (string | null)[] = [];
+  /** When each refused connection attempt started (passed to the renewal). */
+  const renewals: number[] = [];
   const chat = openChatSocket({
     url,
+    // Node has no cookie jar: the test server reads an explicit token (the
+    // web app relies on the httpOnly session cookie instead).
     getToken: () => tokens.current,
-    renewToken: async (rejected) => {
-      renewals.push(rejected);
-      return renew(rejected);
+    renewSession: async (attemptStartedAt) => {
+      renewals.push(attemptStartedAt);
+      await renew();
     },
     onConnectionChange: (state) => states.push(state),
     onConnected: (reconnected) => connected.push(reconnected),
@@ -91,7 +94,8 @@ describe("chat socket client", () => {
       return "fresh";
     });
     await waitFor(() => c.connected.length === 1, "connect");
-    assert.deepStrictEqual(c.renewals, ["stale"], "the refused token is the one handed to the refresh");
+    assert.strictEqual(c.renewals.length, 1, "renewed once");
+    assert.ok(c.renewals[0] > 0 && c.renewals[0] <= Date.now(), "the refused attempt's start is handed to the renewal");
     assert.deepStrictEqual(c.connected, [false]);
     assert.strictEqual(c.states.at(-1), "live");
     const ack = await c.chat.request<{ token: string }>("ping:test", {});
@@ -113,7 +117,7 @@ describe("chat socket client", () => {
     }
     await waitFor(() => c.connected.length === 2, "reconnect");
     assert.deepStrictEqual(c.connected, [false, true]);
-    assert.deepStrictEqual(c.renewals, ["t1"]);
+    assert.strictEqual(c.renewals.length, 1, "one renewal after the server ended the session");
     assert.ok(c.states.includes("reconnecting"));
     assert.strictEqual(c.states.at(-1), "live");
   });

@@ -38,7 +38,8 @@ See also: [system-architecture.md](system-architecture.md), [documents-and-ai.md
 | Swagger UI off by default | Implemented (Wave 5, SEC-016): `API_DOCS_ENABLED=true` turns it on | gateway, document-, task-service `app.ts` |
 | Provider error details kept out of logs and responses | Implemented (Wave 5, RT-007): redacted log lines; fixed failure reasons | `packages/shared/errors/safe-error.ts` |
 | Content Security Policy | Implemented (Wave 4, SEC-008): helmet's default CSP on gateway responses; a build-time `<meta>` CSP in the production SPA and the same policy as a header in `vite preview` | `services/api-gateway/src/app.ts`, `frontend/csp.ts`, `frontend/vite.config.ts` |
-| Tokens kept out of JavaScript-readable storage | **Not implemented** (tokens are in `localStorage`; accepted exception S10). Mitigated by the CSP and the 5-minute access-token lifetime | — |
+| Tokens kept out of JavaScript-readable storage | Implemented (httpOnly-cookie sessions; closes accepted exception S10): both tokens are `HttpOnly` cookies set by auth-service; the page never sees them | `packages/shared/auth/auth-cookies.ts`, `services/auth-service/src/config/auth-cookies.ts` |
+| Cross-site request forgery (CSRF) | Implemented with the cookies: `SameSite=Lax` plus a gateway Origin/Referer check on every state-changing request | `services/api-gateway/src/middlewares/session-cookie.middleware.ts` |
 | Internal services not exposed on the network | Implemented (Wave 4, SEC-004): auth, workspace, document, task, ai and chat listen on `127.0.0.1` unless `HOST` is set | `packages/shared/lifecycle/listen.ts` |
 | AI answers rendered without raw HTML, images or script links | Implemented (Wave 4, ARC-002; a bare `<br>` becomes a line break, every other tag is still dropped) | `frontend/src/components/ui/markdown-options.ts` |
 | Document text isolated from prompt instructions | Implemented (Wave 4, SEC-011): nonce-tagged source blocks, neutralised text, system-prompt rule | `services/ai-service/src/services/context.service.ts`, `src/prompts/rag.prompt.ts` |
@@ -54,7 +55,35 @@ See also: [system-architecture.md](system-architecture.md), [documents-and-ai.md
 - Emails are stored in lower case (`User` model, `lowercase: true`). Passwords are hashed with bcrypt at cost 10. **Why cost 10 (ISS-050, accepted):** `bcryptjs` is pure JavaScript and runs on the service's own thread (in chunks), and each step up doubles the CPU time of every sign-in, every registration and the dummy check for unknown e-mails (timing not measured for this document). Cost 10 is the library default and within common guidance for bcrypt. bcrypt uses only the first 72 bytes of a password: registration allows 128 characters (W6-SEC-04), but bytes beyond 72 do not count (accepted residual W6-R5-06); the per-account throttle (SEC-025) and the gateway limits bound online guessing. To raise it, change the `SALT_ROUNDS` constant in `hash.ts` **and** regenerate the dummy hash with the same cost (the login-timing test checks they match); existing hashes keep working.
 - The client registration form applies the same name and password rules as the server since Wave 5 (ISS-039), so a weak password is refused before the request.
 - A failed login always answers `401 "Invalid credentials"`, whether or not the email exists. Registration with an existing email answers `409 "User already exists"`, so registration can be used to test whether an email has an account.
-- Both calls return `{ user, accessToken, refreshToken }` in the JSON body. No cookies are used.
+- Both calls answer with `{ user }` in the JSON body and set the two session cookies (below). **No token is ever put in a response body.** If one were, an injected script could call the endpoint and read it.
+
+### Session cookies (httpOnly)
+
+auth-service sets both tokens as cookies on sign-in, registration and refresh, and clears them on sign-out (`services/auth-service/src/config/auth-cookies.ts`):
+
+| Cookie | Holds | Path | Lifetime |
+|---|---|---|---|
+| `rm_access` | the access token | `/` (every gateway request) | the token's own (`Max-Age` from its `exp`, 5 min by default) |
+| `rm_refresh` | the refresh token | `/api/auth` (sent only to refresh and sign-out) | the token's own (7 days by default) |
+
+- Both are `HttpOnly`, so no script on the page can read them, and an XSS bug can no longer steal a token. It can still send requests as the user while the page is open: httpOnly cookies stop theft, not misuse.
+- `SameSite` is `Lax` by default (`AUTH_COOKIE_SAMESITE`: `lax`, `strict` or `none`). `Secure` is on when `NODE_ENV=production` (`AUTH_COOKIE_SECURE` overrides). `none` needs `Secure`, and auth-service refuses to start otherwise. No `Domain` is set, so the cookies belong to the gateway host the browser talks to.
+- **The app and the API must be on the same site** (the same registrable domain; ports do not matter, so `localhost:5173` and `localhost:5000` qualify). Across two sites (for example `*.pages.dev` and `*.onrender.com`) the cookies are third-party: they would need `SameSite=None; Secure`, and browsers that block third-party cookies (Safari by default) would drop them, which breaks sign-in. Serve the API on the app's site instead: a custom domain (`app.` and `api.` of one domain) or a proxy for `/api` and `/socket.io` on the app's host.
+- **The gateway turns the cookie into a Bearer header** (`sessionCookieToBearer`): a request with no `Authorization` header of its own gets `Authorization: Bearer <rm_access>`. The gateway's `authenticate`, the per-user limiters and every service then work exactly as before. An explicit header (API clients, tests) wins. Cookies are forwarded to auth-service only; every other service receives the Bearer header and no `Cookie` header.
+- **CORS** sends `Access-Control-Allow-Credentials: true` for allowed origins. This is only safe because the allow-list never contains `*`.
+
+### Cross-site request forgery
+
+The browser attaches cookies by itself, including to requests that another site triggers. There are two layers of protection:
+
+1. `SameSite=Lax`: cross-site `POST`, `PATCH`, `DELETE` and `fetch` requests carry no session cookie.
+2. The gateway's guard (`createCrossSiteWriteGuard`) runs on every state-changing request (anything but `GET`, `HEAD` and `OPTIONS`):
+   - If an `Origin` header is present, it must pass the `CORS_ORIGIN` allow-list. Otherwise the answer is `403`.
+   - If there is no `Origin` but a session cookie is present, the `Referer`'s origin must pass instead. Otherwise the answer is `403`.
+   - If there is neither, the request isn't from a browser carrying our cookies (it's an API client with a Bearer header), so it is let through.
+
+   Login and registration are covered too, which stops "login CSRF" (signing a victim in to an attacker's account). Reads are not guarded: they change nothing, and CORS keeps their answers from other sites.
+3. WebSocket upgrades check `Origin` separately (section 4a). The access cookie is used for the handshake only when a browser `Origin` is present and allowed, which blocks cross-site WebSocket hijacking.
 
 ### Access tokens
 
@@ -63,7 +92,7 @@ See also: [system-architecture.md](system-architecture.md), [documents-and-ai.md
 - Lifetime is `ACCESS_TOKEN_EXPIRES`, default `5m` since Wave 4 (SEC-007; it was `15m`). The short lifetime bounds how long a stolen or logged-out access token stays usable, since access tokens cannot be revoked. **User action:** a `services/auth-service/.env` that still sets `ACCESS_TOKEN_EXPIRES=15m` keeps the old lifetime; remove the line or set `5m`.
 - **Where tokens are verified.** Every component that verifies an access token pins `algorithms: ["HS256"]`:
   - The gateway verifies them for `/api/workspaces`, `/api/documents`, `/api/tasks`, `/api/ai` and `/api/chat` (`services/api-gateway/src/middlewares/auth.middleware.ts`). It does not verify WebSocket upgrades on `/socket.io/`.
-  - Each service verifies them again: auth-service for `/me` and `/logout`, workspace-service for all routes, document-, task-, ai- and chat-service for all `/api` routes, and chat-service in the Socket.IO handshake (`auth.token`; a token without `exp` is refused, and the socket is disconnected with `session:expired` when the token expires).
+  - Each service verifies them again: auth-service for `/me`, workspace-service for all routes, document-, task-, ai- and chat-service for all `/api` routes, and chat-service in the Socket.IO handshake. The handshake reads `auth.token`, or else the `Authorization` header the gateway sets from the cookie. A token without `exp` is refused, and the socket is disconnected with `session:expired` when the token expires.
 - A service never trusts the gateway's result, so a request sent straight to a service port still needs a valid token.
 - Access tokens are not stored on the server and are not revoked by logout. A token remains valid until it expires.
 
@@ -71,7 +100,7 @@ See also: [system-architecture.md](system-architecture.md), [documents-and-ai.md
 
 Refresh tokens are signed with `JWT_REFRESH_SECRET` (HS256), which is separate from the access secret. Lifetime is `REFRESH_TOKEN_EXPIRES`, default `7d`. Each token carries a random `jti` (`crypto.randomUUID()`), so two tokens issued in the same second are always different. Only the SHA-256 hash is stored, in the `RefreshToken` collection. That collection has a unique index on `tokenHash` and a TTL index on `expiresAt`.
 
-`POST /api/auth/refresh` with `{ refreshToken }` in the body (`refreshAccessToken`):
+`POST /api/auth/refresh` reads the token from the `rm_refresh` cookie (`refreshAccessToken`). On success it sets both cookies anew and answers `{ refreshed: true }`. **A failed refresh leaves the cookies alone:** when two tabs refresh at once, the losing request must not delete the cookies the winning one has just set.
 
 1. Verify the token's signature and expiry. If either fails: `401`, and nothing is revoked.
 2. **Atomic claim.** The server runs `findOneAndUpdate({ tokenHash, rotatedAt: null }, { rotatedAt: now, expiresAt: now + grace })`. Only one request can claim a given token. This is a single-document update, so it needs no transaction (the deployment uses a standalone MongoDB).
@@ -86,25 +115,23 @@ The MongoDB TTL monitor runs about once a minute, so a rotated record can outliv
 
 ### Logout
 
-`POST /api/auth/logout` requires a valid access token (`authenticate`) and a body of `{ refreshToken }`; a missing token answers `400`. It deletes only the record that matches **both** the token's hash and the caller's `userId`, so presenting someone else's refresh token revokes nothing. The response is the same whether or not a record was deleted. The access token is not revoked and stays valid until it expires.
+`POST /api/auth/logout` needs no access token, so an expired one never blocks a sign-out. It reads the `rm_refresh` cookie and verifies it. It deletes only the record that matches **both** the token's hash and the `userId` inside the verified token. It then clears both cookies with the same attributes they were set with. A missing, forged, expired or already rotated token revokes nothing, and the answer (`200`) is the same either way. The access token is not revoked: a copy taken before sign-out stays valid until it expires (at most 5 minutes).
 
 ### Client session handling
 
 Files: `frontend/src/lib/token-refresh.ts`, `frontend/src/api/auth-interceptors.ts`, `frontend/src/api/axios.ts`, `frontend/src/lib/session.ts`, `frontend/src/store/auth.store.ts`.
 
-- **Storage.** The access token, refresh token, user and `isAuthenticated` are kept in `localStorage` under `researchmind-auth`, through zustand `persist`. Any script running on the SPA's origin can read them. An XSS bug would expose both tokens, and a stolen refresh token can be used for up to 7 days unless reuse detection fires. There is no `HttpOnly` cookie (accepted exception S10, see [Known limitations](#known-limitations-and-unresolved-risks)); the production build's CSP (§8) and the 5-minute access-token lifetime narrow the exposure. AI answers, agent answers, literature reviews, notes and chat messages are rendered as hardened Markdown (ARC-002: no raw HTML, no images, http(s) links only). This reduces the main XSS exposure, but it is not a guarantee.
-- **Single flight.** One coordinator is shared by the axios interceptor, the SSE client, the chat socket (Phase 7) and sign-out. Concurrent `401`s wait on the same refresh request. A request that failed with an access token that has since been replaced is retried with the current token, without another refresh.
-- **Cross-tab.** Refreshes are serialised across tabs with the Web Locks API (`navigator.locks`, lock name `researchmind-token-refresh`) where the browser supports it. Inside the lock, a tab first takes over a newer token pair that another tab has saved for the same user. A `storage` event listener (`installCrossTabSessionSync`) handles three cases:
-  - another tab rotated the tokens: this tab adopts them
-  - another tab signed out: this tab ends its session and revokes the refresh token it held
-  - a different account signed in: this tab reloads
-- **Race fallback.** Without Web Locks, two tabs can send the same refresh token. The loser gets a `401` inside the grace window. It then polls `localStorage` for up to 1.5 s for the winner's tokens before deciding the session is over.
-- **Ending the session.** Only a `401`/`403` from `/auth/refresh` ends the session. A network error or `5xx` raises `RefreshUnavailableError` and the user stays signed in. Each sign-in increments a `sessionId`. A refresh that completes after sign-out never writes its tokens back, and the tokens it received are revoked as a best effort.
+- **Storage.** The page holds no token. `localStorage` keeps only the user and `isAuthenticated` (`researchmind-auth`, zustand `persist`, store version 1) for the UI and the route guards, plus a "renewed at" timestamp (`researchmind-session-renewed-at`) shared by the tabs. On upgrade, version 0 entries, which held both tokens, are discarded, and the user signs in once more. Every request goes with credentials: axios `withCredentials`, `fetch(..., { credentials: "include" })` for the SSE streams, and the WebSocket handshake. A test fails if any frontend source names an access or refresh token. AI answers, agent answers, literature reviews, notes and chat messages are still rendered as hardened Markdown (ARC-002: no raw HTML, no images, http(s) links only), because XSS can still act as the user.
+- **Single flight.** One coordinator is shared by the axios interceptor, the SSE client, the chat socket (Phase 7) and sign-out. Concurrent `401`s wait on the same refresh request. Each request records when it was sent. A request that failed before a renewal finished (in this tab or another) is simply retried, because the browser already holds the new cookies.
+- **Cross-tab.** All tabs share the cookies, so there are no tokens to hand around. Refreshes are serialised across tabs with the Web Locks API (`navigator.locks`, lock name `researchmind-token-refresh`) where the browser supports it. A tab that waited for the lock sees the other tab's "renewed at" mark and does not refresh again. A `storage` event listener (`installCrossTabSessionSync`) handles two cases:
+  - another tab signed out (it has already cleared the cookies): this tab ends its session too
+  - an account signed in elsewhere (the cookies now belong to it): this tab reloads
+- **Race fallback.** Without Web Locks, two tabs can send the same refresh cookie. The loser gets a `401` inside the grace window, and the server leaves the cookies alone. It then polls for up to 1.5 s for the winner's "renewed at" mark before deciding the session is over.
+- **Ending the session.** Only a `401`/`403` from `/auth/refresh` ends the session; a best-effort `/auth/logout` then clears whatever cookies are left. A network error or `5xx` raises `RefreshUnavailableError` and the user stays signed in. Each sign-in increments a `sessionId`. A refresh that completes after sign-out is revoked at once (`/auth/logout`), so the cookies it set cannot outlive the sign-out.
 - **Sign-out** (`signOutClientSession`) works like this:
-  1. Wait for any refresh in progress.
-  2. Call `/auth/logout` with the current refresh token.
-  3. If that answers `401` because the access token has expired, refresh first and then revoke the newly issued refresh token.
-  4. Always clear the workspace store, the React Query cache and the auth store, and remove both `localStorage` keys, even if revocation failed.
+  1. Wait for any refresh in progress, so its cookies are the ones cleared.
+  2. Call `/auth/logout`. No access token is needed.
+  3. Always clear the workspace store, the React Query cache and the auth store, even if the server could not be reached.
 
 ---
 
@@ -301,7 +328,7 @@ The browser only talks to the gateway, so the gateway's policy is the one that a
 
 These are open issues. None of them is mitigated by the current code unless the entry says so.
 
-1. **Tokens in `localStorage`.** Any XSS exposes the access token and the 7-day refresh token. There is no `HttpOnly` cookie (accepted exception S10). Since Wave 4 the production build has a CSP that blocks inline and foreign scripts, which narrows (but does not remove) the XSS risk.
+1. **XSS can still act as the user.** The tokens are httpOnly cookies now (S10 closed), so an XSS bug cannot steal them, but a script running in the page can still send requests with the user's cookies while it is open. The CSP (no inline or foreign scripts) and hardened Markdown rendering narrow the risk. A cross-site deployment (app and API on different sites) would also break the cookies; see §2, "Session cookies".
 2. **Access tokens cannot be revoked.** Logout and reuse detection remove refresh tokens only. An access token stays valid for up to `ACCESS_TOKEN_EXPIRES` (default 5 min since Wave 4).
 3. **Few roles.** Only the owner can delete documents, boards and tasks and remove members (SEC-010). Since Wave 5 each member sees only their own AI history (SEC-023) and only the owner sees other members' e-mail addresses (SEC-018). Members cannot leave on their own.
 4. **Invite codes never expire** and are visible to every member. They rotate only when the owner removes a member (SEC-010); there is no rotate button. Legacy-format codes can be rotated in bulk with the user-run hygiene script (SEC-024, `services/workspace-service/src/scripts/legacy-data-hygiene.ts --rotate-legacy-invite-codes`; codes already shared then stop working).

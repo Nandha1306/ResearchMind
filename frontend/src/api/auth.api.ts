@@ -1,6 +1,10 @@
 import axiosInstance from "./axios";
 import type { LoginPayload, RegisterPayload, AuthResponse, UserResponse } from "../types/auth.types";
 
+/*
+ * httpOnly-cookie sessions: sign-in, registration and renewal answer with
+ * Set-Cookie headers; the response bodies carry the user, never a token.
+ */
 export const authApi = {
   login: async (payload: LoginPayload): Promise<AuthResponse> => {
     const response = await axiosInstance.post<AuthResponse>("/auth/login", payload);
@@ -13,26 +17,16 @@ export const authApi = {
   },
 
   /**
-   * Revoke a refresh token server-side.
-   *
-   * The token MUST be sent in the body -- auth-service deletes the matching
-   * RefreshToken document by value, so calling this with no body returns 200
-   * while revoking nothing.
+   * Sign out on the server: auth-service revokes the refresh token in the
+   * httpOnly cookie and clears both cookies. Needs no access token, so an
+   * expired one never stops a sign-out, and is never refresh-and-retried.
    */
-  logout: async (refreshToken: string): Promise<{ success: boolean }> => {
-    // No automatic refresh-and-retry: a retry would resend THIS (by then
-    // rotated) refresh token and revoke nothing. signOutClientSession handles
-    // an expired access token itself.
+  logout: async (): Promise<{ success: boolean }> => {
     const response = await axiosInstance.post<{ success: boolean }>(
       "/auth/logout",
-      { refreshToken },
+      undefined,
       { skipAuthRefresh: true }
     );
-    return response.data;
-  },
-
-  refreshToken: async (refreshToken: string): Promise<AuthResponse> => {
-    const response = await axiosInstance.post<AuthResponse>("/auth/refresh", { refreshToken });
     return response.data;
   },
 

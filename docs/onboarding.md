@@ -237,7 +237,7 @@ Ports and health semantics per service are listed in [deployment/docker-process.
 
 Manual, end-to-end; needs real Cloudinary, Voyage, Pinecone and Groq/xAI keys. Not executed in the audit.
 
-1. Open `http://localhost:5173/` in your browser.
+1. Open `http://localhost:5173/` in your browser. (The session lives in httpOnly cookies set for `localhost`; open the app at `localhost`, not `127.0.0.1`, or the browser treats the API as another site. After upgrading from a build that kept tokens in `localStorage`, sign in once.)
 2. Register a new user account (e.g., `user@test.com` / `Password123!`).
 3. Create a workspace (e.g., `"AI Engineering Research"`).
 4. Navigate to Documents (`/dashboard/documents`).

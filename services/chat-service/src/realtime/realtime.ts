@@ -33,7 +33,8 @@ import { Presence } from "./presence";
  * The socket only RECEIVES: every write goes through the REST routes, which
  * save and then call emitToChannel / emitToWorkspace. Rules:
  *
- * - The access token is checked in the handshake (`auth: { token }`); no or a
+ * - The access token is checked in the handshake (`auth: { token }`, or the
+ *   Bearer header the gateway sets from the session cookie); no or a
  *   bad token: the connection is refused. When the token expires the server
  *   sends `session:expired` and disconnects; the client reconnects with a
  *   fresh token and catches up with `GET .../messages?after=`.
@@ -190,10 +191,23 @@ const onTyping = (socket: ChatSocket, payload: unknown) => {
     .emit(SERVER_EVENTS.typing, { channelId: parsed.data.channelId, userId: socket.data.userId });
 };
 
+/**
+ * The handshake's access token: `auth.token` (API clients, tests), else the
+ * `Authorization: Bearer` header the gateway sets from the browser's httpOnly
+ * session cookie (the page itself never sees the token).
+ */
+const handshakeToken = (socket: Socket): string | null => {
+  const fromAuth = (socket.handshake.auth as { token?: unknown } | undefined)?.token;
+  if (typeof fromAuth === "string" && fromAuth.length > 0) return fromAuth;
+  const header = socket.handshake.headers.authorization;
+  if (typeof header === "string" && header.startsWith("Bearer ") && header.length > 7) return header.slice(7);
+  return null;
+};
+
 /** Handshake: verify the access token and cap the sockets per user. */
 const authenticateSocket = (secret: string) => (socket: Socket, next: (error?: Error) => void) => {
-  const token = (socket.handshake.auth as { token?: unknown } | undefined)?.token;
-  if (typeof token !== "string" || token.length === 0) {
+  const token = handshakeToken(socket);
+  if (token === null) {
     return next(new Error("Authentication required"));
   }
   let userId: string;

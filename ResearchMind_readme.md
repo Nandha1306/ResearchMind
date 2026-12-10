@@ -37,7 +37,7 @@ This README describes the full product design. Much of it is **not built yet**. 
 **Actual stack.** LLM: Groq or xAI, called through the OpenAI SDK (`services/ai-service/src/config/grok.ts`; a `gsk_` key selects Groq, default model `openai/gpt-oss-120b`, otherwise xAI, default `grok-4.5`). Anthropic Claude is not used. Embeddings: Voyage AI, model `VOYAGE_MODEL` (default `voyage-3`, 1024 dimensions). Vector store: Pinecone, one namespace per workspace. Validation: zod (`packages/validation`), not Joi. Storage: MongoDB (Mongoose), Redis (gateway rate limits and the embedding queue), Cloudinary (original files).
 
 **Implemented behaviour.**
-- **Auth**: register, login, refresh, logout, `GET /api/auth/me`. Access token (default 5 min, at most 15 min) plus refresh token (default 7 days, at most 30 days; auth-service refuses to start outside these bounds). The refresh token is sent in the JSON request body (no cookie) and stored only as a SHA-256 hash in MongoDB (not Redis). The client keeps both tokens in `localStorage`. Every refresh rotates the pair. Reusing an already-rotated token revokes all of the user's sessions, except within `REFRESH_REUSE_GRACE_MS` (default 10 s), where a concurrent refresh is only rejected.
+- **Auth**: register, login, refresh, logout, `GET /api/auth/me`. Access token (default 5 min, at most 15 min) plus refresh token (default 7 days, at most 30 days; auth-service refuses to start outside these bounds). Both tokens travel only in httpOnly cookies (`rm_access`, Path `/`; `rm_refresh`, Path `/api/auth`; SameSite=Lax, Secure in production), never in a response body or `localStorage`. The refresh token is stored only as a SHA-256 hash in MongoDB (not Redis). The gateway turns the access cookie into a Bearer header for the services and refuses cross-site writes (Origin/Referer check). Every refresh rotates the pair. Reusing an already-rotated token revokes all of the user's sessions, except within `REFRESH_REUSE_GRACE_MS` (default 10 s), where a concurrent refresh is only rejected.
 - **Gateway**: verifies the JWT, applies Redis-backed rate limits and proxies to the services. It does not check workspace membership: each service checks membership against workspace-service. A malformed workspace id answers `400`, a non-member gets `403`, and `503` means the check could not run.
 - **Workspaces**: create, list and join with an invite code (case-insensitive; unknown code → `404`, already a member → `409`), plus the member list. There is no role system, and invite codes do not expire.
 - **Documents**: upload PDF or DOCX only (max 10 MB; wrong type → `415`, empty or unreadable → `422`, too large → `413`). Text is extracted, the file is stored on Cloudinary, and the document is embedded in the background through a Redis queue consumed by an ai-service worker. Status is `pending` / `indexing` / `indexed` / `failed` (with a failure reason). Indexing is retried automatically up to 3 attempts, and manual re-index is available. Deleting a document removes its vectors first and answers `503` if that fails. Uploading Markdown or TXT files is not supported.
@@ -440,6 +440,8 @@ Request arrives
   → CORS, Helmet, Morgan logger
   → Per-IP rate limiter on POST /api/auth/login and /api/auth/register
   → /api/auth/* proxied without JWT check
+  → Cross-site write guard (unsafe methods: Origin, else Referer when a session cookie is sent)
+  → rm_access cookie → Authorization: Bearer (if no header); Cookie stripped except for /api/auth
   → Other routes: JWT verifier (Authorization: Bearer <accessToken>)
   → Per-user rate limiters (Redis-backed express-rate-limit; fail open if Redis is down)
   → HTTP proxy to the downstream service (the Authorization header is forwarded;
@@ -475,9 +477,9 @@ Handles identity and authentication. Workspaces live in the separate Workspace S
 **Endpoints (as implemented):**
 ```
 POST  /api/auth/register                 Create account (name, email, password)
-POST  /api/auth/login                    Login → { user, accessToken, refreshToken } in the JSON body
-POST  /api/auth/refresh                  Rotate the token pair ({ refreshToken } in the body)
-POST  /api/auth/logout                   Revoke the given refresh token (MongoDB)
+POST  /api/auth/login                    Login → { user }; sets the rm_access + rm_refresh httpOnly cookies
+POST  /api/auth/refresh                  Rotate the pair from the rm_refresh cookie (no body) → new cookies
+POST  /api/auth/logout                   Revoke the rm_refresh cookie's token, clear both cookies (no access token needed)
 GET   /api/auth/me                       Current user profile
 
 POST  /api/workspaces                    Create workspace (Workspace Service)
@@ -496,23 +498,30 @@ Login
   → issue accessToken (JWT, default 15 min, payload: { userId })
   → issue refreshToken (JWT, default 7 days, separate secret)
   → store SHA256(refreshToken) in MongoDB (RefreshToken collection) — not Redis
-  → return both tokens in the JSON response body (no cookie);
-    the client keeps them in localStorage
+  → set them as httpOnly cookies (rm_access Path=/, rm_refresh Path=/api/auth,
+    SameSite=Lax, Secure in production); the body is only { user },
+    so page scripts never see a token
 
 Every request
+  → Browser sends the rm_access cookie; the gateway copies it into Authorization: Bearer
   → Gateway verifies the Bearer token's signature and expiry
   → Forwards the Authorization header unchanged; each service verifies it again
     and asks Workspace Service whether the caller is a member of the workspace
     (malformed id → 400, not a member → 403, check could not run → 503)
 
 Token refresh
-  → Client sends { refreshToken } in the request body
+  → Browser sends the rm_refresh cookie (its path is /api/auth only); no body
   → Server verifies the JWT, then atomically marks the stored hash as rotated
-  → Issues a NEW accessToken + NEW refreshToken (rotation on every refresh)
+  → Sets a NEW access cookie + NEW refresh cookie (rotation on every refresh);
+    a refused refresh changes no cookie, so a losing tab cannot erase the winner's
   → Token already rotated within REFRESH_REUSE_GRACE_MS (default 10 s, e.g. a second tab):
     401, other sessions untouched
   → Token rotated earlier, revoked or unknown (reuse): delete all refresh tokens
     for the user → force re-login
+
+Logout
+  → Browser sends the rm_refresh cookie; no access token needed
+  → Deletes that token's record (hash + userId), clears both cookies, always 200
 ```
 
 ---
@@ -1532,7 +1541,7 @@ async function slidingWindowRateLimit(key, limit, windowMs) {
 ```
 
 ### 14.3 JWT Refresh Token Rotation
-Stateless access token (default 15 min) + stateful refresh token (default 7 days). The refresh token travels in the JSON request body and is stored only as a SHA-256 hash in MongoDB (not Redis); the client keeps tokens in `localStorage`. On every refresh the presented token is atomically marked as rotated and a new pair is issued. Presenting a token that was already rotated revokes all of the user's sessions (reuse detection), except within `REFRESH_REUSE_GRACE_MS` (default 10 s), where a concurrent refresh is rejected without revoking anything.
+Stateless access token (default 15 min) + stateful refresh token (default 7 days). Both tokens travel only in httpOnly cookies (no token in any response body, nothing in `localStorage`), and the refresh token is stored only as a SHA-256 hash in MongoDB (not Redis). On every refresh the presented token is atomically marked as rotated and a new pair is issued. Presenting a token that was already rotated revokes all of the user's sessions (reuse detection), except within `REFRESH_REUSE_GRACE_MS` (default 10 s), where a concurrent refresh is rejected without revoking anything.
 
 ### 14.4 Redis Pub/Sub Event Bus — Roadmap / not yet implemented
 
@@ -1742,7 +1751,7 @@ Each workspace has its own Pinecone namespace. Vectors from one team are complet
 
 ### Zustand Stores
 
-> **As implemented:** only `useAuthStore` (`store/auth.store.ts`, user + tokens, persisted to `localStorage`) and `useWorkspaceStore` (`store/workspace.store.ts`). Server data (documents, tasks, sessions) is fetched with TanStack React Query. The other stores below are design only.
+> **As implemented:** only `useAuthStore` (`store/auth.store.ts`, user + `isAuthenticated` only, persisted to `localStorage`; the tokens are httpOnly cookies) and `useWorkspaceStore` (`store/workspace.store.ts`). Server data (documents, tasks, sessions) is fetched with TanStack React Query. The other stores below are design only.
 
 ```javascript
 useAuthStore         // currentUser, tokens, login(), logout()

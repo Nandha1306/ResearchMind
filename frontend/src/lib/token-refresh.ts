@@ -1,65 +1,62 @@
 /**
- * Access-token refresh coordination (P1-A12).
+ * Session renewal coordination (P1-A12), for httpOnly-cookie sessions.
+ *
+ * The tokens live in httpOnly cookies the page cannot read: renewing the
+ * session is a credentialed `POST /auth/refresh`, whose answer sets new
+ * cookies. Every tab shares those cookies, so there is no token to hand
+ * around; what has to be coordinated is WHEN to renew.
  *
  * Framework-free on purpose (no store, axios or React imports): the axios
- * interceptor, the SSE client and sign-out all share ONE coordinator, and the
- * logic can be unit-tested with fakes.
+ * interceptor, the SSE client, the chat socket and sign-out all share ONE
+ * coordinator, and the logic can be unit-tested with fakes.
  *
  * Guarantees:
- *  - Single flight: concurrent 401s (axios and SSE alike) share one refresh
- *    request. Refresh tokens rotate on every use (auth-service, P1-A11), so a
- *    second concurrent refresh with the same token would be rejected.
- *  - No redundant refresh: a request that failed with an access token that has
- *    since been replaced simply retries with the current one.
- *  - Cross-tab safety: refreshes are serialised across tabs (Web Locks when
- *    available), and a tab that finds a newer token saved by another tab
- *    adopts it instead of spending its own stale refresh token.
+ *  - Single flight: concurrent 401s (axios, SSE, socket) share one refresh
+ *    request. Refresh tokens rotate on every use (auth-service, P1-A11).
+ *  - No redundant refresh: a request that failed BEFORE a renewal finished
+ *    (in this tab or another: a shared "renewed at" mark in storage) simply
+ *    retries; the cookies are already new.
+ *  - Cross-tab safety: renewals are serialised across tabs (Web Locks when
+ *    available). Without locks, a tab whose refresh is rejected because
+ *    another tab renewed a moment earlier waits briefly for that tab's mark
+ *    instead of ending the session.
  *  - Truthful failure: only an authentication rejection (401/403) from the
  *    refresh endpoint ends the session. A network error or 5xx keeps it, so a
  *    blip does not sign the user out.
- *  - Sign-out safety: a refresh that completes after the session changed
- *    (sign-out / another sign-in) never writes its tokens back.
+ *  - Sign-out safety: a renewal that completes after the session changed
+ *    (sign-out, another sign-in) is revoked straight away, so its new cookies
+ *    cannot outlive the sign-out.
  */
 
 export interface SessionSnapshot {
-  accessToken: string | null;
-  refreshToken: string | null;
+  isAuthenticated: boolean;
   sessionId: number;
   userId: string | null;
 }
 
-export interface PersistedTokens {
-  accessToken: string | null;
-  refreshToken: string | null;
-  userId: string | null;
-}
-
-export interface RefreshResult {
-  accessToken: string;
-  refreshToken?: string;
-}
-
-export interface TokenRefreshDeps {
+export interface SessionRefreshDeps {
   getSession(): SessionSnapshot;
-  /** The tokens as last saved by ANY tab (localStorage), or null. */
-  readPersistedTokens(): PersistedTokens | null;
-  setTokens(accessToken: string, refreshToken: string): void;
-  /** POST /auth/refresh. Must reject with an error carrying `status` for HTTP failures. */
-  requestRefresh(refreshToken: string): Promise<RefreshResult>;
+  /** When the session was last renewed by ANY tab (ms since epoch), 0 if unknown. */
+  readLastRenewedAt(): number;
+  /** Record a successful renewal so other tabs (and later 401s) can see it. */
+  markRenewed(at: number): void;
+  /** POST /auth/refresh with credentials. Must reject with an error carrying `status` for HTTP failures. */
+  requestRefresh(): Promise<void>;
   /** Tear the client session down (clearClientSession). */
   endSession(): void;
-  /** Best effort: revoke tokens issued to a session that has since ended. */
-  revokeRefreshToken?(refreshToken: string, accessToken: string): void;
+  /** Best effort: POST /auth/logout, which revokes the refresh cookie and clears both cookies. */
+  revokeSession?(): void;
   /** Run `fn` exclusively across tabs; defaults to running it directly. */
   withExclusiveLock?<T>(fn: () => Promise<T>): Promise<T>;
   /**
-   * After a rejected refresh, how long to keep checking storage for tokens
-   * another tab is about to save (it may have spent the same refresh token a
+   * After a rejected refresh, how long to keep checking for a renewal another
+   * tab is about to record (it may have rotated the same refresh cookie a
    * moment earlier). Matters where Web Locks are unavailable. Default 1500 ms.
    */
   raceWaitMs?: number;
   /** Injectable for tests. */
   sleep?(ms: number): Promise<void>;
+  now?(): number;
 }
 
 /** The session is over (refresh token invalid, expired, revoked or reused). */
@@ -91,34 +88,15 @@ const isAuthRejection = (error: unknown) => {
   return status === 401 || status === 403;
 };
 
-export const createTokenRefreshCoordinator = (deps: TokenRefreshDeps) => {
-  let inFlight: Promise<string> | null = null;
+export const createSessionRefreshCoordinator = (deps: SessionRefreshDeps) => {
+  let inFlight: Promise<void> | null = null;
   const withLock = deps.withExclusiveLock ?? (<T>(fn: () => Promise<T>) => fn());
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = deps.now ?? (() => Date.now());
   const raceWaitMs = deps.raceWaitMs ?? 1500;
   const RACE_POLL_MS = 250;
 
-  /**
-   * Another tab may have rotated the tokens: if storage holds a different
-   * refresh token for the same user, adopt it. Returns the access token.
-   */
-  const adoptTokensFromAnotherTab = (startSessionId: number): string | null => {
-    const current = deps.getSession();
-    if (current.sessionId !== startSessionId) return null;
-
-    const persisted = deps.readPersistedTokens();
-    if (
-      persisted?.accessToken &&
-      persisted.refreshToken &&
-      persisted.refreshToken !== current.refreshToken &&
-      persisted.userId !== null &&
-      persisted.userId === current.userId
-    ) {
-      deps.setTokens(persisted.accessToken, persisted.refreshToken);
-      return persisted.accessToken;
-    }
-    return null;
-  };
+  const renewedSince = (time: number) => deps.readLastRenewedAt() > time;
 
   const endSessionIfStill = (startSessionId: number) => {
     if (deps.getSession().sessionId === startSessionId) {
@@ -126,100 +104,78 @@ export const createTokenRefreshCoordinator = (deps: TokenRefreshDeps) => {
     }
   };
 
-  const runRefresh = async (failedAccessToken: string | null | undefined): Promise<string> => {
+  const runRefresh = async (sentAt: number): Promise<void> => {
     const start = deps.getSession();
-
-    // The request failed with a token that has already been replaced (by a
-    // refresh that finished meanwhile): retry with the current one.
-    if (failedAccessToken && start.accessToken && start.accessToken !== failedAccessToken) {
-      return start.accessToken;
+    if (!start.isAuthenticated) {
+      throw new SessionExpiredError();
     }
 
-    return withLock(async () => {
-      // While waiting for the lock another tab may have refreshed.
-      const adopted = adoptTokensFromAnotherTab(start.sessionId);
-      if (adopted) return adopted;
+    // The failed request went out before a renewal finished: its cookies were
+    // old, the browser now holds new ones. Just retry.
+    if (renewedSince(sentAt)) return;
 
-      const session = deps.getSession();
-      if (session.sessionId !== start.sessionId) {
+    return withLock(async () => {
+      if (deps.getSession().sessionId !== start.sessionId) {
         throw new SessionExpiredError("Your session changed. Please try again.");
       }
-      // Tokens already replaced in memory while waiting (e.g. adopted from
-      // another tab's storage event): no need to rotate again.
-      if (session.accessToken && session.accessToken !== start.accessToken) {
-        return session.accessToken;
-      }
-      if (!session.refreshToken) {
-        endSessionIfStill(start.sessionId);
-        throw new SessionExpiredError();
-      }
+      // Another tab renewed while this one waited for the lock.
+      if (renewedSince(sentAt)) return;
 
-      let result: RefreshResult;
       try {
-        result = await deps.requestRefresh(session.refreshToken);
+        await deps.requestRefresh();
       } catch (error) {
         if (!isAuthRejection(error)) {
           throw new RefreshUnavailableError();
         }
-        // Rejected: possibly because another tab spent the same token a moment
-        // earlier (without Web Locks the server answers this tab's copy with
-        // 401 "already used"). That tab saves its rotated tokens to storage as
-        // soon as its own response lands -- wait briefly for them before
-        // concluding the session is over.
+        // Rejected: possibly because another tab rotated the same refresh
+        // cookie a moment earlier (without Web Locks the server answers this
+        // tab's copy with 401 "already used"). That tab records its renewal as
+        // soon as its response lands: wait briefly for it before concluding
+        // the session is over.
         for (let waited = 0; ; waited += RACE_POLL_MS) {
-          // The cross-tab listener may already have copied them into this
-          // tab's memory (storage event), or they are still only in storage.
-          const current = deps.getSession();
-          if (
-            current.sessionId === start.sessionId &&
-            current.accessToken &&
-            current.refreshToken &&
-            current.refreshToken !== session.refreshToken
-          ) {
-            return current.accessToken;
+          if (deps.getSession().sessionId !== start.sessionId) {
+            throw new SessionExpiredError("Your session changed. Please try again.");
           }
-          const adoptedAfterRace = adoptTokensFromAnotherTab(start.sessionId);
-          if (adoptedAfterRace) return adoptedAfterRace;
+          if (renewedSince(sentAt)) return;
           if (waited >= raceWaitMs) break;
           await sleep(RACE_POLL_MS);
         }
 
         endSessionIfStill(start.sessionId);
+        // The refresh cookie is dead; clear whatever cookies are left (the
+        // access cookie could still be valid for a few minutes).
+        deps.revokeSession?.();
         throw new SessionExpiredError();
       }
-
-      const newRefreshToken = result.refreshToken ?? session.refreshToken;
 
       // Signed out (or into another account) while the request was on the
       // wire: never resurrect the old session. Revoke what was just issued.
       if (deps.getSession().sessionId !== start.sessionId) {
-        if (result.refreshToken) {
-          deps.revokeRefreshToken?.(result.refreshToken, result.accessToken);
-        }
+        deps.revokeSession?.();
         throw new SessionExpiredError("Your session changed. Please try again.");
       }
 
-      deps.setTokens(result.accessToken, newRefreshToken);
-      return result.accessToken;
+      deps.markRenewed(now());
     });
   };
 
   return {
     /**
-     * Get a renewed access token. `failedAccessToken` is the token the failed
-     * request carried (if any). Rejects with SessionExpiredError (session
-     * ended) or RefreshUnavailableError (try again later, session kept).
+     * Renew the session cookies. `sentAt` is when the failed request was sent
+     * (default: now); a renewal that finished after it is reused instead of
+     * repeated. Rejects with SessionExpiredError (session ended) or
+     * RefreshUnavailableError (try again later, session kept).
      */
-    refreshAccessToken(failedAccessToken?: string | null): Promise<string> {
+    refreshSession(sentAt?: number): Promise<void> {
       if (!inFlight) {
-        inFlight = runRefresh(failedAccessToken).finally(() => {
+        inFlight = runRefresh(sentAt ?? now()).finally(() => {
           inFlight = null;
         });
       }
       return inFlight;
     },
 
-    /** Resolves once any refresh in progress has settled (success or not). */
+    /** Resolves once any renewal in progress has settled (success or not). */
     async waitForPendingRefresh(): Promise<void> {
       if (inFlight) {
         await inFlight.catch(() => undefined);
@@ -228,43 +184,41 @@ export const createTokenRefreshCoordinator = (deps: TokenRefreshDeps) => {
   };
 };
 
-export type TokenRefreshCoordinator = ReturnType<typeof createTokenRefreshCoordinator>;
+export type SessionRefreshCoordinator = ReturnType<typeof createSessionRefreshCoordinator>;
+
+/** The persisted part of the auth store as another tab sees it. No tokens: those are httpOnly cookies. */
+export interface PersistedAuth {
+  isAuthenticated: boolean;
+  userId: string | null;
+}
 
 /**
  * What a change to the persisted auth entry made by ANOTHER tab means for this
- * tab (window `storage` event).
- *  - "adopt":      same user, rotated tokens -> take them over
- *  - "signed-out": the other tab signed out -> end this session too
- *  - "reload":     a different account signed in -> reload to start clean
+ * tab (window `storage` event). All tabs share one set of cookies, so:
+ *  - "signed-out": the other tab signed out (cookies cleared) -> end here too
+ *  - "reload":     an account signed in (the cookies now belong to it) -> reload
  *  - "ignore":     nothing relevant changed
  */
 export const decideCrossTabAuthChange = (
-  current: { isAuthenticated: boolean; userId: string | null; refreshToken: string | null },
-  persisted: PersistedTokens & { isAuthenticated: boolean } | null
-): "adopt" | "signed-out" | "reload" | "ignore" => {
-  if (!persisted || !persisted.isAuthenticated || !persisted.refreshToken) {
+  current: { isAuthenticated: boolean; userId: string | null },
+  persisted: PersistedAuth | null
+): "signed-out" | "reload" | "ignore" => {
+  if (!persisted || !persisted.isAuthenticated) {
     return current.isAuthenticated ? "signed-out" : "ignore";
   }
   if (!current.isAuthenticated) {
     return "reload";
   }
-  if (persisted.userId !== current.userId) {
-    return "reload";
-  }
-  return persisted.refreshToken !== current.refreshToken ? "adopt" : "ignore";
+  return persisted.userId !== current.userId ? "reload" : "ignore";
 };
 
 /** Parse the zustand-persist auth entry ("researchmind-auth"). */
-export const parsePersistedAuth = (
-  raw: string | null
-): (PersistedTokens & { isAuthenticated: boolean }) | null => {
+export const parsePersistedAuth = (raw: string | null): PersistedAuth | null => {
   if (!raw) return null;
   try {
     const state = JSON.parse(raw)?.state;
     if (!state || typeof state !== "object") return null;
     return {
-      accessToken: typeof state.accessToken === "string" ? state.accessToken : null,
-      refreshToken: typeof state.refreshToken === "string" ? state.refreshToken : null,
       userId: typeof state.user?.id === "string" ? state.user.id : null,
       isAuthenticated: state.isAuthenticated === true,
     };
@@ -273,43 +227,29 @@ export const parsePersistedAuth = (
   }
 };
 
+/** Parse the shared "renewed at" mark (ms since epoch); 0 when missing or malformed. */
+export const parseRenewedAt = (raw: string | null): number => {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+};
+
 export interface RevokeDeps {
-  /** Resolves once a refresh in progress (if any) has settled. */
+  /** Resolves once a renewal in progress (if any) has settled. */
   waitForPendingRefresh(): Promise<void>;
-  getTokens(): { accessToken: string | null; refreshToken: string | null };
-  /** POST /auth/logout for this refresh token, without automatic refresh. */
-  logout(refreshToken: string): Promise<unknown>;
-  refreshAccessToken(failedAccessToken: string | null): Promise<string>;
+  /** POST /auth/logout with credentials, without automatic refresh. */
+  logout(): Promise<unknown>;
 }
 
 /**
- * Revoke the CURRENT refresh token server-side (sign-out). Never throws;
- * resolves true when the server confirmed the revocation.
- *
- * The logout endpoint needs a valid access token. If it has expired, the
- * session is renewed first and the refresh token issued by that renewal is the
- * one revoked -- revoking the pre-renewal token would leave the new one valid
- * (ISS-040). A refresh already in flight is awaited for the same reason.
+ * Sign-out on the server: revoke the refresh cookie and clear both cookies.
+ * Never throws; resolves true when the server confirmed it. A renewal in
+ * flight is awaited first, so the cookies it sets are the ones cleared. No
+ * access token is needed (auth-service reads the refresh cookie).
  */
-export const revokeCurrentRefreshToken = async (deps: RevokeDeps): Promise<boolean> => {
+export const revokeCurrentSession = async (deps: RevokeDeps): Promise<boolean> => {
   try {
     await deps.waitForPendingRefresh();
-
-    const { refreshToken } = deps.getTokens();
-    if (!refreshToken) return false;
-
-    try {
-      await deps.logout(refreshToken);
-      return true;
-    } catch (error) {
-      if (httpStatusOf(error) !== 401) return false;
-    }
-
-    // Access token expired: renew, then revoke the token that is now current.
-    await deps.refreshAccessToken(deps.getTokens().accessToken);
-    const current = deps.getTokens().refreshToken;
-    if (!current) return false;
-    await deps.logout(current);
+    await deps.logout();
     return true;
   } catch {
     return false;

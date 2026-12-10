@@ -27,6 +27,7 @@ import { readGatewayConfig } from "./config/gateway-config";
 import { readBoundedIntEnv } from "../../../packages/shared/config/bounded-env";
 import { notFoundHandler } from "../../../packages/shared/errors/error.middleware";
 import { createChatSocketUpgrade } from "./realtime/chat-socket-proxy";
+import { createCrossSiteWriteGuard, sessionCookieToBearer } from "./middlewares/session-cookie.middleware";
 
 const app = express();
 
@@ -82,11 +83,19 @@ app.use(rejectNonCanonicalPaths);
 app.use(assignRequestId);
 
 // SEC-015: an allow-list, never "*"; a disallowed origin gets no CORS headers.
-app.use(cors({ origin: (origin, callback) => callback(null, isAllowedOrigin(origin)) }));
+// `credentials: true` lets the allowed app send and receive the httpOnly
+// session cookies; it is only safe because the origin is never "*".
+app.use(cors({ origin: (origin, callback) => callback(null, isAllowedOrigin(origin)), credentials: true }));
 // Helmet's default Content-Security-Policy (SEC-008). Swagger UI serves its
 // scripts as files, so /api-docs works under it.
 app.use(helmet());
 app.use(morgan(ACCESS_LOG_FORMAT));
+
+// httpOnly-cookie sessions: state-changing requests must come from an allowed
+// site (CSRF), then the access cookie becomes the Bearer header every later
+// middleware and service already reads (middlewares/session-cookie.middleware.ts).
+app.use(createCrossSiteWriteGuard(isAllowedOrigin));
+app.use(sessionCookieToBearer);
 
 if (API_DOCS_ENABLED) {
   app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
@@ -172,6 +181,13 @@ const stripClientInternalHeaders = (proxyReq: any) => {
   for (const name of CLIENT_HEADERS_NEVER_FORWARDED) proxyReq.removeHeader(name);
 };
 
+/*
+ * The session cookies go to auth-service only (it reads the refresh cookie on
+ * refresh and sign-out). Every other service gets the access token as the
+ * Bearer header set by sessionCookieToBearer, and no cookies at all.
+ */
+const AUTH_PREFIX = "/api/auth";
+
 /** One proxy per service prefix, all with the same error and timeout handling. */
 const proxyTo = (
   prefix: string,
@@ -187,6 +203,7 @@ const proxyTo = (
       // Composed for every proxy, the AI/SSE one included.
       proxyReq: (proxyReq: any, req: any) => {
         stripClientInternalHeaders(proxyReq);
+        if (prefix !== AUTH_PREFIX) proxyReq.removeHeader("cookie");
         applyUpstreamIdleTimeout(proxyReq, req);
       },
       // Composed, not replaced: every upstream is stripped, and the AI proxy
@@ -217,7 +234,7 @@ app.post("/api/auth/register", registerRateLimiter);
 // every user shares the proxy's bucket.
 app.use("/api/auth", authApiRateLimiter);
 
-app.use(proxyTo("/api/auth", process.env.AUTH_SERVICE_URL || "http://localhost:5001"));
+app.use(proxyTo(AUTH_PREFIX, process.env.AUTH_SERVICE_URL || "http://localhost:5001"));
 
 app.use("/api/workspaces", authenticate, apiRateLimiter);
 app.use(proxyTo("/api/workspaces", process.env.WORKSPACE_SERVICE_URL || "http://localhost:5002"));

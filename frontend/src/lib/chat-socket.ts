@@ -8,10 +8,13 @@ import type { ChatAck, ChatConnectionState } from "../types/chat.types";
  * against a real Socket.IO server (tests/client-chat-socket.test.ts).
  *
  * - WebSocket only, through the gateway, path /socket.io.
- * - The access token is read again on every connection attempt.
+ * - In the web app the access token is the httpOnly session cookie, which the
+ *   browser sends with the WebSocket handshake (the gateway passes it on to
+ *   chat-service); the page never sees it. Non-browser callers (tests) may
+ *   pass `getToken` instead, read again on every connection attempt.
  * - A refused token (`connect_error` "Invalid or expired access token") or
- *   the server's `session:expired` renews the token (the shared refresh
- *   coordinator) and connects again. The server does not reconnect such
+ *   the server's `session:expired` renews the session (the shared refresh
+ *   coordinator, which sets new cookies) and connects again. The server does not reconnect such
  *   sockets by itself, so this does; at most twice in a row without a
  *   successful connection, so a token the server keeps refusing cannot loop.
  * - "Too many open connections" is final: nothing is retried.
@@ -32,13 +35,17 @@ const MAX_RENEWALS_IN_A_ROW = 2;
 
 export interface ChatSocketOptions {
   url: string;
-  /** The current access token (read on every connection attempt). */
-  getToken: () => string | null;
   /**
-   * A fresh access token, given the one that was refused. Rejects when the
-   * session is over (the app then signs out) or the server is unreachable.
+   * Optional explicit access token, read on every connection attempt (tests,
+   * non-browser clients). Without it the session cookie authenticates.
    */
-  renewToken: (rejected: string | null) => Promise<string>;
+  getToken?: () => string | null;
+  /**
+   * Renew the session, given when the refused connection attempt started (a
+   * renewal finished after that is reused). Rejects when the session is over
+   * (the app then signs out) or the server is unreachable.
+   */
+  renewSession: (attemptStartedAt: number) => Promise<void>;
   onConnectionChange: (state: ChatConnectionState) => void;
   /** After every successful (re)connection; `reconnected` is false the first time. */
   onConnected: (reconnected: boolean) => void;
@@ -56,7 +63,7 @@ export interface ChatSocket {
 }
 
 export const openChatSocket = (options: ChatSocketOptions): ChatSocket => {
-  let lastToken: string | null = null;
+  let lastAttemptAt = 0;
   let renewalsInARow = 0;
   let closed = false;
   let connectedBefore = false;
@@ -69,9 +76,12 @@ export const openChatSocket = (options: ChatSocketOptions): ChatSocket => {
     reconnection: true,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 10_000,
+    // Sends the session cookie with the handshake (same-site; see §5d).
+    withCredentials: true,
     auth: (cb) => {
-      lastToken = options.getToken();
-      cb({ token: lastToken ?? "" });
+      lastAttemptAt = Date.now();
+      const token = options.getToken?.();
+      cb(token ? { token } : {});
     },
   });
 
@@ -85,7 +95,7 @@ export const openChatSocket = (options: ChatSocketOptions): ChatSocket => {
     renewalsInARow++;
     options.onConnectionChange("reconnecting");
     try {
-      await options.renewToken(lastToken);
+      await options.renewSession(lastAttemptAt);
     } catch (error) {
       if (closed) return;
       // Session over: the refresh coordinator has already signed the user out.

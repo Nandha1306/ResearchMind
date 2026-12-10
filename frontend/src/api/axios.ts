@@ -3,8 +3,8 @@ import { useAuthStore } from "../store/auth.store";
 import { clearClientSession } from "../lib/session";
 import { attachAuthInterceptors } from "./auth-interceptors";
 import {
-  createTokenRefreshCoordinator,
-  parsePersistedAuth,
+  createSessionRefreshCoordinator,
+  parseRenewedAt,
   RefreshUnavailableError,
   SessionExpiredError,
 } from "../lib/token-refresh";
@@ -15,99 +15,90 @@ export const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/a
 
 declare module "axios" {
   interface AxiosRequestConfig {
-    /** Do not attempt a token refresh when this request returns 401. */
+    /** Do not attempt a session renewal when this request returns 401. */
     skipAuthRefresh?: boolean;
-    /** Internal: this request has already been retried after a refresh. */
+    /** Internal: this request has already been retried after a renewal. */
     _retry?: boolean;
+    /** Internal: when the request was sent (ms), for renewal de-duplication. */
+    authSentAt?: number;
   }
 }
 
-/** Key under which zustand persists the auth store (see auth.store.ts). */
+/** Key under which zustand persists the auth store (see auth.store.ts). No tokens are stored. */
 export const AUTH_STORAGE_KEY = "researchmind-auth";
 
+/** When any tab last renewed the session (ms since epoch). Not a secret: just a timestamp. */
+export const SESSION_RENEWED_KEY = "researchmind-session-renewed-at";
+
+/*
+ * httpOnly-cookie sessions: the gateway reads the session from cookies, so
+ * every request goes with credentials. The tokens are never visible here.
+ */
 const axiosInstance = axios.create({
   baseURL: API_URL,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
-/**
- * Best-effort server-side revocation of a refresh token, using the matching
- * access token (the logout endpoint requires one). Never throws.
- */
-export const revokeTokensQuietly = (refreshToken: string, accessToken: string): void => {
-  void axios
-    .post(
-      `${API_URL}/auth/logout`,
-      { refreshToken },
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    )
-    .catch(() => undefined);
+/** Best-effort server sign-out: revoke the refresh cookie and clear both cookies. Never throws. */
+export const revokeSessionQuietly = (): void => {
+  void axios.post(`${API_URL}/auth/logout`, undefined, { withCredentials: true }).catch(() => undefined);
 };
 
-/** One refresh coordinator for axios, the SSE client and sign-out (P1-A12). */
-export const tokenRefresh = createTokenRefreshCoordinator({
+let lastRenewedInMemory = 0;
+
+/** One renewal coordinator for axios, the SSE client, the chat socket and sign-out (P1-A12). */
+export const tokenRefresh = createSessionRefreshCoordinator({
   getSession: () => {
     const state = useAuthStore.getState();
     return {
-      accessToken: state.accessToken,
-      refreshToken: state.refreshToken,
+      isAuthenticated: state.isAuthenticated,
       sessionId: state.sessionId,
       userId: state.user?.id ?? null,
     };
   },
-  readPersistedTokens: () => {
+  readLastRenewedAt: () => {
+    let stored = 0;
     try {
-      return parsePersistedAuth(localStorage.getItem(AUTH_STORAGE_KEY));
+      stored = parseRenewedAt(localStorage.getItem(SESSION_RENEWED_KEY));
     } catch {
-      return null;
+      // Storage unavailable: this tab's own mark still works.
+    }
+    return Math.max(stored, lastRenewedInMemory);
+  },
+  markRenewed: (at) => {
+    lastRenewedInMemory = Math.max(lastRenewedInMemory, at);
+    try {
+      localStorage.setItem(SESSION_RENEWED_KEY, String(at));
+    } catch {
+      // Storage unavailable: other tabs fall back to Web Locks and the race wait.
     }
   },
-  setTokens: (accessToken, refreshToken) =>
-    useAuthStore.getState().setTokens(accessToken, refreshToken),
-  requestRefresh: async (refreshToken) => {
+  requestRefresh: async () => {
     // Plain axios (no interceptors): a 401 here must not recurse.
-    const response = await axios.post(`${API_URL}/auth/refresh`, { refreshToken });
-    return {
-      accessToken: response.data.data.accessToken,
-      refreshToken: response.data.data.refreshToken,
-    };
+    await axios.post(`${API_URL}/auth/refresh`, undefined, { withCredentials: true });
   },
   endSession: clearClientSession,
-  // Tokens issued to a session that ended while the refresh was on the wire:
-  // revoke them server-side so they cannot outlive the sign-out.
-  revokeRefreshToken: (refreshToken, accessToken) =>
-    revokeTokensQuietly(refreshToken, accessToken),
+  revokeSession: revokeSessionQuietly,
   withExclusiveLock: (fn) => {
     const locks = (globalThis.navigator as Navigator | undefined)?.locks;
     return locks ? locks.request("researchmind-token-refresh", fn) : fn();
   },
 });
 
-// Attach the access token; on 401 renew it once (shared coordinator) and retry.
-attachAuthInterceptors(axiosInstance, {
-  getAccessToken: () => useAuthStore.getState().accessToken,
-  coordinator: tokenRefresh,
-});
+// Send cookies; on 401 renew the session once (shared coordinator) and retry.
+attachAuthInterceptors(axiosInstance, { coordinator: tokenRefresh });
 
 /**
- * A valid access token for non-axios requests (the SSE stream).
- * `forceRefresh` renews it; pass the token that was rejected so a refresh that
+ * Renew the session for non-axios requests (the SSE streams, the chat
+ * socket). `sentAt` is when the rejected request went out, so a renewal that
  * already happened elsewhere is reused instead of repeated.
  */
-export const ensureFreshToken = async (
-  forceRefresh = false,
-  rejectedAccessToken?: string | null
-): Promise<string> => {
-  const { accessToken } = useAuthStore.getState();
-
-  if (accessToken && !forceRefresh) {
-    return accessToken;
-  }
-
+export const renewSession = async (sentAt?: number): Promise<void> => {
   try {
-    return await tokenRefresh.refreshAccessToken(rejectedAccessToken ?? accessToken);
+    await tokenRefresh.refreshSession(sentAt);
   } catch (error) {
     if (error instanceof RefreshUnavailableError) {
       throw error;

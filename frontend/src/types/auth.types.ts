@@ -4,10 +4,9 @@ export interface User {
   email: string;
 }
 
+/** Sign-in and registration answer with the user; the tokens arrive as httpOnly cookies. */
 export interface AuthData {
   user: User;
-  accessToken: string;
-  refreshToken: string;
 }
 
 export interface AuthResponse {
