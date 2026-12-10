@@ -17,6 +17,18 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT"
+      },
+      "AccessCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "rm_access",
+        "description": "httpOnly session cookie holding the access token (set by login, register and refresh; the gateway turns it into a Bearer header)"
+      },
+      "RefreshCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "rm_refresh",
+        "description": "httpOnly session cookie holding the refresh token (Path=/api/auth)"
       }
     },
     "schemas": {
@@ -53,16 +65,6 @@
             "type": "string",
             "format": "password",
             "example": "password123"
-          }
-        }
-      },
-      "RefreshDto": {
-        "type": "object",
-        "required": ["refreshToken"],
-        "properties": {
-          "refreshToken": {
-            "type": "string",
-            "example": "eyJhbGciOiJIUzI1NiIsIn..."
           }
         }
       },
@@ -532,7 +534,7 @@
     },
     "/api/auth/login": {
       "post": {
-        "summary": "Login user and return JWT tokens",
+        "summary": "Sign in: returns the user and sets the rm_access and rm_refresh httpOnly cookies (no token in the body)",
         "tags": ["Authentication"],
         "requestBody": {
           "required": true,
@@ -556,24 +558,22 @@
     },
     "/api/auth/refresh": {
       "post": {
-        "summary": "Generate a new access token using refresh token",
+        "summary": "Rotate the session: reads the rm_refresh cookie, sets new rm_access and rm_refresh cookies (no body, no token in the response)",
         "tags": ["Authentication"],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RefreshDto"
-              }
-            }
+        "security": [
+          {
+            "RefreshCookie": []
           }
-        },
+        ],
         "responses": {
           "200": {
-            "description": "Token refreshed successfully"
+            "description": "Session renewed; new cookies set"
           },
           "401": {
-            "description": "Invalid refresh token"
+            "description": "Missing, invalid, expired, revoked or already used refresh cookie (no cookie is changed)"
+          },
+          "403": {
+            "description": "The request did not come from an allowed site (CSRF guard)"
           }
         }
       }
@@ -583,6 +583,9 @@
         "summary": "Get currently logged in user profile",
         "tags": ["Authentication"],
         "security": [
+          {
+            "AccessCookie": []
+          },
           {
             "BearerAuth": []
           }
@@ -599,24 +602,20 @@
     },
     "/api/auth/logout": {
       "post": {
-        "summary": "Revoke refresh token and logout user",
+        "summary": "Sign out: revokes the refresh token in the rm_refresh cookie and clears both cookies (no access token needed)",
         "tags": ["Authentication"],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RefreshDto"
-              }
-            }
-          }
-        },
+        "security": [
+          {
+            "RefreshCookie": []
+          },
+          {}
+        ],
         "responses": {
           "200": {
-            "description": "Logged out successfully"
+            "description": "Signed out; cookies cleared (same answer whether or not anything was revoked)"
           },
-          "400": {
-            "description": "Logout failed"
+          "403": {
+            "description": "The request did not come from an allowed site (CSRF guard)"
           }
         }
       }
