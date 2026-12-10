@@ -2,11 +2,11 @@ import { useAuthStore } from "../store/auth.store";
 import { useWorkspaceStore } from "../store/workspace.store";
 import { queryClient } from "./queryClient";
 import { authApi } from "../api/auth.api";
-import { AUTH_STORAGE_KEY, revokeTokensQuietly, tokenRefresh } from "../api/axios";
+import { AUTH_STORAGE_KEY, tokenRefresh } from "../api/axios";
 import {
   decideCrossTabAuthChange,
   parsePersistedAuth,
-  revokeCurrentRefreshToken,
+  revokeCurrentSession,
 } from "./token-refresh";
 
 /**
@@ -53,11 +53,12 @@ let signOutInFlight = false;
 /**
  * Full application sign-out.
  *
- * Revokes the CURRENT refresh token server-side on a best-effort basis (see
- * revokeCurrentRefreshToken: an expired access token is renewed first, so the
- * newest refresh token is the one revoked), then clears client state
- * unconditionally. A failed revocation must never leave the user stranded
- * inside the authenticated app; the caller is told whether it succeeded.
+ * Asks the server to revoke the refresh cookie and clear both session
+ * cookies (best effort; see revokeCurrentSession: a renewal in flight is
+ * awaited first, so its cookies are the ones cleared), then clears client
+ * state unconditionally. A failed revocation must never leave the user
+ * stranded inside the authenticated app; the caller is told whether it
+ * succeeded.
  */
 export const signOutClientSession = async (): Promise<{ revoked: boolean }> => {
   if (signOutInFlight) {
@@ -66,14 +67,9 @@ export const signOutClientSession = async (): Promise<{ revoked: boolean }> => {
   signOutInFlight = true;
 
   try {
-    const revoked = await revokeCurrentRefreshToken({
+    const revoked = await revokeCurrentSession({
       waitForPendingRefresh: () => tokenRefresh.waitForPendingRefresh(),
-      getTokens: () => {
-        const { accessToken, refreshToken } = useAuthStore.getState();
-        return { accessToken, refreshToken };
-      },
-      logout: (refreshToken) => authApi.logout(refreshToken),
-      refreshAccessToken: (failed) => tokenRefresh.refreshAccessToken(failed),
+      logout: () => authApi.logout(),
     });
     return { revoked };
   } finally {
@@ -85,10 +81,11 @@ export const signOutClientSession = async (): Promise<{ revoked: boolean }> => {
 let crossTabSyncInstalled = false;
 
 /**
- * Keep this tab's session consistent with other tabs (P1-A12): adopt tokens
- * another tab rotated (so this tab never spends a stale refresh token), end
- * the session when another tab signs out, and reload when another account
- * signs in. Call once at startup.
+ * Keep this tab's session consistent with other tabs (P1-A12). All tabs
+ * share one set of session cookies, so: end the session here when another
+ * tab signs out (it has already cleared the cookies), and reload when an
+ * account signs in elsewhere (the cookies now belong to it). Call once at
+ * startup.
  */
 export const installCrossTabSessionSync = (): void => {
   if (crossTabSyncInstalled || typeof window === "undefined") return;
@@ -105,23 +102,14 @@ export const installCrossTabSessionSync = (): void => {
       {
         isAuthenticated: state.isAuthenticated,
         userId: state.user?.id ?? null,
-        refreshToken: state.refreshToken,
       },
       persisted
     );
 
-    if (action === "adopt" && persisted?.accessToken && persisted.refreshToken) {
-      state.setTokens(persisted.accessToken, persisted.refreshToken);
-    } else if (action === "signed-out") {
-      // Another tab signed out. This tab may hold a newer refresh token than
-      // the one that tab revoked (e.g. it rotated it a moment ago), so revoke
-      // the token held here too. Clearing first also discards (and revokes)
-      // the result of any refresh still in flight in this tab.
-      const { accessToken, refreshToken } = state;
+    if (action === "signed-out") {
+      // Clearing bumps the session counter, so a renewal still in flight in
+      // this tab revokes the cookies it would set (see token-refresh.ts).
       clearClientSession();
-      if (accessToken && refreshToken) {
-        revokeTokensQuietly(refreshToken, accessToken);
-      }
     } else if (action === "reload") {
       window.location.reload();
     }

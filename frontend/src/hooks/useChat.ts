@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import * as chatApi from "../api/chat.api";
-import { API_URL, ensureFreshToken } from "../api/axios";
+import { API_URL, renewSession } from "../api/axios";
 import { openChatSocket, type ChatSocket } from "../lib/chat-socket";
 import { messageBodyError } from "../lib/validations/chat.schema";
 import { useAuthStore } from "../store/auth.store";
@@ -119,8 +119,7 @@ export const useChat = (workspaceId: string | undefined) => {
     if (!workspaceId) return;
     const chat = openChatSocket({
       url: chatSocketUrl(API_URL, window.location.origin),
-      getToken: () => useAuthStore.getState().accessToken,
-      renewToken: (rejected) => ensureFreshToken(true, rejected),
+      renewSession: (attemptStartedAt) => renewSession(attemptStartedAt),
       onConnectionChange: (connection) => dispatch({ type: "connectionChanged", connection }),
       onFatal: (notice) => dispatch({ type: "noticeSet", notice }),
       onConnected: (reconnected) => {

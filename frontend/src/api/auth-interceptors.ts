@@ -1,38 +1,38 @@
 import type { AxiosInstance } from "axios";
 import {
   RefreshUnavailableError,
-  type TokenRefreshCoordinator,
+  type SessionRefreshCoordinator,
 } from "../lib/token-refresh";
 
 /**
- * Endpoints whose 401 means "wrong credentials / invalid token", never
- * "access token expired": refreshing for them is pointless or harmful.
+ * Endpoints whose 401 means "wrong credentials / no session", never "access
+ * token expired": refreshing for them is pointless or harmful.
  */
-export const NO_REFRESH_PATHS = ["/auth/login", "/auth/register", "/auth/refresh"];
+export const NO_REFRESH_PATHS = ["/auth/login", "/auth/register", "/auth/refresh", "/auth/logout"];
 
 const isNoRefreshPath = (url: string | undefined) =>
   Boolean(url && NO_REFRESH_PATHS.some((path) => url.endsWith(path)));
 
-const bearerOf = (header: unknown): string | null =>
-  typeof header === "string" && header.startsWith("Bearer ") ? header.slice(7) : null;
-
 /**
- * Attach the access token to every request, and on a 401 renew it once
- * through the shared coordinator and retry (P1-A12). Kept separate from the
- * axios instance setup so it can be tested with a fake adapter.
+ * httpOnly-cookie sessions: every request is sent with credentials (the
+ * browser attaches the session cookies; the page never sees a token). On a
+ * 401 the session is renewed once through the shared coordinator and the
+ * request retried (P1-A12). Kept separate from the axios instance setup so it
+ * can be tested with a fake adapter.
  */
 export const attachAuthInterceptors = (
   instance: AxiosInstance,
   deps: {
-    getAccessToken(): string | null;
-    coordinator: Pick<TokenRefreshCoordinator, "refreshAccessToken">;
+    coordinator: Pick<SessionRefreshCoordinator, "refreshSession">;
+    now?: () => number;
   }
 ) => {
+  const now = deps.now ?? (() => Date.now());
+
   instance.interceptors.request.use((config) => {
-    const token = deps.getAccessToken();
-    if (token && config.headers) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
+    config.withCredentials = true;
+    // When it left: a renewal that finishes after this is reused on a 401.
+    config.authSentAt = now();
     return config;
   });
 
@@ -51,17 +51,14 @@ export const attachAuthInterceptors = (
         return Promise.reject(error);
       }
 
-      // Retried at most once: a 401 after a successful refresh is final, so
+      // Retried at most once: a 401 after a successful renewal is final, so
       // there is no refresh loop.
       originalRequest._retry = true;
 
-      let accessToken: string;
       try {
-        accessToken = await deps.coordinator.refreshAccessToken(
-          bearerOf(originalRequest.headers?.Authorization)
-        );
+        await deps.coordinator.refreshSession(originalRequest.authSentAt);
       } catch (refreshError) {
-        // Temporarily unable to refresh: surface that (the user is still
+        // Temporarily unable to renew: surface that (the user is still
         // signed in). Session over: reject with the original 401, which
         // callers already map to "session expired" (the session is cleared).
         if (refreshError instanceof RefreshUnavailableError) {
@@ -70,7 +67,6 @@ export const attachAuthInterceptors = (
         return Promise.reject(error);
       }
 
-      originalRequest.headers.Authorization = `Bearer ${accessToken}`;
       return instance(originalRequest);
     }
   );
