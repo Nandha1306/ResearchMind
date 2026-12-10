@@ -344,6 +344,7 @@ Presence lives in one chat process (there is no Redis adapter yet). The protocol
   - Private chat groups and direct messages answer `404` to anyone who is not a member, the workspace owner included.
 - **Refresh-token rotation with reuse detection:**
   - Refresh tokens are stored only as SHA-256 hashes, with a TTL index.
+  - Both tokens live in httpOnly cookies (`rm_access`, `rm_refresh`), never in `localStorage` or a response body; the gateway refuses cross-site writes.
   - Each refresh atomically claims the presented token and issues a new pair.
   - Reusing a rotated token revokes every session the user has. The exception is a short grace window for concurrent refreshes, where the second request is only rejected.
   - Token lifetime bounds are enforced at startup.
@@ -471,7 +472,7 @@ The entity fields above are simplified; the Mongoose models in `services/*/src/m
 
 ## API overview
 
-All routes go through the gateway at `http://localhost:5000/api`. Every route except register, login and refresh needs `Authorization: Bearer <accessToken>`.
+All routes go through the gateway at `http://localhost:5000/api`. Every route except register, login, refresh and logout needs an access token: the browser sends it in the httpOnly `rm_access` cookie (set by login), API clients may send `Authorization: Bearer <accessToken>` instead.
 
 **Response envelope:**
 

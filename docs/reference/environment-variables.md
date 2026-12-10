@@ -24,7 +24,7 @@ Every environment variable the code reads, taken from the source on branch `fix/
 | Process | Entrypoint | Variables validated by `assertRequiredSecrets` |
 |---|---|---|
 | api-gateway | `services/api-gateway/src/preflight.ts` (imported first by `server.ts`, Wave 6) | `JWT_ACCESS_SECRET`; then `TRUST_PROXY` and `CORS_ORIGIN` (Wave 6: one `[api-gateway] refusing to start: <VARIABLE> ...` line, exit 1) |
-| auth-service | `services/auth-service/src/preflight.ts` (imported first by `server.ts`, Wave 6) | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SERVICE_TOKEN` (Wave 5); then `assertDistinctSecrets`: the two JWT secrets must differ; then (Wave 6) `ACCESS_TOKEN_EXPIRES` / `REFRESH_TOKEN_EXPIRES` bounds (§2) |
+| auth-service | `services/auth-service/src/preflight.ts` (imported first by `server.ts`, Wave 6) | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SERVICE_TOKEN` (Wave 5); then `assertDistinctSecrets`: the two JWT secrets must differ; then (Wave 6) `ACCESS_TOKEN_EXPIRES` / `REFRESH_TOKEN_EXPIRES` bounds (§2); then `AUTH_COOKIE_SECURE` / `AUTH_COOKIE_SAMESITE` (§2.5) |
 | workspace-service | `services/workspace-service/src/server.ts:12` | `JWT_ACCESS_SECRET`, `INTERNAL_SERVICE_TOKEN` (Wave 5) |
 | document-service | `services/document-service/src/server.ts:10` | `JWT_ACCESS_SECRET`, `INTERNAL_SERVICE_TOKEN` |
 | task-service | `services/task-service/src/server.ts:12` | `JWT_ACCESS_SECRET`, `INTERNAL_SERVICE_TOKEN` (Wave 6, W6-SEC-06) |
@@ -96,6 +96,8 @@ Column key:
 | `LOGIN_THROTTLE_MAX_FAILURES` | auth `src/services/login-throttle.ts` (read on every login) | Failed sign-ins per account (normalised e-mail, known or unknown) that lock it | Optional | `10` | integer `1..1000` | no | Invalid values log a warning once and use the default. |
 | `LOGIN_THROTTLE_WINDOW_MS` | auth `src/services/login-throttle.ts` | Window in which failures add up | Optional | `900000` (15 min) | integer ms `1000..86400000` | no | as above |
 | `LOGIN_THROTTLE_LOCK_MS` | auth `src/services/login-throttle.ts` | How long a locked account answers `429` to every sign-in (no password check) | Optional | `900000` (15 min) | integer ms `1000..86400000` | no | as above |
+| `AUTH_COOKIE_SECURE` | auth `src/config/auth-cookies.ts` (checked at startup by `src/preflight.ts`) | `Secure` attribute of the `rm_access` / `rm_refresh` session cookies | Optional | `true` when `NODE_ENV=production`, else `false` | `true` or `false` | no | Any other value: **auth-service refuses to start** (variable name only). With `false` in production the cookies also travel over plain http. |
+| `AUTH_COOKIE_SAMESITE` | auth `src/config/auth-cookies.ts` (as above) | `SameSite` attribute of both session cookies | Optional | `lax` | `lax`, `strict` or `none`; `none` requires `AUTH_COOKIE_SECURE=true` | no | Invalid, or `none` without Secure: **auth-service refuses to start**. `none` is for an app and API on different sites only and fails in browsers that block third-party cookies (Safari); see [free-tier-plan.md](../deployment/free-tier-plan.md). |
 
 ### 2.6 AI providers (ai-service)
 
@@ -213,7 +215,7 @@ The ai-, auth-, document- and workspace-service examples were annotated in the d
 |---|---|
 | ai-service | `MONGODB_URI` (preferred alternative); the `REVIEW_*` limits other than `REVIEW_RUN_TIMEOUT_MS` (§2.6) |
 | api-gateway | — |
-| auth-service | `LOGIN_THROTTLE_MAX_FAILURES`, `LOGIN_THROTTLE_WINDOW_MS`, `LOGIN_THROTTLE_LOCK_MS` (`REFRESH_REUSE_GRACE_MS` is present, commented out) |
+| auth-service | `LOGIN_THROTTLE_MAX_FAILURES`, `LOGIN_THROTTLE_WINDOW_MS`, `LOGIN_THROTTLE_LOCK_MS`, `NODE_ENV` (`REFRESH_REUSE_GRACE_MS`, `AUTH_COOKIE_SECURE` and `AUTH_COOKIE_SAMESITE` are present, commented out) |
 | chat-service | `MONGODB_URI` (preferred alternative), `NODE_ENV` |
 | document-service | `MONGODB_URI` (preferred alternative) |
 | task-service | `MONGODB_URI` (preferred alternative), `NODE_ENV` |

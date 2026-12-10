@@ -28,7 +28,7 @@ Contents:
 | `/api/tasks` | `TASK_SERVICE_URL`, `http://localhost:5004` | `authenticate` | general |
 | `/api/ai` | `AI_SERVICE_URL`, `http://localhost:5006` | `authenticate` | AI-specific, then general |
 | `/api/chat` (Phase 7) | `CHAT_SERVICE_URL`, `http://localhost:5007` | `authenticate` | `chat-message` on sending, then general |
-| `/socket.io/` WebSocket upgrades only (Phase 7, PR 2) | `CHAT_SERVICE_URL`, `http://localhost:5007` | none at the gateway: `Origin` check, then chat-service checks the access token in the Socket.IO handshake (§5d) | none (chat-service limits sockets per user and events per socket) |
+| `/socket.io/` WebSocket upgrades only (Phase 7, PR 2) | `CHAT_SERVICE_URL`, `http://localhost:5007` | none at the gateway: `Origin` check, the access cookie becomes a Bearer header, then chat-service checks the token in the Socket.IO handshake (§5d) | none (chat-service limits sockets per user and events per socket) |
 
 - **Paths are forwarded unchanged.** The proxy is mounted at the root, and each service mounts its router under the same `/api/...` prefix.
 - **The gateway parses no bodies.** It streams them through.
@@ -210,13 +210,26 @@ Key:
 
 ### 4.1 Auth (`services/auth-service/src/routes/auth.routes.ts`, mounted at `/api/auth`)
 
+**Sessions are httpOnly cookies.** Sign-in, registration and refresh set two cookies, and sign-out clears them. No token ever appears in a request or response body.
+
+| Cookie | Holds | Attributes |
+|---|---|---|
+| `rm_access` | access token | `HttpOnly; SameSite=Lax; Path=/; Max-Age=<token lifetime>`, plus `Secure` in production |
+| `rm_refresh` | refresh token | `HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=<token lifetime>`, plus `Secure` in production |
+
+- Browsers send requests with credentials (`withCredentials` / `credentials: "include"`).
+- The gateway turns `rm_access` into `Authorization: Bearer …` for every route, so a Bearer header still works for API clients and wins over the cookie.
+- Every state-changing request must come from an allowed origin (`Origin`, or `Referer` when a session cookie is present without `Origin`). Otherwise the answer is **403** `This request did not come from an allowed site.` (CSRF guard).
+
+See [security](../architecture/security.md) §2.
+
 #### POST `/api/auth/register`
 
 - **Body** (`registerSchema`):
   - `name`: string, ≥ 2 chars.
   - `email`: valid email.
   - `password`: string, ≥ 8 chars, with at least one letter and one digit.
-- **201:** `{ success, message: "User registered successfully", data: { user: { id, name, email, avatar }, accessToken, refreshToken } }`.
+- **201:** `{ success, message: "User registered successfully", data: { user: { id, name, email, avatar } } }`, plus `Set-Cookie` for `rm_access` and `rm_refresh` (the new user is signed in).
 - **Errors:**
   - 400 validation.
   - 409 `User already exists`.
@@ -226,7 +239,7 @@ Key:
 #### POST `/api/auth/login`
 
 - **Body** (`loginSchema`): `email` (valid email), `password` (non-empty).
-- **200:** `{ success, message: "Login successful", data: { user: { id, name, email, avatar }, accessToken, refreshToken } }`.
+- **200:** `{ success, message: "Login successful", data: { user: { id, name, email, avatar } } }`, plus `Set-Cookie` for `rm_access` and `rm_refresh`.
 - **Errors:**
   - 400 validation.
   - 401 `Invalid credentials`, for both an unknown email and a wrong password.
@@ -235,8 +248,9 @@ Key:
 
 #### POST `/api/auth/refresh`
 
-- **Body:** `{ refreshToken: string }`. There is no schema; a missing token fails verification and returns 401.
-- **200:** `{ success, data: { accessToken, refreshToken } }`. The pair is always rotated.
+- **Input:** the `rm_refresh` cookie. There is no body; a missing cookie fails verification and returns 401.
+- **200:** `{ success, data: { refreshed: true } }`, plus `Set-Cookie` with a new `rm_access` and `rm_refresh`. The pair is always rotated.
+- **A failure sets no cookie**, so a tab that loses a refresh race never deletes the cookies the winning tab just received.
 - **Errors (401):**
   - `Invalid or expired refresh token`.
   - `Refresh token has already been used`: the token was rotated within `REFRESH_REUSE_GRACE_MS` (default 10 s). Other sessions are kept.
@@ -245,16 +259,16 @@ Key:
 
 #### GET `/api/auth/me`
 
-- **Auth:** Bearer, checked by auth-service. The gateway does not check `/api/auth`.
+- **Auth:** the `rm_access` cookie (the gateway turns it into a Bearer header) or a Bearer header, checked by auth-service. The gateway's own JWT check does not run on `/api/auth`.
 - **200:** `{ success, data: { id, name, email, avatar } }`.
 - **Errors:** 401, 404 `User not found`.
 
 #### POST `/api/auth/logout`
 
-- **Auth:** Bearer (auth-service).
-- **Body** (`logoutSchema`): `refreshToken`, a non-empty string.
-- **200:** `{ success, data: { message: "Logged out successfully" } }`. The response is identical whether or not the token existed or belonged to the caller. Only the caller's own matching token is deleted.
-- **Errors:** 400 `Refresh token is required`; 401.
+- **Auth:** none needed. An expired access token never blocks a sign-out.
+- **Input:** the `rm_refresh` cookie, if any. It is verified, and only the record matching both its hash and the user inside it is deleted.
+- **200:** `{ success, data: { message: "Logged out successfully" } }`, plus `Set-Cookie` clearing `rm_access` and `rm_refresh`. The response is identical whether or not anything was revoked.
+- **Errors:** 403 from the gateway's CSRF guard (a foreign origin); 503.
 
 ### 4.2 Workspaces (`services/workspace-service/src/routes/workspace.routes.ts`, mounted at `/api/workspaces`)
 
@@ -629,7 +643,7 @@ The literature review generator (`services/ai-service/src/review/`) writes a rev
 
 `services/chat-service/src/realtime/` (`events.ts` names every event). Clients connect to the **gateway** with path `/socket.io` and **`transports: ["websocket"]`** (long-polling is disabled on the server). The socket only **receives** changes: every write goes through the REST routes of §4.7, which save and then push.
 
-**Handshake.** `auth: { token: <access token> }`. Refused with a `connect_error` whose message is `Authentication required` (no token), `Invalid or expired access token` (bad signature, expired, no `exp`, or no valid `userId`), or `Too many open connections. Close a tab and try again.` (10 sockets per user). When the token expires the server emits `session:expired` and disconnects (`io server disconnect`); the client reconnects with a fresh token and catches up with `GET …/messages?after=<cursor>` (§4.7).
+**Handshake.** The browser sends the `rm_access` session cookie with the upgrade. When the `Origin` is present and allowed, the gateway passes it on as `Authorization: Bearer …` (cookies are never forwarded). API clients and tests may send `auth: { token: <access token> }` instead, which wins. Refused with a `connect_error` whose message is `Authentication required` (no token), `Invalid or expired access token` (bad signature, expired, no `exp`, or no valid `userId`), or `Too many open connections. Close a tab and try again.` (10 sockets per user). When the token expires the server emits `session:expired` and disconnects (`io server disconnect`); the client renews the session (new cookies), reconnects and catches up with `GET …/messages?after=<cursor>` (§4.7).
 
 **Client → server.** Each takes a payload and an acknowledgement callback; the ack is `{ ok: true, data? }` or `{ ok: false, status, error }`.
 

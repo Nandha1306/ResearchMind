@@ -82,6 +82,8 @@ Locally (`npm run dev`, Docker Compose) the services keep running as separate pr
 
 Vercel Hobby would also work. Its terms limit it to non-commercial use.
 
+**The app and the API must be on the same site.** The session lives in `SameSite=Lax` httpOnly cookies set by the API. `pages.dev` and `onrender.com` are public suffixes, so `researchmind.pages.dev` and `researchmind-api.onrender.com` are two different sites and the browser would not send the cookies with the app's requests. Use one custom domain for both, for example `app.example.com` on Pages and `api.example.com` on Render (same site, cookies sent, `CORS_ORIGIN=https://app.example.com`), or proxy `/api` and `/socket.io` through the Pages host. `AUTH_COOKIE_SAMESITE=none` (with Secure) is a last resort: Safari and other browsers that block third-party cookies refuse it.
+
 ### Data: MongoDB Atlas M0
 
 - Free and does not expire, but Atlas may delete *idle* free clusters (see its terms), so the demo needs occasional use.
@@ -122,7 +124,8 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SERVICE_TOKEN` | Three different new secrets (at least 32 characters; services refuse weak ones) |
 | `MONGO_URI` | Atlas connection string for one database, e.g. `.../researchmind?retryWrites=true&w=majority` |
 | `REDIS_URL` | The internal URL of the Render Key Value instance |
-| `CORS_ORIGIN` | The Cloudflare Pages origin, e.g. `https://researchmind.pages.dev` (no path, no `*`) |
+| `CORS_ORIGIN` | The frontend origin on the shared custom domain, e.g. `https://app.example.com` (no path, no `*`; see §3, the app and API must be on one site) |
+| `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE` | Leave unset (Secure follows `NODE_ENV=production`, SameSite `lax`) |
 | `TRUST_PROXY` | `1` to start with; confirmed during the smoke test (§7) so per-IP rate limits see the real client address |
 | `GROQ_API_KEY`, `VOYAGE_API_KEY`, `PINECONE_API_KEY`, `PINECONE_INDEX` | Provider keys |
 | `BACKUP_LLM_API_KEY`, `BACKUP_LLM_MODEL` | Gemini backup for the literature review (optional) |

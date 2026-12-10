@@ -256,7 +256,7 @@ Graceful shutdown is handled by `packages/shared/lifecycle/shutdown.ts`, trigger
 
 ## 9. Frontend
 
-**Stack.** React 19, React Router 7, React Query (`frontend/src/lib/queryClient.ts`, `retry: 1`), zustand stores persisted to `localStorage` (`researchmind-auth` and `researchmind-workspace`), axios, `socket.io-client` (Team Chat) and Tailwind CSS 4.
+**Stack.** React 19, React Router 7, React Query (`frontend/src/lib/queryClient.ts`, `retry: 1`), zustand stores persisted to `localStorage` (`researchmind-auth`, which holds the user and `isAuthenticated` but no token, and `researchmind-workspace`); the session itself is two httpOnly cookies the page cannot read, axios, `socket.io-client` (Team Chat) and Tailwind CSS 4.
 
 **Design.** Every screen uses the notebook design (Archivo and Literata type, a margin-ruled sidebar, index-card tasks, highlighter colours with one meaning each), in a light ("paper") and a dark theme; the choice is stored in `localStorage` under `theme` (`lib/theme.ts`). The tokens, controls and rules are in [../design/notebook-ui.md](../design/notebook-ui.md). The app frame is `layouts/AppShell.tsx` with `components/layout/Sidebar.tsx`, `TopBar.tsx` and `RightContextPanel.tsx` (the workspace panel with the member list).
 
@@ -387,52 +387,56 @@ sequenceDiagram
 
 If retrieval fails, the server sends `start` followed by `error`, with no `sources`. If generation fails or stalls, it sends `error` with `partial: true|false` and no `done`. Nothing is saved in either case. If the user presses Stop or the client disconnects before `done`, the controller aborts the LLM request and saves nothing (ISS-015, Wave 4); retrieval already in progress is not cancelled mid-call. This was tested with a stubbed provider, not against a live one. The agent (`POST /api/ai/agent`) and the literature review (`POST /api/ai/generate-review`) follow the same pattern: JSON errors before the stream, then SSE events with a heartbeat, and nothing stored after a disconnect ([api.md](../reference/api.md) §5a, §5c).
 
-### 10.3 Refresh-token rotation
+### 10.3 Session renewal (httpOnly cookies, refresh-token rotation)
+
+The tokens are httpOnly cookies: the page never reads them. It only decides *when* to ask auth-service for new ones. Tabs share the cookies, plus a "renewed at" timestamp in `localStorage`.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant T as Browser tab
     participant L as Web Lock researchmind-token-refresh
-    participant S as localStorage researchmind-auth
+    participant S as localStorage researchmind-session-renewed-at
     participant G as api-gateway
     participant A as auth-service
     participant M as MongoDB (refreshtokens)
 
-    T->>G: API request with expired access token
+    T->>G: API request (cookies sent; rm_access expired) at time t0
     G-->>T: 401
-    T->>T: single-flight coordinator, join refresh in progress if any
-    T->>L: request exclusive lock
-    L-->>T: granted
-    T->>S: read persisted tokens
-    alt another tab already rotated for the same user
-        S-->>T: newer token pair
-        T->>T: adopt tokens, no network call
-        T->>G: retry original request once with adopted access token
-    else this tab must refresh
-        T->>G: POST /api/auth/refresh (refreshToken in JSON body)
-        G->>A: proxy (no JWT check; auth-api limit, 60 per minute per IP)
-        A->>A: verify refresh JWT (HS256, JWT_REFRESH_SECRET)
-        A->>M: findOneAndUpdate tokenHash, rotatedAt null, set rotatedAt now, expiresAt now plus grace
-        alt claimed
-            A->>M: insert hash of new refresh token (new jti, expiresAt now plus 7 days)
-            A-->>T: 200 new accessToken and refreshToken
-            T->>S: persist new pair (other tabs adopt it via storage event)
-            T->>G: retry original request once with new access token
-        else server rejects with 401 or 403
-            Note over A,M: bad signature or expired gives 401. Rotated within REFRESH_REUSE_GRACE_MS gives 401 with sessions kept. Otherwise deleteMany revokes all user sessions, then 401.
-            A-->>T: 401
-            Note over T: the client cannot tell these 401s apart
-            T->>S: poll memory and storage for about 1.5 s for newer tokens of the same user
-            alt newer tokens appear
-                T->>T: adopt them
-                T->>G: retry original request once with adopted access token
-            else none appear
-                T->>T: clearClientSession, redirect to login
+    T->>T: single-flight coordinator, join renewal in progress if any
+    T->>S: renewed after t0?
+    alt yes (another tab or request already renewed)
+        T->>G: retry original request once (the browser now sends the new cookies)
+    else no
+        T->>L: request exclusive lock
+        L-->>T: granted
+        T->>S: renewed after t0? (another tab may have renewed while this one waited)
+        alt yes
+            T->>G: retry original request once
+        else this tab must renew
+            T->>G: POST /api/auth/refresh (Origin checked; rm_refresh cookie, Path=/api/auth)
+            G->>A: proxy with Cookie (no JWT check; auth-api limit, 60 per minute per IP)
+            A->>A: verify refresh JWT (HS256, JWT_REFRESH_SECRET)
+            A->>M: findOneAndUpdate tokenHash, rotatedAt null, set rotatedAt now, expiresAt now plus grace
+            alt claimed
+                A->>M: insert hash of new refresh token (new jti, expiresAt now plus 7 days)
+                A-->>T: 200 { refreshed: true } + Set-Cookie rm_access, rm_refresh (no token in the body)
+                T->>S: record renewed at now
+                T->>G: retry original request once
+            else server rejects with 401 or 403
+                Note over A,M: bad signature or expired gives 401. Rotated within REFRESH_REUSE_GRACE_MS gives 401 with sessions kept. Otherwise deleteMany revokes all user sessions, then 401. A failed refresh never touches the cookies.
+                A-->>T: 401
+                T->>S: poll for about 1.5 s for another tab's renewal
+                alt a renewal appears
+                    T->>G: retry original request once
+                else none appears
+                    T->>G: POST /api/auth/logout (best effort, clears the cookies)
+                    T->>T: clearClientSession, redirect to login
+                end
+            else network error or 5xx
+                A-->>T: no answer or 5xx
+                T->>T: keep session, raise RefreshUnavailableError, original request fails
             end
-        else network error or 5xx
-            A-->>T: no answer or 5xx
-            T->>T: keep session, raise RefreshUnavailableError, original request fails
         end
     end
 ```
