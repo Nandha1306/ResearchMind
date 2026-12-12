@@ -13,6 +13,8 @@
     "dev:frontend": "npm run dev --workspace=frontend",
     "dev:services": "concurrently -n gateway,auth,workspace,doc,task,ai,chat -c blue,green,yellow,magenta,cyan,red,white \"npm:dev:gateway\" \"npm:dev:auth\" \"npm:dev:workspace\" \"npm:dev:doc\" \"npm:dev:task\" \"npm:dev:ai\" \"npm:dev:chat\"",
     "dev": "concurrently -n gateway,auth,workspace,doc,task,ai,chat,frontend -c blue,green,yellow,magenta,cyan,red,white,bgBlue \"npm:dev:gateway\" \"npm:dev:auth\" \"npm:dev:workspace\" \"npm:dev:doc\" \"npm:dev:task\" \"npm:dev:ai\" \"npm:dev:chat\" \"npm:dev:frontend\"",
+    "build:deploy": "npm run build -w auth-service -w workspace-service -w document-service -w task-service -w ai-service -w chat-service -w api-gateway && tsc -p deploy/all-in-one",
+    "start:deploy": "node deploy/all-in-one/dist/deploy/all-in-one/src/main.js",
     "lint": "npm run lint -w frontend",
     "typecheck:tests": "tsc -p tests",
     "test": "npm run test:unit && npm run test:timing",
