@@ -28,6 +28,7 @@ import { readBoundedIntEnv } from "../../../packages/shared/config/bounded-env";
 import { notFoundHandler } from "../../../packages/shared/errors/error.middleware";
 import { createChatSocketUpgrade } from "./realtime/chat-socket-proxy";
 import { createCrossSiteWriteGuard, sessionCookieToBearer } from "./middlewares/session-cookie.middleware";
+import { createFrontendHandler } from "./frontend/static-frontend";
 
 const app = express();
 
@@ -296,7 +297,17 @@ app.get("/health", (_, res) => {
 });
 
 /*
- * ISS-041: anything no proxy, /health or /api-docs handled gets the JSON
+ * The built frontend, when FRONTEND_DIST_DIR is set (free-tier deployment:
+ * app and API on one origin, see frontend/static-frontend.ts). After every
+ * API route, so it can only answer what they did not.
+ */
+const FRONTEND_DIST_DIR = process.env.FRONTEND_DIST_DIR?.trim();
+if (FRONTEND_DIST_DIR) {
+  app.use(createFrontendHandler(FRONTEND_DIST_DIR));
+}
+
+/*
+ * ISS-041: anything no proxy, /health, /api-docs or the frontend handled gets the JSON
  * error envelope instead of Express's HTML page. Must stay the LAST app.use:
  * mounted before a proxy it would swallow that proxy's routes.
  */

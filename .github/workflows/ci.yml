@@ -65,6 +65,8 @@ jobs:
             echo "tsc --noEmit -p services/$s"
             npx tsc --noEmit -p "services/$s"
           done
+      - name: Typecheck the single-process launcher
+        run: npx tsc --noEmit -p deploy/all-in-one
       - name: Typecheck frontend
         run: npx tsc -b frontend
       - name: Typecheck tests
@@ -103,6 +105,10 @@ jobs:
             npm run build -w "$s"
             test -f "services/$s/dist/services/$s/src/server.js"
           done
+      - name: Build the single-process launcher and check its entry point
+        run: |
+          npx tsc -p deploy/all-in-one
+          test -f deploy/all-in-one/dist/deploy/all-in-one/src/main.js
       - name: Build frontend
         run: npm run build -w frontend
       - name: Frontend dist checks (CSP meta, no CDN worker)

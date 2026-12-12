@@ -1,0 +1,91 @@
+# Render Blueprint: the free-tier deployment (docs/deployment/free-tier-plan.md).
+#
+# One free web service runs all seven services in one Node process
+# (deploy/all-in-one) and also serves the built frontend, so the app and the
+# API share one origin, as the httpOnly session cookies require. Redis is a
+# free Key Value instance on Render's private network. MongoDB is Atlas
+# (MONGO_URI). Node comes from .nvmrc.
+#
+# The repository is public: NO secret is written here. Every variable with
+# `sync: false` is typed into the Render dashboard when the Blueprint is
+# first created (Render asks for them only then; change them later under the
+# service's Environment tab).
+
+services:
+  - type: web
+    name: researchmind
+    runtime: node
+    plan: free
+    region: singapore
+    # Deploy only commits whose CI checks passed.
+    autoDeployTrigger: checksPass
+    # NODE_ENV=production is a runtime-only setting on Render, so the build
+    # installs devDependencies (TypeScript, Vite); --include=dev makes that
+    # explicit. VITE_API_URL is read at build time: a relative /api means the
+    # app calls its own origin.
+    buildCommand: npm ci --include=dev && npm run build:deploy && VITE_API_URL=/api npm run build -w frontend
+    startCommand: npm run start:deploy
+    # The gateway's liveness route. It answers only once every internal
+    # service is listening (the launcher loads the gateway last).
+    healthCheckPath: /health
+    # SIGTERM to SIGKILL: longer than the launcher's 45 s shutdown limit
+    # (ai-service drains an embedding job for up to 30 s).
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: researchmind-redis
+          property: connectionString
+      # Not secrets: the models and limits this deployment uses.
+      - key: VOYAGE_MODEL
+        value: voyage-3
+      - key: VOYAGE_EMBEDDING_DIMENSION
+        value: "1024"
+      - key: PINECONE_INDEX
+        value: researchmind-prod
+      - key: BACKUP_LLM_MODEL
+        value: gemini-3.5-flash-lite
+      # A literature review on free LLM tiers needs up to 30 minutes.
+      - key: REVIEW_RUN_TIMEOUT_MS
+        value: "1800000"
+      # Render's proxy sits in front of the gateway: the per-IP rate limits
+      # must see the client, not the proxy. Confirm in the smoke test.
+      - key: TRUST_PROXY
+        value: "1"
+      # Secrets: typed into the dashboard, never committed.
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: VOYAGE_API_KEY
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      # Optional: the literature review's backup provider (Gemini). Leave
+      # empty to run reviews on the main provider only.
+      - key: BACKUP_LLM_API_KEY
+        sync: false
+
+  - type: keyvalue
+    name: researchmind-redis
+    plan: free
+    region: singapore
+    # Internal connections only (no public access).
+    ipAllowList: []
+    # The embedding queue lives here: never evict its jobs to make room.
+    maxmemoryPolicy: noeviction
