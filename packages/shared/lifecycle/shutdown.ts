@@ -16,6 +16,13 @@ export interface ShutdownOptions {
    * failed step.
    */
   beforeServerClose?: () => unknown | Promise<unknown>;
+  /**
+   * Runs after the server has stopped and before the steps. Several services
+   * in one process (deploy/all-in-one) wait here until every service has
+   * stopped taking requests, so none closes the shared MongoDB connection
+   * while another is still finishing a request.
+   */
+  afterServerClose?: () => unknown | Promise<unknown>;
   /** Run in order after the server stops (e.g. stop worker, then DB, then Redis). */
   steps?: ShutdownStep[];
   /** Hard limit before forcing exit(1). */
@@ -102,6 +109,15 @@ export const createShutdownHandler = (options: ShutdownOptions) => {
       await closeServer(server, serverGraceMs);
     }
 
+    if (options.afterServerClose) {
+      try {
+        await options.afterServerClose();
+      } catch (error) {
+        failed = true;
+        console.error(`[${serviceName}] shutdown step "after server close" failed: ${(error as Error)?.message}`);
+      }
+    }
+
     for (const step of steps) {
       try {
         await step.close();
@@ -120,8 +136,151 @@ export const createShutdownHandler = (options: ShutdownOptions) => {
   };
 };
 
-/** Wire SIGINT/SIGTERM to a graceful shutdown. */
+/*
+ * Several services in one process (deploy/all-in-one, the free-tier
+ * deployment). Each service would otherwise wire its own signal handlers, and
+ * the first to finish would call process.exit while the others were still
+ * draining. Instead a coordinator, installed by the launcher before any
+ * service loads, collects every service's shutdown and exits once.
+ *
+ * Each service compiles its own copy of this file, so the coordinator is
+ * found through a process-wide symbol rather than module state.
+ */
+const COORDINATOR_KEY = Symbol.for("researchmind.shutdownCoordinator");
+
+export interface ShutdownCoordinator {
+  /** Called by registerGracefulShutdown instead of wiring signals. */
+  register: (options: ShutdownOptions) => (reason: string) => Promise<void>;
+  /** Shut every registered service down together, then exit once. */
+  shutdown: (reason: string) => Promise<void>;
+  /** Names of the registered services, in registration order. */
+  serviceNames: () => string[];
+}
+
+export interface ShutdownCoordinatorOptions {
+  /** Injected for tests; defaults to process.exit. */
+  exit?: (code: number) => void;
+  /**
+   * Last-resort limit for the whole shutdown. Each service also keeps its own
+   * timeout (30 s for ai-service), which normally ends it first. The host
+   * must wait longer than this between SIGTERM and SIGKILL.
+   */
+  hardTimeoutMs?: number;
+}
+
+/**
+ * Order across services: every service runs `beforeServerClose` and stops its
+ * HTTP server (in-flight requests get their grace period); when all have
+ * stopped, each runs its own steps (worker, MongoDB, Redis). A service that
+ * hangs before that point is ended by its own timeout, which also releases
+ * the others. The process exits 1 if any service failed, else 0.
+ */
+export const createShutdownCoordinator = ({
+  exit = (code: number) => process.exit(code),
+  hardTimeoutMs = 45_000,
+}: ShutdownCoordinatorOptions = {}): ShutdownCoordinator => {
+  const services: Array<{ name: string; shutdown: (reason: string) => Promise<void>; done: Promise<number> }> = [];
+  let started = false;
+  let expected = 0;
+  let stopped = 0;
+  let releaseBarrier: () => void = () => undefined;
+  const barrier = new Promise<void>((resolve) => {
+    releaseBarrier = resolve;
+  });
+
+  return {
+    register: (options) => {
+      let counted = false;
+      const markStopped = () => {
+        if (counted) return;
+        counted = true;
+        stopped += 1;
+        if (started && stopped >= expected) releaseBarrier();
+      };
+      let resolveDone: (code: number) => void = () => undefined;
+      const done = new Promise<number>((resolve) => {
+        resolveDone = resolve;
+      });
+      const shutdown = createShutdownHandler({
+        ...options,
+        afterServerClose: async () => {
+          try {
+            await options.afterServerClose?.();
+          } finally {
+            markStopped();
+            await barrier;
+          }
+        },
+        exit: (code) => {
+          markStopped();
+          resolveDone(code);
+        },
+      });
+      services.push({ name: options.serviceName, shutdown, done });
+      return shutdown;
+    },
+
+    shutdown: async (reason) => {
+      if (started) {
+        console.warn(`[all-in-one] ${reason} received again; forcing exit`);
+        exit(1);
+        return;
+      }
+      started = true;
+      const running = [...services];
+      expected = running.length;
+      if (expected === 0) {
+        exit(0);
+        return;
+      }
+      console.log(`[all-in-one] ${reason} received; shutting down ${expected} services`);
+      if (stopped >= expected) releaseBarrier();
+      const timer = setTimeout(() => {
+        console.error(`[all-in-one] shutdown timed out after ${hardTimeoutMs} ms; forcing exit`);
+        exit(1);
+      }, hardTimeoutMs);
+      for (const service of running) void service.shutdown(reason);
+      const codes = await Promise.all(running.map((service) => service.done));
+      clearTimeout(timer);
+      const failed = running.filter((_, i) => codes[i] !== 0).map((service) => service.name);
+      if (failed.length > 0) console.error(`[all-in-one] shutdown failed for: ${failed.join(", ")}`);
+      console.log("[all-in-one] shutdown complete");
+      exit(failed.length > 0 ? 1 : 0);
+    },
+
+    serviceNames: () => services.map((service) => service.name),
+  };
+};
+
+/** The coordinator registerGracefulShutdown hands services to, if one is set. */
+export const getActiveShutdownCoordinator = (): ShutdownCoordinator | undefined =>
+  (globalThis as Record<symbol, unknown>)[COORDINATOR_KEY] as ShutdownCoordinator | undefined;
+
+/** Set (or, with undefined, clear) the process-wide coordinator. */
+export const setActiveShutdownCoordinator = (coordinator: ShutdownCoordinator | undefined) => {
+  (globalThis as Record<symbol, unknown>)[COORDINATOR_KEY] = coordinator;
+};
+
+/**
+ * For the launcher: create the coordinator, make it the one every service
+ * registers with, and wire SIGINT/SIGTERM to it once.
+ */
+export const installShutdownCoordinator = (options: ShutdownCoordinatorOptions = {}) => {
+  const coordinator = createShutdownCoordinator(options);
+  setActiveShutdownCoordinator(coordinator);
+  process.on("SIGINT", () => void coordinator.shutdown("SIGINT"));
+  process.on("SIGTERM", () => void coordinator.shutdown("SIGTERM"));
+  return coordinator;
+};
+
+/**
+ * Wire SIGINT/SIGTERM to a graceful shutdown. When a launcher runs several
+ * services in one process, the service is registered with its coordinator
+ * instead, which owns the signals.
+ */
 export const registerGracefulShutdown = (options: ShutdownOptions) => {
+  const coordinator = getActiveShutdownCoordinator();
+  if (coordinator) return coordinator.register(options);
   const shutdown = createShutdownHandler(options);
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
