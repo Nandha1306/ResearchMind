@@ -1,6 +1,6 @@
 # Docker Deployment & Container Process — ResearchMind
 
-> **Status: deployment is incomplete and not production-ready.** The repository contains a Docker Compose file for local infrastructure only. There are **no Dockerfiles, no container images for the services, no deployment manifests** (Kubernetes, Railway, Vercel, Render or similar), no reverse proxy/TLS configuration and no deploy step in CI. Everything below describes what exists today and what an operator would have to provide; containerizing and deploying the services is roadmap / not yet implemented.
+> **Status: local infrastructure only; the free-tier deployment is separate.** This file covers the Docker Compose file for local MongoDB and Redis. There are **no Dockerfiles and no container images for the services**. The one deployment target is the free tier: all seven services in one Node process on Render with the gateway serving the frontend (`deploy/all-in-one`, `render.yaml`), described in [free-tier-plan.md](free-tier-plan.md). There is no deploy step in CI; Render deploys commits whose CI checks passed.
 
 Command status: **TESTED** = run successfully during the Wave 1–4 audits; **UNTESTED** = matches the repository files but was not run.
 
@@ -289,8 +289,9 @@ docker compose config --quiet
 
 ## Missing for a Production Deployment
 
-- Dockerfiles / images for the seven services and the frontend, and a compose or orchestration file that runs them.
-- Deployment manifests and a CD step; CI (five jobs since Wave 6: `static`, `build`, `test`, `compose-runtime`, `audit`) only checks, builds and tests.
-- TLS termination, a reverse proxy, restricted CORS on the gateway (it currently allows any origin) and private networking for MongoDB/Redis.
+The free-tier deployment ([free-tier-plan.md](free-tier-plan.md)) covers one Render instance: TLS and the proxy are Render's, `CORS_ORIGIN` is the app's own origin, Redis is on Render's private network, and MongoDB is Atlas over TLS. Beyond that, still missing:
+
+- Dockerfiles / images for the seven services and the frontend, and a compose or orchestration file that runs them as separate containers.
+- A CD step in CI; CI (five jobs since Wave 6: `static`, `build`, `test`, `compose-runtime`, `audit`) only checks, builds and tests.
 - Separate readiness checks for providers and peers, metrics, structured logging and alerting.
 - Managed MongoDB/Redis (with TLS), backups and secret management. Locally, Redis has a password and MongoDB has per-service users, but secrets live in plain `.env` files.
